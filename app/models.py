@@ -1,0 +1,91 @@
+"""
+Модели базы данных.
+
+Таблицы:
+- News: сырые новости, собранные из RSS
+- Signal: результат AI-анализа новости (актив, направление, уверенность)
+- Outcome: что реально произошло с ценой актива после сигнала (для проверки точности)
+"""
+from datetime import datetime
+from sqlalchemy import (
+    create_engine, Column, Integer, String, Text, DateTime, Float, Boolean, ForeignKey
+)
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker
+from app.config import settings
+
+Base = declarative_base()
+
+
+class News(Base):
+    __tablename__ = "news"
+
+    id = Column(Integer, primary_key=True, index=True)
+    source = Column(String(255))          # откуда новость (investing, cointelegraph, ...)
+    title = Column(Text)
+    link = Column(String(1000), unique=True)  # используем для дедупликации по URL
+    published_at = Column(DateTime, default=datetime.utcnow)
+    fetched_at = Column(DateTime, default=datetime.utcnow)
+    is_processed = Column(Boolean, default=False)  # прошла ли новость через AI-анализ
+
+    signals = relationship("Signal", back_populates="news")
+
+
+class Signal(Base):
+    __tablename__ = "signals"
+
+    id = Column(Integer, primary_key=True, index=True)
+    news_id = Column(Integer, ForeignKey("news.id"))
+
+    asset = Column(String(50), index=True)      # например XAUUSD, BTCUSD, NASDAQ
+    direction = Column(String(10))               # UP / DOWN / NEUTRAL
+    confidence = Column(Float)                    # 0-100, уверенность AI
+    reasoning = Column(Text)                       # объяснение от AI
+    signal_strength = Column(Float)                # итоговый балл с учётом кол-ва похожих новостей
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    sent_to_telegram = Column(Boolean, default=False)
+
+    news = relationship("News", back_populates="signals")
+    outcomes = relationship("Outcome", back_populates="signal")
+
+
+class Outcome(Base):
+    """
+    Запись о том, что случилось с ценой актива через N часов после сигнала.
+    Нужна для того, чтобы со временем посчитать реальную точность системы.
+    """
+    __tablename__ = "outcomes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    signal_id = Column(Integer, ForeignKey("signals.id"))
+
+    price_at_signal = Column(Float, nullable=True)
+    price_after_1h = Column(Float, nullable=True)
+    price_after_4h = Column(Float, nullable=True)
+    price_after_24h = Column(Float, nullable=True)
+
+    was_correct = Column(Boolean, nullable=True)  # заполняется после проверки
+    checked_at = Column(DateTime, nullable=True)
+
+    signal = relationship("Signal", back_populates="outcomes")
+
+
+# --- Engine и сессия ---
+engine = create_engine(
+    settings.DATABASE_URL,
+    connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {}
+)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+def init_db():
+    """Создаёт все таблицы, если их ещё нет."""
+    Base.metadata.create_all(bind=engine)
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
