@@ -1,29 +1,115 @@
 """
-Обработка новостей → создание сигналов → расчёт итоговой "силы сигнала".
-
-Сила сигнала (signal_strength, 0-100) учитывает:
-- confidence от AI по конкретной новости
-- сколько ещё сигналов по этому же активу и направлению было за последний час
-  (чем больше согласованных новостей — тем выше итоговый балл)
+Обработка новостей → создание сигналов → расчёт итоговой силы сигнала.
 """
-from datetime import datetime, timedelta
-from sqlalchemy.orm import Session
-from sqlalchemy import and_
 
-from app.models import News, Signal
+from datetime import datetime, timedelta
+from sqlalchemy import and_
+from sqlalchemy.orm import Session
+
 from app.ai_analyzer import analyze_news
+from app.models import News, Signal
+
+# Новости, которые потенциально влияют на золото (XAUUSD)
+GOLD_KEYWORDS = [
+    # Золото
+    "gold",
+    "xau",
+    "xauusd",
+    "bullion",
+    "precious metal",
+    "gold futures",
+    "spot gold",
+
+    # ФРС и ставки
+    "fed",
+    "fomc",
+    "powell",
+    "interest rate",
+    "rate cut",
+    "rate hike",
+    "federal reserve",
+
+    # Макроэкономика США
+    "inflation",
+    "cpi",
+    "ppi",
+    "core cpi",
+    "pce",
+    "nfp",
+    "nonfarm",
+    "payroll",
+    "unemployment",
+    "jobless",
+    "gdp",
+    "retail sales",
+
+    # Доллар и доходности
+    "usd",
+    "dollar",
+    "dxy",
+    "treasury",
+    "bond",
+    "yield",
+    "10-year",
+
+    # Геополитика
+    "iran",
+    "israel",
+    "russia",
+    "ukraine",
+    "china",
+    "taiwan",
+    "war",
+    "missile",
+    "attack",
+    "military",
+    "sanctions",
+    "hormuz",
+    "blockade",
+
+    # Нефть
+    "oil",
+    "crude",
+    "brent",
+    "wti",
+    "opec",
+
+    # Центральные банки
+    "ecb",
+    "boj",
+    "boe",
+    "snb",
+
+    # Политика
+    "trump",
+    "biden",
+]
 
 
 def process_unprocessed_news(db: Session) -> list[Signal]:
     """
-    Берёт все ещё не обработанные новости, прогоняет через AI,
-    создаёт записи Signal и считает итоговую силу сигнала.
-    Возвращает список сигналов, которые стоит отправить в Telegram.
+    Анализирует только новости, которые могут повлиять на золото.
     """
-    unprocessed = db.query(News).filter(News.is_processed == False).all()  # noqa: E712
+
+    unprocessed = (
+        db.query(News)
+        .filter(News.is_processed == False)  # noqa: E712
+        .all()
+    )
+
     fresh_signals: list[Signal] = []
 
     for news_item in unprocessed:
+
+        title = (news_item.title or "").lower()
+
+        # Если новость не относится к золоту — пропускаем
+        if not any(keyword in title for keyword in GOLD_KEYWORDS):
+            news_item.is_processed = True
+            continue
+
+        print(f"[signal_engine] Анализ: {news_item.title}")
+
         assets = analyze_news(news_item.title)
 
         for asset_data in assets:
@@ -34,26 +120,31 @@ def process_unprocessed_news(db: Session) -> list[Signal]:
                 confidence=asset_data["confidence"],
                 reasoning=asset_data["reasoning"],
             )
+
             db.add(signal)
-            db.flush()  # чтобы получить signal.id до commit
+            db.flush()
 
             signal.signal_strength = _calculate_signal_strength(db, signal)
+
             fresh_signals.append(signal)
 
         news_item.is_processed = True
 
     db.commit()
-    for s in fresh_signals:
-        db.refresh(s)
+
+    for signal in fresh_signals:
+        db.refresh(signal)
+
+    print(f"[signal_engine] Создано сигналов: {len(fresh_signals)}")
 
     return fresh_signals
 
 
 def _calculate_signal_strength(db: Session, signal: Signal) -> float:
     """
-    Считает итоговый балл: базовая уверенность AI + бонус за количество
-    согласованных сигналов по тому же активу/направлению за последний час.
+    Рассчитывает итоговую силу сигнала.
     """
+
     one_hour_ago = datetime.utcnow() - timedelta(hours=1)
 
     similar_count = (
@@ -68,9 +159,10 @@ def _calculate_signal_strength(db: Session, signal: Signal) -> float:
         .count()
     )
 
-    # Базовый балл — это confidence AI. Каждый дополнительный согласованный
-    # сигнал добавляет бонус, но с насыщением (не более +25 суммарно).
-    bonus = min(similar_count * 5, 25)
+    # Бонус за совпадающие сигналы
+    bonus = min((similar_count - 1) * 5, 25)
+    bonus = max(bonus, 0)
+
     strength = min(signal.confidence + bonus, 100)
 
     return round(strength, 1)

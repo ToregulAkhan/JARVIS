@@ -1,100 +1,92 @@
 """
-AI-анализ новостей через Anthropic Claude API.
-
-Важно: промпт зафиксирован и содержит примеры (few-shot), чтобы модель
-давала consistent-ответы на похожие новости, а не каждый раз по-новому.
-
-Формат ответа — строго JSON, чтобы можно было надёжно парсить.
+AI-анализ новостей через OpenRouter.
 """
+
 import json
-import anthropic
+from openai import OpenAI
 from app.config import settings
 
-client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+client = OpenAI(
+    api_key=settings.OPENROUTER_API_KEY,
+    base_url="https://openrouter.ai/api/v1",
+)
 
-SYSTEM_PROMPT = """Ты — финансовый аналитик, который оценивает влияние новостей на рыночные активы.
+SYSTEM_PROMPT = """
+Ты профессиональный финансовый аналитик.
 
-Твоя задача: по тексту новости определить, какие активы это может затронуть,
-в какую сторону (UP / DOWN / NEUTRAL) и насколько ты уверен в этой оценке (0-100).
+Проанализируй заголовок новости.
 
-Правила:
-1. Оценивай ТОЛЬКО прямое вероятное влияние, без спекуляций на пустом месте.
-2. Если новость не имеет чёткого финансового смысла — верни пустой список assets.
-3. Используй стандартные тикеры: XAUUSD (золото), BTCUSD, ETHUSD, NASDAQ, SP500,
-   EURUSD, USDJPY, OIL (нефть) и т.д.
-4. Confidence — это НЕ вероятность роста/падения, а твоя уверенность в самой оценке.
-5. Всегда объясняй причину в 1-2 предложениях.
-6. Отвечай ТОЛЬКО в формате JSON, без markdown, без преамбулы.
+Найди влияние ТОЛЬКО на золото (XAUUSD).
 
-Формат ответа:
-{
-  "assets": [
-    {
-      "ticker": "XAUUSD",
-      "direction": "UP",
-      "confidence": 75,
-      "reasoning": "Геополитическая напряжённость увеличивает спрос на защитные активы."
-    }
-  ]
-}
+Если новость не влияет на золото — верни:
 
-Примеры:
-
-Новость: "Trump announces new 25% tariffs on Chinese imports starting next month"
-Ответ:
-{
-  "assets": [
-    {"ticker": "NASDAQ", "direction": "DOWN", "confidence": 70, "reasoning": "Тарифы повышают издержки для технологических компаний, зависящих от импорта из Китая."},
-    {"ticker": "XAUUSD", "direction": "UP", "confidence": 65, "reasoning": "Рост неопределённости увеличивает спрос на золото как защитный актив."},
-    {"ticker": "USDCNY", "direction": "UP", "confidence": 60, "reasoning": "Торговая напряжённость обычно ослабляет юань относительно доллара."}
-  ]
-}
-
-Новость: "Local bakery in Paris wins award for best croissant"
-Ответ:
 {
   "assets": []
 }
 
-Новость: "Fed Chair Powell signals possible rate cut in September amid cooling inflation"
-Ответ:
+Если влияет, верни:
+
 {
-  "assets": [
-    {"ticker": "SP500", "direction": "UP", "confidence": 72, "reasoning": "Снижение ставок обычно поддерживает рост фондового рынка за счёт удешевления кредита."},
-    {"ticker": "XAUUSD", "direction": "UP", "confidence": 68, "reasoning": "Ожидание снижения ставок ослабляет доллар, что поддерживает золото."},
-    {"ticker": "DXY", "direction": "DOWN", "confidence": 70, "reasoning": "Снижение ставок снижает привлекательность доллара для инвесторов."}
+  "assets":[
+    {
+      "ticker":"XAUUSD",
+      "direction":"UP",
+      "confidence":80,
+      "reasoning":"Краткое объяснение."
+    }
   ]
 }
+
+Верни ТОЛЬКО JSON.
+Без ```json и без какого-либо текста.
 """
 
 
 def analyze_news(title: str) -> list[dict]:
-    """
-    Отправляет заголовок новости в Claude и возвращает список оценённых активов.
-    В случае ошибки парсинга или API — возвращает пустой список (новость пропускается).
-    """
-    if not settings.ANTHROPIC_API_KEY:
-        print("[ai_analyzer] ANTHROPIC_API_KEY не задан — пропускаю анализ")
+
+    if not settings.OPENROUTER_API_KEY:
+        print("[AI] OPENROUTER_API_KEY отсутствует")
         return []
 
     try:
-        response = client.messages.create(
-            model=settings.CLAUDE_MODEL,
-            max_tokens=500,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": f"Новость: \"{title}\"\nОтвет:"}],
+        response = client.chat.completions.create(
+            model=settings.OPENROUTER_MODEL,
+            temperature=0.2,
+            messages=[
+                {
+                    "role": "system",
+                    "content": SYSTEM_PROMPT,
+                },
+                {
+                    "role": "user",
+                    "content": title,
+                },
+            ],
         )
-        raw_text = response.content[0].text.strip()
 
-        # На случай если модель всё же обернёт JSON в ```
-        raw_text = raw_text.replace("```json", "").replace("```", "").strip()
+        text = response.choices[0].message.content.strip()
 
-        parsed = json.loads(raw_text)
-        return parsed.get("assets", [])
+        print("\n==========================")
+        print("[NEWS]", title)
+        print("[RAW]")
+        print(text)
+        print("==========================\n")
 
-    except json.JSONDecodeError as e:
-        print(f"[ai_analyzer] Не удалось распарсить JSON: {e}")
+        # Убираем ```json
+        text = text.replace("```json", "")
+        text = text.replace("```", "").strip()
+
+        data = json.loads(text)
+
+        assets = data.get("assets", [])
+
+        print("[PARSED]", assets)
+
+        if isinstance(assets, list):
+            return assets
+
         return []
+
     except Exception as e:
-        print(f"[ai_analyzer] Ошибка вызова Claude API: {e}")
+        print("[AI ERROR]", e)
         return []

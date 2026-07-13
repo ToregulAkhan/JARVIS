@@ -1,12 +1,12 @@
 """
-Отправка сигналов в Telegram.
-
-Формат сообщения — по мотивам того, что обсуждалось в ТЗ:
-эмодзи-индикатор направления, тикер, причина, оценка силы сигнала.
+Отправка сигналов и новостей в Telegram.
 """
+
 import requests
+
 from app.config import settings
 from app.models import Signal
+
 
 DIRECTION_EMOJI = {
     "UP": "🟢",
@@ -15,72 +15,136 @@ DIRECTION_EMOJI = {
 }
 
 
+def get_news_emoji(title: str) -> str:
+    title = title.lower()
+
+    if any(word in title for word in ["gold", "xau"]):
+        return "🥇"
+
+    if any(word in title for word in ["oil", "crude", "brent", "wti"]):
+        return "🛢"
+
+    if any(word in title for word in ["bitcoin", "btc", "crypto", "ethereum", "eth"]):
+        return "₿"
+
+    if any(word in title for word in ["fed", "powell", "rate", "interest", "inflation", "cpi", "ppi"]):
+        return "🏦"
+
+    if any(word in title for word in ["iran", "israel", "ukraine", "russia", "war", "attack", "missile", "hormuz"]):
+        return "🌍"
+
+    if any(word in title for word in ["stock", "nasdaq", "sp500", "dow", "shares"]):
+        return "📈"
+
+    return "📰"
+
+
 def format_signal_message(signal: Signal) -> str:
     emoji = DIRECTION_EMOJI.get(signal.direction, "⚪️")
-    direction_text = {"UP": "Вероятен РОСТ", "DOWN": "Вероятно ПАДЕНИЕ", "NEUTRAL": "Неопределённо"}.get(
-        signal.direction, signal.direction
-    )
 
-    return (
-        f"{emoji} <b>{signal.asset}</b>\n\n"
-        f"Направление: {direction_text}\n"
-        f"Сила сигнала: <b>{signal.signal_strength}/100</b>\n\n"
-        f"Причина:\n{signal.reasoning}\n\n"
-        f"<i>Источник новости: #{signal.news_id}</i>"
-    )
+    direction_text = {
+        "UP": "Рост",
+        "DOWN": "Падение",
+        "NEUTRAL": "Неопределённо",
+    }.get(signal.direction, signal.direction)
+
+    source = signal.news.source if signal.news else "Неизвестно"
+    title = signal.news.title if signal.news else ""
+    link = signal.news.link if signal.news else ""
+
+    return f"""
+🚨 <b>НОВЫЙ ТОРГОВЫЙ СИГНАЛ</b>
+
+━━━━━━━━━━━━━━
+
+{emoji} <b>Актив:</b> {signal.asset}
+
+📈 <b>Направление:</b> {direction_text}
+
+🔥 <b>Сила сигнала:</b> {signal.signal_strength}/100
+
+🎯 <b>Уверенность AI:</b> {signal.confidence}/100
+
+💡 <b>Причина:</b>
+
+{signal.reasoning}
+
+📰 <b>Источник:</b>
+{source}
+
+📝 <b>Новость:</b>
+
+{title}
+
+🔗 <a href="{link}">Читать полностью</a>
+
+━━━━━━━━━━━━━━
+""".strip()
 
 
 def send_telegram_message(text: str) -> bool:
-    """Отправляет сообщение в заданный chat_id. Возвращает True при успехе."""
-    if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID:
-        print("[telegram_bot] TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID не заданы")
+    if not settings.TELEGRAM_BOT_TOKEN:
+        print("[telegram] TELEGRAM_BOT_TOKEN отсутствует")
+        return False
+
+    if not settings.TELEGRAM_CHAT_ID:
+        print("[telegram] TELEGRAM_CHAT_ID отсутствует")
         return False
 
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
+
     payload = {
         "chat_id": settings.TELEGRAM_CHAT_ID,
         "text": text,
         "parse_mode": "HTML",
+        "disable_web_page_preview": False,
     }
 
     try:
         response = requests.post(url, json=payload, timeout=10)
         response.raise_for_status()
         return True
-    except requests.RequestException as e:
-        print(f"[telegram_bot] Ошибка отправки сообщения: {e}")
+
+    except Exception as e:
+        print(f"[telegram] {e}")
         return False
 
 
 def send_news_digest(news_items: list, db) -> None:
-    """
-    Отправляет в Telegram список свежих новостей БЕЗ AI-анализа — просто заголовки.
-    Полезно как fallback-режим, пока не подключён/не оплачен Claude API,
-    или просто чтобы видеть ленту новостей в реальном времени.
-    """
     if not news_items:
         return
 
-    lines = ["📰 <b>Свежие новости</b>\n"]
-    for item in news_items[:15]:  # ограничиваем, чтобы не спамить одним гигантским сообщением
-        lines.append(f"• <a href=\"{item.link}\">{item.title}</a>\n  <i>{item.source}</i>")
+    lines = [
+        "📰 <b>Trading AI News</b>",
+        "━━━━━━━━━━━━━━"
+    ]
 
-    message = "\n\n".join(lines)
-    send_telegram_message(message)
+    for item in news_items[:10]:
+        emoji = get_news_emoji(item.title)
+
+        lines.append(
+            f'{emoji} <a href="{item.link}">{item.title}</a>\n'
+            f'📌 <i>{item.source}</i>'
+        )
+
+    lines.append("━━━━━━━━━━━━━━")
+    lines.append(f"📊 Всего новых новостей: <b>{len(news_items)}</b>")
+
+    send_telegram_message("\n\n".join(lines))
 
 
 def send_signals_to_telegram(signals: list, db) -> None:
-    """Отправляет только те сигналы, у которых сила >= порога из настроек."""
     for signal in signals:
+
         if signal.signal_strength < settings.SIGNAL_THRESHOLD:
             continue
+
         if signal.sent_to_telegram:
             continue
 
         message = format_signal_message(signal)
-        success = send_telegram_message(message)
 
-        if success:
+        if send_telegram_message(message):
             signal.sent_to_telegram = True
             db.add(signal)
 
