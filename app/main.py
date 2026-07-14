@@ -7,6 +7,7 @@
    - собирает новости
    - анализирует их через AI
    - рассылает сильные сигналы в Telegram
+3. Интерактивного Telegram-бота с кнопками (telegram_handlers.py)
 
 Запуск: uvicorn app.main:app --reload
 """
@@ -20,6 +21,7 @@ from app.models import init_db, get_db, Signal, News
 from app.news_fetcher import fetch_all_feeds
 from app.signal_engine import process_unprocessed_news
 from app.telegram_bot import send_signals_to_telegram, send_news_digest
+from app.telegram_handlers import start_bot_in_background, stop_bot
 
 
 def run_pipeline():
@@ -46,11 +48,22 @@ scheduler = BackgroundScheduler()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+
     scheduler.add_job(run_pipeline, "interval", minutes=settings.FETCH_INTERVAL_MINUTES, id="main_pipeline")
     scheduler.start()
     print("[main] Планировщик запущен")
+
+    # Поднимаем интерактивного Telegram-бота с кнопками
+    if settings.TELEGRAM_BOT_TOKEN:
+        start_bot_in_background()
+        print("[main] Telegram-бот с кнопками запущен")
+    else:
+        print("[main] TELEGRAM_BOT_TOKEN не задан — бот с кнопками не запущен")
+
     yield
+
     scheduler.shutdown()
+    stop_bot()
 
 
 app = FastAPI(title="Trading AI Assistant", lifespan=lifespan)
