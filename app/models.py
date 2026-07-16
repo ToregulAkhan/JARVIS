@@ -6,7 +6,8 @@
 - Signal: результат AI-анализа новости (актив, направление, уверенность)
 - Outcome: что реально произошло с ценой актива после сигнала (для проверки точности)
 """
-from datetime import datetime
+from datetime import datetime, timezone
+
 from sqlalchemy import (
     create_engine, Column, Integer, String, Text, DateTime, Float, Boolean, ForeignKey
 )
@@ -16,6 +17,10 @@ from app.config import settings
 Base = declarative_base()
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 class News(Base):
     __tablename__ = "news"
 
@@ -23,8 +28,8 @@ class News(Base):
     source = Column(String(255))          # откуда новость (investing, cointelegraph, ...)
     title = Column(Text)
     link = Column(String(1000), unique=True)  # используем для дедупликации по URL
-    published_at = Column(DateTime, default=datetime.utcnow)
-    fetched_at = Column(DateTime, default=datetime.utcnow)
+    published_at = Column(DateTime, default=_utc_now)
+    fetched_at = Column(DateTime, default=_utc_now)
     is_processed = Column(Boolean, default=False)  # прошла ли новость через AI-анализ
 
     signals = relationship("Signal", back_populates="news")
@@ -42,7 +47,7 @@ class Signal(Base):
     reasoning = Column(Text)                       # объяснение от AI
     signal_strength = Column(Float)                # итоговый балл с учётом кол-ва похожих новостей
 
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     sent_to_telegram = Column(Boolean, default=False)
 
     news = relationship("News", back_populates="signals")
@@ -84,6 +89,7 @@ def init_db():
 
 
 def get_db():
+    """Генератор сессии для FastAPI Depends()."""
     db = SessionLocal()
     try:
         yield db

@@ -2,17 +2,31 @@
 Отправка сигналов и новостей в Telegram.
 """
 
+import html
+import logging
+
 import requests
 
 from app.config import settings
 from app.models import Signal
+from app.price_data import generate_rsi_chart
 
+logger = logging.getLogger(__name__)
+
+# Telegram режет сообщения на 4096 символов; берём запас под HTML-теги
+TELEGRAM_MESSAGE_LIMIT = 4000
 
 DIRECTION_EMOJI = {
     "UP": "🟢",
     "DOWN": "🔴",
     "NEUTRAL": "⚪️",
 }
+
+
+def _truncate(text: str, limit: int = TELEGRAM_MESSAGE_LIMIT) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
 
 
 def get_news_emoji(title: str) -> str:
@@ -48,16 +62,17 @@ def format_signal_message(signal: Signal) -> str:
         "NEUTRAL": "Неопределённо",
     }.get(signal.direction, signal.direction)
 
-    source = signal.news.source if signal.news else "Неизвестно"
-    title = signal.news.title if signal.news else ""
-    link = signal.news.link if signal.news else ""
+    source = html.escape(signal.news.source if signal.news else "Неизвестно")
+    title = html.escape(signal.news.title if signal.news else "")
+    link = html.escape(signal.news.link if signal.news else "", quote=True)
+    reasoning = html.escape(signal.reasoning or "")
 
-    return f"""
+    message = f"""
 🚨 <b>НОВЫЙ ТОРГОВЫЙ СИГНАЛ</b>
 
 ━━━━━━━━━━━━━━
 
-{emoji} <b>Актив:</b> {signal.asset}
+{emoji} <b>Актив:</b> {html.escape(signal.asset or "")}
 
 📈 <b>Направление:</b> {direction_text}
 
@@ -67,7 +82,7 @@ def format_signal_message(signal: Signal) -> str:
 
 💡 <b>Причина:</b>
 
-{signal.reasoning}
+{reasoning}
 
 📰 <b>Источник:</b>
 {source}
@@ -81,21 +96,23 @@ def format_signal_message(signal: Signal) -> str:
 ━━━━━━━━━━━━━━
 """.strip()
 
+    return _truncate(message)
+
 
 def send_telegram_message(text: str) -> bool:
     if not settings.TELEGRAM_BOT_TOKEN:
-        print("[telegram] TELEGRAM_BOT_TOKEN отсутствует")
+        logger.error("TELEGRAM_BOT_TOKEN отсутствует")
         return False
 
     if not settings.TELEGRAM_CHAT_ID:
-        print("[telegram] TELEGRAM_CHAT_ID отсутствует")
+        logger.error("TELEGRAM_CHAT_ID отсутствует")
         return False
 
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
 
     payload = {
         "chat_id": settings.TELEGRAM_CHAT_ID,
-        "text": text,
+        "text": _truncate(text),
         "parse_mode": "HTML",
         "disable_web_page_preview": False,
     }
@@ -106,8 +123,56 @@ def send_telegram_message(text: str) -> bool:
         return True
 
     except Exception as e:
-        print(f"[telegram] {e}")
+        logger.error(f"Ошибка отправки сообщения: {e}")
         return False
+
+
+def send_telegram_photo(image_bytes: bytes, caption: str = "") -> bool:
+    """Отправляет изображение (например, график RSI) в Telegram-чат."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        logger.error("TELEGRAM_BOT_TOKEN отсутствует")
+        return False
+
+    if not settings.TELEGRAM_CHAT_ID:
+        logger.error("TELEGRAM_CHAT_ID отсутствует")
+        return False
+
+    url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendPhoto"
+
+    files = {"photo": ("rsi_chart.png", image_bytes, "image/png")}
+    data = {
+        "chat_id": settings.TELEGRAM_CHAT_ID,
+        "caption": _truncate(caption, 1000),  # у caption отдельный, более короткий лимит Telegram
+        "parse_mode": "HTML",
+    }
+
+    try:
+        response = requests.post(url, files=files, data=data, timeout=20)
+        response.raise_for_status()
+        return True
+
+    except Exception as e:
+        logger.error(f"Ошибка отправки графика: {e}")
+        return False
+
+
+def send_rsi_chart_for_gold() -> bool:
+    """
+    Строит и отправляет в Telegram график цены+RSI(4H) по золоту.
+    Используется отдельно и вызывается автоматически после сигнала по XAUUSD.
+    """
+    try:
+        image_bytes, rsi_value, status = generate_rsi_chart()
+    except Exception as e:
+        logger.error(f"Не удалось построить RSI-график: {e}")
+        return False
+
+    caption = (
+        f"📊 <b>RSI (4H) по золоту</b>\n\n"
+        f"Значение: <b>{rsi_value:.1f}</b>\n"
+        f"Статус: {status}"
+    )
+    return send_telegram_photo(image_bytes, caption)
 
 
 def send_news_digest(news_items: list, db) -> None:
@@ -120,11 +185,14 @@ def send_news_digest(news_items: list, db) -> None:
     ]
 
     for item in news_items[:10]:
-        emoji = get_news_emoji(item.title)
+        emoji = get_news_emoji(item.title or "")
+        title = html.escape(item.title or "")
+        link = html.escape(item.link or "", quote=True)
+        source = html.escape(item.source or "")
 
         lines.append(
-            f'{emoji} <a href="{item.link}">{item.title}</a>\n'
-            f'📌 <i>{item.source}</i>'
+            f'{emoji} <a href="{link}">{title}</a>\n'
+            f'📌 <i>{source}</i>'
         )
 
     lines.append("━━━━━━━━━━━━━━")
@@ -147,5 +215,9 @@ def send_signals_to_telegram(signals: list, db) -> None:
         if send_telegram_message(message):
             signal.sent_to_telegram = True
             db.add(signal)
+
+            # Вместе с сигналом по золоту сразу шлём график RSI (4H)
+            if (signal.asset or "").upper().replace("/", "") in {"XAUUSD", "XAU", "GOLD"}:
+                send_rsi_chart_for_gold()
 
     db.commit()

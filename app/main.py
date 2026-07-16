@@ -1,20 +1,21 @@
 """
 Точка входа в приложение.
 
+РУЧНОЙ РЕЖИМ: автоматический планировщик отключён.
+Всё происходит только по нажатию кнопок в Telegram-боте
+(telegram_handlers.py) либо через ручной вызов /run-now.
+
 Запускает:
 1. FastAPI сервер с эндпоинтами для просмотра сигналов/новостей
-2. Фоновый планировщик, который каждые N минут:
-   - собирает новости
-   - анализирует их через AI
-   - рассылает сильные сигналы в Telegram
-3. Интерактивного Telegram-бота с кнопками (telegram_handlers.py)
+2. Интерактивного Telegram-бота с кнопками (telegram_handlers.py)
 
-Запуск: uvicorn app.main:app --reload
+Запуск: uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
+import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends
+
+from fastapi import FastAPI, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
-from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.config import settings
 from app.models import init_db, get_db, Signal, News
@@ -23,10 +24,12 @@ from app.signal_engine import process_unprocessed_news
 from app.telegram_bot import send_signals_to_telegram, send_news_digest
 from app.telegram_handlers import start_bot_in_background, stop_bot
 
+logger = logging.getLogger(__name__)
+
 
 def run_pipeline():
     """Один полный цикл: сбор → анализ → рассылка."""
-    print(f"[pipeline] Запуск цикла в {settings.FETCH_INTERVAL_MINUTES} мин интервале")
+    logger.info("Ручной запуск пайплайна")
     db_gen = get_db()
     db: Session = next(db_gen)
 
@@ -40,29 +43,34 @@ def run_pipeline():
         send_signals_to_telegram(new_signals, db)
     finally:
         db.close()
+        db_gen.close()
 
 
-scheduler = BackgroundScheduler()
+def _require_admin_key(x_api_key: str | None) -> None:
+    if not settings.ADMIN_API_KEY:
+        return
+    if x_api_key != settings.ADMIN_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
 
-    scheduler.add_job(run_pipeline, "interval", minutes=settings.FETCH_INTERVAL_MINUTES, id="main_pipeline")
-    scheduler.start()
-    print("[main] Планировщик запущен")
+    if not settings.ADMIN_API_KEY:
+        logger.warning(
+            "ADMIN_API_KEY не задан — POST /run-now открыт без ключа "
+            "(задайте ключ в .env для продакшена)"
+        )
 
-    # Поднимаем интерактивного Telegram-бота с кнопками
     if settings.TELEGRAM_BOT_TOKEN:
         start_bot_in_background()
-        print("[main] Telegram-бот с кнопками запущен")
+        logger.info("Telegram-бот с кнопками запущен (ручной режим)")
     else:
-        print("[main] TELEGRAM_BOT_TOKEN не задан — бот с кнопками не запущен")
+        logger.warning("TELEGRAM_BOT_TOKEN не задан — бот с кнопками не запущен")
 
     yield
 
-    scheduler.shutdown()
     stop_bot()
 
 
@@ -102,13 +110,20 @@ def get_news(limit: int = 20, db: Session = Depends(get_db)):
     """Последние собранные новости."""
     news = db.query(News).order_by(News.fetched_at.desc()).limit(limit).all()
     return [
-        {"id": n.id, "source": n.source, "title": n.title, "link": n.link, "published_at": n.published_at}
+        {
+            "id": n.id,
+            "source": n.source,
+            "title": n.title,
+            "link": n.link,
+            "published_at": n.published_at,
+        }
         for n in news
     ]
 
 
 @app.post("/run-now")
-def run_now():
-    """Запустить цикл вручную (не дожидаясь таймера) — удобно для теста."""
+def run_now(x_api_key: str | None = Header(default=None, alias="X-API-Key")):
+    """Запустить цикл вручную. При заданном ADMIN_API_KEY нужен заголовок X-API-Key."""
+    _require_admin_key(x_api_key)
     run_pipeline()
     return {"status": "pipeline executed"}

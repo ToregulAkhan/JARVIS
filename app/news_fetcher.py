@@ -3,59 +3,112 @@
 
 Логика:
 1. Проходим по всем источникам из settings.RSS_FEEDS
-2. Парсим каждую ленту через feedparser
-3. Сохраняем в базу только новые новости (дедупликация по ссылке `link`)
+2. Скачиваем каждую ленту через requests (с таймаутом)
+3. Парсим полученные байты через feedparser
+4. Сохраняем в базу только новые новости (дедупликация по ссылке `link`)
 """
+import logging
+from datetime import datetime, timezone
+
 import feedparser
-from datetime import datetime
+import requests
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
 from app.models import News
 from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _fetch_feed_bytes(feed_url: str) -> bytes | None:
+    """Скачивает RSS-ленту с таймаутом. Возвращает None при любой ошибке сети."""
+    try:
+        response = requests.get(
+            feed_url,
+            timeout=settings.RSS_FETCH_TIMEOUT_SECONDS,
+            headers={"User-Agent": "Mozilla/5.0 (trading-ai-assistant)"},
+        )
+        response.raise_for_status()
+        return response.content
+    except Exception as e:
+        logger.warning(f"Не удалось скачать ленту {feed_url}: {e}")
+        return None
 
 
 def fetch_all_feeds(db: Session) -> list[News]:
     """
     Собирает новости со всех RSS-источников и сохраняет новые в базу.
-    Возвращает список только что добавленных новостей (для дальнейшего AI-анализа).
+    Возвращает список только что добавленных новостей.
     """
     new_items: list[News] = []
 
     for feed_url in settings.RSS_FEEDS:
+        raw = _fetch_feed_bytes(feed_url)
+        if raw is None:
+            continue
+
         try:
-            parsed = feedparser.parse(feed_url)
+            parsed = feedparser.parse(raw)
         except Exception as e:
-            print(f"[news_fetcher] Ошибка парсинга {feed_url}: {e}")
+            logger.warning(f"Ошибка парсинга {feed_url}: {e}")
+            continue
+
+        if parsed.bozo and not parsed.entries:
+            logger.warning(
+                f"Лента {feed_url} не распарсилась корректно (bozo={parsed.bozo})"
+            )
             continue
 
         source_name = parsed.feed.get("title", feed_url)
+        feed_added: list[News] = []
 
         for entry in parsed.entries:
             link = entry.get("link")
             if not link:
                 continue
 
-            # Дедупликация: если новость с такой ссылкой уже есть — пропускаем
             exists = db.query(News).filter(News.link == link).first()
             if exists:
                 continue
 
-            published_at = datetime.utcnow()
+            published_at = _utc_now()
             if entry.get("published_parsed"):
-                published_at = datetime(*entry.published_parsed[:6])
+                try:
+                    published_at = datetime(*entry.published_parsed[:6])
+                except (TypeError, ValueError):
+                    published_at = _utc_now()
+
+            title = (entry.get("title") or "").strip()
+            if not title:
+                continue
 
             news_item = News(
                 source=source_name,
-                title=entry.get("title", "").strip(),
+                title=title,
                 link=link,
                 published_at=published_at,
             )
             db.add(news_item)
-            new_items.append(news_item)
+            feed_added.append(news_item)
 
-        db.commit()
+        try:
+            db.commit()
+            new_items.extend(feed_added)
+        except IntegrityError:
+            # Гонка с другим потоком / дубликат link
+            db.rollback()
+            logger.warning(f"Конфликт уникальности при сохранении ленты {feed_url}")
 
     for item in new_items:
-        db.refresh(item)
+        try:
+            db.refresh(item)
+        except Exception:
+            pass
 
-    print(f"[news_fetcher] Добавлено новых новостей: {len(new_items)}")
+    logger.info(f"Добавлено новых новостей: {len(new_items)}")
     return new_items
