@@ -24,15 +24,20 @@ class Settings:
         "DATABASE_URL",
         "sqlite:///./trading_ai.db",
     )
+    SQLITE_PRAGMAS: list[str] = [
+        "PRAGMA journal_mode=WAL",
+        "PRAGMA synchronous=NORMAL",
+        "PRAGMA temp_store=MEMORY",
+        "PRAGMA foreign_keys=ON",
+    ]
 
     # ---------------- OpenRouter ----------------
 
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
-    OPENROUTER_MODEL: str = os.getenv(
-        "OPENROUTER_MODEL",
-        "deepseek/deepseek-r1-0528:free",
-    )
+    OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "")
+    OPENROUTER_MODELS: list[str] = []
     OPENROUTER_MAX_RETRIES: int = int(os.getenv("OPENROUTER_MAX_RETRIES", "3"))
+    OPENROUTER_TIMEOUT_SECONDS: int = int(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "30"))
 
     # ---------------- Telegram ----------------
 
@@ -72,6 +77,18 @@ class Settings:
     # ---------------- Кэш RSI-графика ----------------
 
     RSI_CACHE_TTL_SECONDS: int = int(os.getenv("RSI_CACHE_TTL_SECONDS", "240"))
+
+    # ---------------- Logging ----------------
+
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
+    LOG_FILE_PATH: str = os.getenv("LOG_FILE_PATH", "logs/trading_ai.log")
+
+    # ---------------- Cleanup ----------------
+
+    CLEANUP_ENABLED: bool = os.getenv("CLEANUP_ENABLED", "true").lower() == "true"
+    CLEANUP_INTERVAL_HOURS: int = int(os.getenv("CLEANUP_INTERVAL_HOURS", "24"))
+    NEWS_RETENTION_DAYS: int = int(os.getenv("NEWS_RETENTION_DAYS", "30"))
+    OUTCOME_RETENTION_DAYS: int = int(os.getenv("OUTCOME_RETENTION_DAYS", "90"))
 
 
 settings = Settings()

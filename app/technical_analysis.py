@@ -11,10 +11,13 @@ import logging
 import time
 from io import BytesIO
 
+import threading
+
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 import pandas as pd
 import yfinance as yf
 
@@ -25,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Per-asset in-memory cache {ticker: {image_bytes, rsi_value, status, ts}}
 _rsi_cache: dict[str, dict] = {}
+_RSI_LOCK = threading.RLock()
 
 
 def calculate_rsi(series: pd.Series, period: int = 14) -> pd.Series:
@@ -86,16 +90,17 @@ def generate_rsi_chart(asset: str, force_refresh: bool = False) -> tuple[bytes, 
         raise ValueError(f"Unknown asset: {asset}")
 
     now = time.time()
-    cached = _rsi_cache.get(ticker, {})
-    cache_age = now - cached.get("ts", 0)
+    with _RSI_LOCK:
+        cached = _rsi_cache.get(ticker, {})
+        cache_age = now - cached.get("ts", 0)
 
-    if (
-        not force_refresh
-        and cached.get("image_bytes") is not None
-        and cache_age < settings.RSI_CACHE_TTL_SECONDS
-    ):
-        logger.debug(f"RSI cache hit for {ticker} (age {cache_age:.0f}s)")
-        return cached["image_bytes"], cached["rsi_value"], cached["status"]
+        if (
+            not force_refresh
+            and cached.get("image_bytes") is not None
+            and cache_age < settings.RSI_CACHE_TTL_SECONDS
+        ):
+            logger.debug(f"RSI cache hit for {ticker} (age {cache_age:.0f}s)")
+            return cached["image_bytes"], cached["rsi_value"], cached["status"]
 
     close = _download_close(ticker)
     rsi = calculate_rsi(close)
@@ -113,7 +118,10 @@ def generate_rsi_chart(asset: str, force_refresh: bool = False) -> tuple[bytes, 
     status = _rsi_status(last_rsi)
     display = f"{cfg['emoji']} {cfg['name']} ({ticker})"
 
-    fig, (ax_price, ax_rsi) = plt.subplots(2, 1, figsize=(10, 6))
+    fig = Figure(figsize=(10, 6), dpi=120)
+    canvas = FigureCanvasAgg(fig)
+    ax_price = fig.add_subplot(211)
+    ax_rsi = fig.add_subplot(212)
 
     ax_price.plot(close.index, close.values)
     ax_price.set_title(display)
@@ -128,18 +136,18 @@ def generate_rsi_chart(asset: str, force_refresh: bool = False) -> tuple[bytes, 
 
     fig.tight_layout()
     buffer = BytesIO()
-    fig.savefig(buffer, format="png")
-    plt.close(fig)
+    canvas.print_png(buffer)
 
     buffer.seek(0)
     image_bytes = buffer.getvalue()
 
-    _rsi_cache[ticker] = {
-        "image_bytes": image_bytes,
-        "rsi_value": last_rsi,
-        "status": status,
-        "ts": now,
-    }
+    with _RSI_LOCK:
+        _rsi_cache[ticker] = {
+            "image_bytes": image_bytes,
+            "rsi_value": last_rsi,
+            "status": status,
+            "ts": now,
+        }
 
     return image_bytes, last_rsi, status
 

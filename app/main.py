@@ -12,12 +12,16 @@
 Запуск: uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 import logging
+import threading
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
+from app.cleanup import run_cleanup_loop
 from app.config import settings
+from app.logging_utils import configure_logging
 from app.models import init_db, get_db, Signal, News
 from app.assets import normalize_ticker
 from app.news_fetcher import fetch_all_feeds
@@ -25,11 +29,29 @@ from app.signal_engine import process_unprocessed_news
 from app.telegram_bot import send_signals_to_telegram, send_news_digest
 from app.telegram_handlers import start_bot_in_background, stop_bot
 
+configure_logging(settings)
+
 logger = logging.getLogger(__name__)
+
+
+def _validate_startup_config() -> None:
+    missing: list[str] = []
+    if not settings.OPENROUTER_API_KEY:
+        missing.append("OPENROUTER_API_KEY")
+    if not settings.TELEGRAM_BOT_TOKEN:
+        missing.append("TELEGRAM_BOT_TOKEN")
+    if not settings.TELEGRAM_CHAT_ID:
+        missing.append("TELEGRAM_CHAT_ID")
+
+    if missing:
+        raise RuntimeError(
+            "Missing required configuration: " + ", ".join(missing)
+        )
 
 
 def run_pipeline():
     """Один полный цикл: сбор → анализ → рассылка."""
+    started = time.time()
     logger.info("Ручной запуск пайплайна")
     db_gen = get_db()
     db: Session = next(db_gen)
@@ -46,6 +68,8 @@ def run_pipeline():
         db.close()
         db_gen.close()
 
+    logger.info("Pipeline completed", extra={"execution_time": f"{time.time() - started:.2f}s"})
+
 
 def _require_admin_key(x_api_key: str | None) -> None:
     if not settings.ADMIN_API_KEY:
@@ -56,6 +80,12 @@ def _require_admin_key(x_api_key: str | None) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        _validate_startup_config()
+    except RuntimeError as exc:
+        logger.critical(str(exc))
+        raise
+
     init_db()
 
     if not settings.ADMIN_API_KEY:
@@ -69,6 +99,15 @@ async def lifespan(app: FastAPI):
         logger.info("Telegram-бот с кнопками запущен (ручной режим)")
     else:
         logger.warning("TELEGRAM_BOT_TOKEN не задан — бот с кнопками не запущен")
+
+    if settings.CLEANUP_ENABLED:
+        cleanup_stop_event = threading.Event()
+        threading.Thread(
+            target=run_cleanup_loop,
+            args=(cleanup_stop_event,),
+            daemon=True,
+            name="cleanup-thread",
+        ).start()
 
     yield
 

@@ -12,6 +12,7 @@ from sqlalchemy import (
     create_engine, Column, Integer, String, Text, DateTime, Float, Boolean, ForeignKey
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
+from sqlalchemy import event, inspect, text
 from app.config import settings
 
 Base = declarative_base()
@@ -30,6 +31,7 @@ class News(Base):
     link = Column(String(1000), unique=True)
     published_at = Column(DateTime, default=_utc_now)
     fetched_at = Column(DateTime, default=_utc_now)
+    normalized_title_hash = Column(String(64), nullable=True, index=True)
 
     signals = relationship("Signal", back_populates="news")
     asset_processing = relationship("NewsAssetProcessing", back_populates="news")
@@ -91,12 +93,32 @@ engine = create_engine(
     settings.DATABASE_URL,
     connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {}
 )
+
+if "sqlite" in settings.DATABASE_URL:
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        for pragma in settings.SQLITE_PRAGMAS:
+            try:
+                cursor.execute(pragma)
+            except Exception:
+                pass
+        cursor.close()
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db():
     """Создаёт все таблицы, если их ещё нет."""
     Base.metadata.create_all(bind=engine)
+
+    with engine.begin() as conn:
+        inspector = inspect(conn)
+        news_columns = {c["name"] for c in inspector.get_columns("news")}
+        if "normalized_title_hash" not in news_columns:
+            conn.execute(
+                text("ALTER TABLE news ADD COLUMN normalized_title_hash VARCHAR(64)")
+            )
 
 
 def get_db():

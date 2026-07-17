@@ -1,6 +1,11 @@
 .env
 trading_ai.db
+trading_ai.db-wal
+trading_ai.db-shm
 __pycache__/
 *.pyc
 .venv/
 venv/
+logs/
+tmp/
+*.log

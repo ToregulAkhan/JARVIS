@@ -20,6 +20,7 @@ from app.assets import (
     normalize_ticker,
 )
 from app.models import News, NewsAssetProcessing, Signal
+from app.outcomes import create_outcome_for_signal
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +98,7 @@ def _create_signal_from_ai(
     db.add(signal)
     db.flush()
     signal.signal_strength = _calculate_signal_strength(db, signal)
+    create_outcome_for_signal(db, signal)
     return signal
 
 

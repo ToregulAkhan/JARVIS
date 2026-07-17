@@ -37,7 +37,7 @@ from app.ai_analyzer import analyze_news, synthesize_asset_report
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
 from app.config import settings
 from app.models import News, Signal
-from app.news_fetcher import _fetch_feed_bytes
+from app.news_fetcher import _fetch_feed_bytes, title_hash
 from app.signal_engine import (
     _create_signal_from_ai,
     _is_processed_for,
@@ -93,9 +93,14 @@ async def async_fetch_all_feeds(db: Session) -> list[News]:
 
         for entry in parsed.entries:
             link = entry.get("link")
-            if not link:
+            title = (entry.get("title") or "").strip()
+            if not link or not title:
                 continue
-            if db.query(News).filter(News.link == link).first():
+            if (
+                db.query(News)
+                .filter((News.link == link) | (News.normalized_title_hash == title_hash(title)))
+                .first()
+            ):
                 continue
 
             published_at = _utc_now()
@@ -105,12 +110,12 @@ async def async_fetch_all_feeds(db: Session) -> list[News]:
                 except (TypeError, ValueError):
                     published_at = _utc_now()
 
-            title = (entry.get("title") or "").strip()
-            if not title:
-                continue
-
             news_item = News(
-                source=source_name, title=title, link=link, published_at=published_at
+                source=source_name,
+                title=title,
+                link=link,
+                published_at=published_at,
+                normalized_title_hash=title_hash(title),
             )
             db.add(news_item)
             feed_added.append(news_item)

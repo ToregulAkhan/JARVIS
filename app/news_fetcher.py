@@ -7,7 +7,9 @@
 3. Парсим полученные байты через feedparser
 4. Сохраняем в базу только новые новости (дедупликация по ссылке `link`)
 """
+import hashlib
 import logging
+import re
 from datetime import datetime, timezone
 
 import feedparser
@@ -19,6 +21,20 @@ from app.models import News
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def normalize_title_for_dedup(title: str | None) -> str:
+    if not title:
+        return ""
+    text = title.lower()
+    text = re.sub(r"[^\w\s]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def title_hash(title: str | None) -> str:
+    normalized = normalize_title_for_dedup(title)
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def _utc_now() -> datetime:
@@ -72,7 +88,17 @@ def fetch_all_feeds(db: Session) -> list[News]:
             if not link:
                 continue
 
-            exists = db.query(News).filter(News.link == link).first()
+            title = (entry.get("title") or "").strip()
+            if not title:
+                continue
+
+            normalized_title = normalize_title_for_dedup(title)
+            title_signature = title_hash(title)
+            exists = (
+                db.query(News)
+                .filter((News.link == link) | (News.normalized_title_hash == title_signature))
+                .first()
+            )
             if exists:
                 continue
 
@@ -83,15 +109,12 @@ def fetch_all_feeds(db: Session) -> list[News]:
                 except (TypeError, ValueError):
                     published_at = _utc_now()
 
-            title = (entry.get("title") or "").strip()
-            if not title:
-                continue
-
             news_item = News(
                 source=source_name,
                 title=title,
                 link=link,
                 published_at=published_at,
+                normalized_title_hash=title_signature,
             )
             db.add(news_item)
             feed_added.append(news_item)

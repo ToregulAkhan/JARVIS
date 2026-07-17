@@ -393,6 +393,7 @@ BTN_RSI = "📈 RSI"
 BTN_TECHNICAL = "📉 Technical Analysis"
 BTN_SIGNAL_HISTORY = "📜 Signal History"
 BTN_REFRESH = "🔄 Refresh"
+BTN_ACCURACY = "📈 Accuracy"
 
 DASHBOARD_BUTTONS = [
     BTN_LATEST_SIGNAL,
@@ -402,6 +403,7 @@ DASHBOARD_BUTTONS = [
     BTN_TECHNICAL,
     BTN_SIGNAL_HISTORY,
     BTN_REFRESH,
+    BTN_ACCURACY,
     BTN_BACK,
 ]
 

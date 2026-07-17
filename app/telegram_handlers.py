@@ -39,6 +39,7 @@ from telegram.ext import (
 
 from app.assets import (
     BTN_AI_ANALYSIS,
+    BTN_ACCURACY,
     BTN_BACK,
     BTN_LATEST_NEWS,
     BTN_LATEST_SIGNAL,
@@ -67,6 +68,7 @@ from app.async_helpers import (
 )
 from app.config import settings
 from app.models import get_db
+from app.outcomes import get_outcome_stats
 from app.signal_engine import (
     filter_news_for_asset,
     get_latest_signal,
@@ -158,8 +160,10 @@ def _task_key(update: Update) -> int:
 
 async def _is_authorized(update: Update) -> bool:
     if not settings.TELEGRAM_CHAT_ID:
-        logger.warning("TELEGRAM_CHAT_ID not set — bot responds to ANY user!")
-        return True
+        logger.error("TELEGRAM_CHAT_ID is required for bot startup")
+        if update.message:
+            await update.message.reply_text("⚠️ Bot is not configured correctly.")
+        return False
 
     chat_id = str(update.effective_chat.id) if update.effective_chat else None
     if chat_id != str(settings.TELEGRAM_CHAT_ID):
@@ -514,6 +518,33 @@ async def show_technical_analysis(
     await update.message.reply_text(_truncate(text), parse_mode="HTML")
 
 
+async def show_accuracy(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    db, gen = _open_db()
+    try:
+        stats = get_outcome_stats(db)
+        text = (
+            "📈 <b>Accuracy Overview</b>\n\n"
+            f"Total outcomes: <b>{stats['total_outcomes']}</b>\n"
+            f"Overall accuracy: <b>{stats['accuracy']:.2f}%</b>\n"
+            f"Average confidence: <b>{stats['average_confidence']:.2f}</b>\n\n"
+            "By asset:\n"
+        )
+        if stats["accuracy_by_asset"]:
+            for asset_name, accuracy in stats["accuracy_by_asset"].items():
+                text += f"• {asset_name}: <b>{accuracy:.2f}%</b>\n"
+        else:
+            text += "• No completed outcomes yet."
+        await update.message.reply_text(_truncate(text), parse_mode="HTML")
+    except Exception as e:
+        logger.exception("show_accuracy failed")
+        await update.message.reply_text(f"⚠️ Error: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
 async def show_signal_history(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
@@ -602,6 +633,7 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_TECHNICAL: show_technical_analysis,
     BTN_SIGNAL_HISTORY: show_signal_history,
     BTN_REFRESH: refresh_asset,
+    BTN_ACCURACY: show_accuracy,
 }
 
 
