@@ -8,6 +8,16 @@ Selected asset is stored in context.user_data["asset"].
 Current screen in context.user_data["nav"]: main | category | dashboard | settings
 
 All dashboard actions are handled by reusable functions parameterized by asset ticker.
+
+Responsiveness
+--------------
+Four dashboard actions are expensive (AI Analysis, Refresh, RSI, Technical
+Analysis). They run as background asyncio.Tasks via `task_manager` instead
+of being awaited directly in the handler, so pressing a button never blocks
+the bot. Pressing ANY other dashboard button while one of them is running
+cancels it immediately and starts (or runs) the newly requested action —
+see app/task_manager.py and app/async_helpers.py for how cancellation is
+made to actually take effect quickly around blocking libraries.
 """
 
 from __future__ import annotations
@@ -47,17 +57,23 @@ from app.assets import (
     is_relevant_to_asset,
     normalize_ticker,
 )
+from app.async_helpers import (
+    async_fetch_all_feeds,
+    async_generate_asset_report,
+    async_generate_rsi_chart,
+    async_get_technical_summary,
+    async_process_unprocessed_news,
+    async_send_signals_to_telegram,
+)
 from app.config import settings
 from app.models import get_db
-from app.news_fetcher import fetch_all_feeds
 from app.signal_engine import (
     filter_news_for_asset,
     get_latest_signal,
     get_signal_history,
-    process_unprocessed_news,
 )
-from app.telegram_bot import send_signals_to_telegram
-from app.technical_analysis import generate_rsi_chart, get_technical_summary
+from app.task_manager import task_manager
+from app.technical_analysis import get_technical_summary  # noqa: F401 (kept for type parity)
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +84,10 @@ DIRECTION_LABEL = {
     "DOWN": "🔴 Down",
     "NEUTRAL": "⚪️ Neutral",
 }
+
+# Dashboard actions expensive enough that they must run as a cancellable
+# background task instead of being awaited directly in the handler.
+LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL}
 
 # ---------------------------------------------------------------------------
 # Keyboards
@@ -131,6 +151,11 @@ def _asset_header(ticker: str) -> str:
     return f"{cfg['emoji']} {cfg['name']} ({ticker})"
 
 
+def _task_key(update: Update) -> int:
+    """One background-task slot per Telegram chat."""
+    return update.effective_chat.id if update.effective_chat else 0
+
+
 async def _is_authorized(update: Update) -> bool:
     if not settings.TELEGRAM_CHAT_ID:
         logger.warning("TELEGRAM_CHAT_ID not set — bot responds to ANY user!")
@@ -147,6 +172,67 @@ async def _is_authorized(update: Update) -> bool:
 
 def _require_asset(context: ContextTypes.DEFAULT_TYPE) -> str | None:
     return context.user_data.get("asset")
+
+
+def format_asset_report(report: dict) -> str:
+    """Render the single consolidated AI Analysis report as HTML.
+
+    Every field that can contain free-form/AI-generated text is passed
+    through html.escape — Telegram's HTML parser treats a raw '<' or '>'
+    (e.g. "price < SMA20") as the start of a tag and rejects the whole
+    message, so nothing user- or model-generated goes in unescaped.
+    """
+    ticker = report["ticker"]
+    cfg = get_asset(ticker)
+    asset_label = f"{cfg['emoji']} {cfg['name']} ({ticker})" if cfg else ticker
+
+    direction_emoji = {"UP": "🟢", "DOWN": "🔴", "NEUTRAL": "⚪️"}.get(report["direction"], "⚪️")
+    direction_text = {"UP": "Bullish", "DOWN": "Bearish", "NEUTRAL": "Neutral"}.get(
+        report["direction"], report["direction"]
+    )
+    rec_emoji = {"BUY": "🟢", "SELL": "🔴", "HOLD": "🟡"}.get(report["recommendation"], "🟡")
+    risk_emoji = {"LOW": "🟢", "MEDIUM": "🟡", "HIGH": "🔴"}.get(report["risk_level"], "🟡")
+
+    lines = [
+        f"📑 <b>MARKET REPORT — {html.escape(asset_label)}</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        f"{direction_emoji} <b>Overall Direction:</b> {direction_text}",
+        f"🎯 <b>Overall Confidence:</b> {report['confidence']}/100",
+        "",
+    ]
+
+    ta = report.get("technical")
+    if ta:
+        lines += [
+            "📊 <b>Technical Snapshot</b>",
+            f"Price: <b>{ta['last_price']:.4f}</b> "
+            f"({'+' if ta['change_pct'] >= 0 else ''}{ta['change_pct']}%)",
+            f"RSI (daily): <b>{ta['rsi_daily']}</b> — {html.escape(str(ta['rsi_status']))}",
+            f"SMA20: {ta['sma20']}  •  SMA50: {ta['sma50']}",
+            f"Trend: {html.escape(str(ta['trend']))}",
+            "",
+        ]
+
+    if report["news_summary"]:
+        lines.append("📰 <b>Key News</b>")
+        for bullet in report["news_summary"]:
+            lines.append(f"• {html.escape(bullet)}")
+        lines.append("")
+
+    if report["reasoning"]:
+        lines += ["💡 <b>Analyst Reasoning</b>", html.escape(report["reasoning"]), ""]
+
+    lines += [
+        f"{rec_emoji} <b>Recommendation:</b> {report['recommendation']}",
+        f"{risk_emoji} <b>Risk Level:</b> {report['risk_level']}",
+        "",
+        f"📚 Based on {report['news_count']} analyzed article(s)",
+        f"🕒 {report['generated_at'].strftime('%d.%m.%Y %H:%M')} UTC",
+        "━━━━━━━━━━━━━━",
+    ]
+
+    return _truncate("\n".join(lines))
 
 
 # ---------------------------------------------------------------------------
@@ -248,6 +334,8 @@ async def show_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await task_manager.cancel(_task_key(update), reason="navigated back")
+
     nav = context.user_data.get("nav", "main")
 
     if nav == "dashboard":
@@ -265,6 +353,11 @@ async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 # ---------------------------------------------------------------------------
 # Dashboard actions (asset-parameterized)
 # ---------------------------------------------------------------------------
+# show_latest_signal / show_latest_news / show_signal_history only read from
+# the local DB — fast, so they run directly (no background task needed).
+# analyze_asset / show_rsi / show_technical_analysis / refresh_asset call
+# out to the AI, yfinance, matplotlib or RSS feeds — those are the ones
+# wrapped by task_manager in route_message() below.
 
 
 async def show_latest_signal(
@@ -334,6 +427,12 @@ async def show_latest_news(
 async def analyze_asset(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
+    """
+    Collects every relevant news item for `asset`, analyzes whatever hasn't
+    been analyzed yet (reusing cached results for anything already
+    processed — never re-calling the AI for the same news item twice), then
+    sends exactly ONE consolidated market report. No per-article messages.
+    """
     ticker = normalize_ticker(asset)
     await update.message.reply_text(
         f"⏳ Running AI analysis for {_asset_header(ticker)}..."
@@ -341,34 +440,20 @@ async def analyze_asset(
 
     db, gen = _open_db()
     try:
-        new_signals = process_unprocessed_news(db, ticker)
-        strong = [
-            s for s in new_signals
-            if (s.signal_strength or 0) >= settings.SIGNAL_THRESHOLD
-        ]
+        report = await async_generate_asset_report(db, ticker)
 
-        if not strong:
+        if report is None:
             await update.message.reply_text(
-                f"No new strong signals for {_asset_header(ticker)}.\n"
-                f"(threshold ≥ {settings.SIGNAL_THRESHOLD}, or no relevant news / "
-                "already processed)."
+                f"No important news found for {_asset_header(ticker)} right now — "
+                "nothing to report."
             )
-        else:
-            for s in strong:
-                reasoning = html.escape(s.reasoning or "")
-                text = (
-                    f"🤖 <b>AI Analysis — {_asset_header(ticker)}</b>\n\n"
-                    f"Direction: {DIRECTION_LABEL.get(s.direction, s.direction)}\n"
-                    f"AI confidence: {s.confidence}/100\n"
-                    f"Signal strength: {s.signal_strength}/100\n\n"
-                    f"💡 {reasoning}"
-                )
-                await update.message.reply_text(_truncate(text), parse_mode="HTML")
-                s.sent_to_telegram = True
-                db.add(s)
-            db.commit()
+            return
 
+        await update.message.reply_text(format_asset_report(report), parse_mode="HTML")
         await show_rsi(update, context, ticker)
+    except asyncio.CancelledError:
+        logger.info(f"analyze_asset cancelled for {ticker}")
+        raise
     except Exception as e:
         logger.exception("analyze_asset failed")
         await update.message.reply_text(f"⚠️ Error: {e}")
@@ -382,7 +467,10 @@ async def show_rsi(
 ) -> None:
     ticker = normalize_ticker(asset)
     try:
-        image_bytes, rsi_value, status = generate_rsi_chart(ticker)
+        image_bytes, rsi_value, status = await async_generate_rsi_chart(ticker)
+    except asyncio.CancelledError:
+        logger.info(f"show_rsi cancelled for {ticker}")
+        raise
     except Exception as e:
         logger.warning(f"RSI failed for {ticker}: {e}")
         await update.message.reply_text(f"⚠️ Could not build RSI chart: {e}")
@@ -405,7 +493,10 @@ async def show_technical_analysis(
 ) -> None:
     ticker = normalize_ticker(asset)
     try:
-        ta = get_technical_summary(ticker)
+        ta = await async_get_technical_summary(ticker)
+    except asyncio.CancelledError:
+        logger.info(f"show_technical_analysis cancelled for {ticker}")
+        raise
     except Exception as e:
         logger.warning(f"TA failed for {ticker}: {e}")
         await update.message.reply_text(f"⚠️ Technical analysis error: {e}")
@@ -415,10 +506,10 @@ async def show_technical_analysis(
         f"📉 <b>Technical Analysis — {_asset_header(ticker)}</b>\n\n"
         f"Price: <b>{ta['last_price']:.4f}</b> "
         f"({'+' if ta['change_pct'] >= 0 else ''}{ta['change_pct']}%)\n"
-        f"RSI (daily): <b>{ta['rsi_daily']}</b> — {ta['rsi_status']}\n"
+        f"RSI (daily): <b>{ta['rsi_daily']}</b> — {html.escape(ta['rsi_status'])}\n"
         f"SMA 20: {ta['sma20']}\n"
         f"SMA 50: {ta['sma50']}\n"
-        f"Trend: {ta['trend']}"
+        f"Trend: {html.escape(ta['trend'])}"
     )
     await update.message.reply_text(_truncate(text), parse_mode="HTML")
 
@@ -465,14 +556,14 @@ async def refresh_asset(
 
     db, gen = _open_db()
     try:
-        new_news = fetch_all_feeds(db)
+        new_news = await async_fetch_all_feeds(db)
         relevant_new = [
             n for n in new_news
             if is_relevant_to_asset(n.title or "", ticker)
         ]
 
-        new_signals = process_unprocessed_news(db, ticker)
-        send_signals_to_telegram(new_signals, db, asset=ticker)
+        new_signals = await async_process_unprocessed_news(db, ticker)
+        await async_send_signals_to_telegram(new_signals, db, asset=ticker)
 
         strong = [
             s for s in new_signals
@@ -488,6 +579,9 @@ async def refresh_asset(
             parse_mode="HTML",
         )
         await show_rsi(update, context, ticker)
+    except asyncio.CancelledError:
+        logger.info(f"refresh_asset cancelled for {ticker}")
+        raise
     except Exception as e:
         logger.exception("refresh_asset failed")
         await update.message.reply_text(f"⚠️ Error: {e}")
@@ -538,10 +632,12 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if nav == "main":
         if text == BTN_SETTINGS:
+            await task_manager.cancel(_task_key(update), reason="opened settings")
             await show_settings(update, context)
             return
         cat_id = category_from_button(text)
         if cat_id:
+            await task_manager.cancel(_task_key(update), reason="changed category")
             await show_category_menu(update, context, cat_id)
             return
         await show_main_menu(update, context, hint=True)
@@ -551,6 +647,7 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         category = context.user_data.get("category")
         ticker = asset_from_button(text, category)
         if ticker:
+            await task_manager.cancel(_task_key(update), reason="changed asset")
             await show_dashboard(update, context, ticker)
             return
         await show_category_menu(update, context, category, hint=True)
@@ -561,10 +658,28 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         if not asset:
             await show_main_menu(update, context)
             return
+
         action = _DASHBOARD_ACTIONS.get(text)
         if action:
-            await action(update, context, asset)
+            key = _task_key(update)
+            if text in LONG_RUNNING_ACTIONS:
+                # Cancels whatever was previously running for this chat
+                # (long or otherwise) and starts this one in the
+                # background — the handler returns immediately, so the
+                # bot stays responsive to the very next button press.
+                await task_manager.start(
+                    key,
+                    lambda: action(update, context, asset),
+                    label=f"{text} [{asset}]",
+                )
+            else:
+                # Quick, DB-only action: still cancel any long task that
+                # might be running (per the requirement that switching
+                # screens always interrupts prior work), then just run it.
+                await task_manager.cancel(key, reason=f"switched to {text}")
+                await action(update, context, asset)
             return
+
         await show_dashboard(update, context, asset, hint=True)
         return
 
@@ -626,6 +741,7 @@ def stop_bot() -> None:
         return
 
     async def _shutdown():
+        await task_manager.cancel_all()
         try:
             await _bot_app.updater.stop()
         except Exception:
