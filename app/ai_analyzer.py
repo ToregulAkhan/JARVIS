@@ -1,16 +1,20 @@
 """
-AI-анализ новостей через OpenRouter.
+AI news analysis via OpenRouter — asset-aware.
 
-Возвращает:
-- list[dict] — успешный ответ (может быть пустым, если новость не про золото)
-- None — сбой API / сети / исчерпаны ретраи (новость НЕльзя помечать обработанной)
+Returns:
+- list[dict] — successful response (may be empty if news doesn't affect the asset)
+- None — API/network failure (news must NOT be marked processed)
 """
+
+from __future__ import annotations
 
 import json
 import logging
 import time
 
 from openai import OpenAI
+
+from app.assets import get_asset, normalize_ticker
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -20,37 +24,44 @@ client = OpenAI(
     base_url="https://openrouter.ai/api/v1",
 )
 
-SYSTEM_PROMPT = """
-Ты профессиональный финансовый аналитик.
+_RETRYABLE_MARKERS = ("429", "500", "502", "503", "504", "timeout", "timed out")
 
-Проанализируй заголовок новости.
 
-Найди влияние ТОЛЬКО на золото (XAUUSD).
+def _build_system_prompt(asset: str) -> str:
+    ticker = normalize_ticker(asset)
+    cfg = get_asset(ticker)
+    display = cfg["name"] if cfg else ticker
 
-Если новость не влияет на золото — верни:
+    return f"""You are a professional financial analyst.
 
-{
+Analyze the news headline.
+
+Find impact ONLY on {display} ({ticker}).
+
+If the news does NOT affect {ticker}, return:
+
+{{
   "assets": []
-}
+}}
 
-Если влияет, верни:
+If it does affect {ticker}, return:
 
-{
+{{
   "assets":[
-    {
-      "ticker":"XAUUSD",
+    {{
+      "ticker":"{ticker}",
       "direction":"UP",
       "confidence":80,
-      "reasoning":"Краткое объяснение."
-    }
+      "reasoning":"Brief explanation."
+    }}
   ]
-}
+}}
 
-Верни ТОЛЬКО JSON.
-Без ```json и без какого-либо текста.
-"""
+direction must be one of: UP, DOWN, NEUTRAL.
+confidence is 0-100.
 
-_RETRYABLE_MARKERS = ("429", "500", "502", "503", "504", "timeout", "timed out")
+Return ONLY JSON.
+No ```json and no other text."""
 
 
 def _is_retryable(error: Exception) -> bool:
@@ -58,15 +69,23 @@ def _is_retryable(error: Exception) -> bool:
     return any(marker in text for marker in _RETRYABLE_MARKERS)
 
 
-def analyze_news(title: str) -> list[dict] | None:
+def analyze_news(title: str, asset: str) -> list[dict] | None:
     """
-    Успех → список активов (возможно пустой).
-    Сбой → None (вызывающий код не должен ставить is_processed=True).
+    Analyze a headline for a single asset.
+
+    Success → list of asset dicts (possibly empty).
+    Failure → None (caller must NOT mark news as processed).
     """
+    ticker = normalize_ticker(asset)
+    if not get_asset(ticker):
+        logger.error(f"Unknown asset for AI analysis: {asset}")
+        return []
+
     if not settings.OPENROUTER_API_KEY:
-        logger.error("OPENROUTER_API_KEY отсутствует")
+        logger.error("OPENROUTER_API_KEY is missing")
         return None
 
+    system_prompt = _build_system_prompt(ticker)
     last_error: Exception | None = None
 
     for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
@@ -75,36 +94,33 @@ def analyze_news(title: str) -> list[dict] | None:
                 model=settings.OPENROUTER_MODEL,
                 temperature=0.2,
                 messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": title},
                 ],
             )
 
             content = response.choices[0].message.content
             if not content:
-                raise ValueError("Пустой ответ модели")
+                raise ValueError("Empty model response")
 
-            text = content.strip()
-            logger.debug(f"[NEWS] {title}")
+            text = content.strip().replace("```json", "").replace("```", "").strip()
+            logger.debug(f"[AI {ticker}] {title}")
             logger.debug(f"[RAW] {text}")
 
-            text = text.replace("```json", "").replace("```", "").strip()
             data = json.loads(text)
-
             assets = data.get("assets", [])
+
             if not isinstance(assets, list):
                 logger.warning(
-                    f"AI вернул assets не списком для новости '{title}': {assets!r}"
+                    f"AI returned non-list assets for '{title}' / {ticker}: {assets!r}"
                 )
                 return []
 
-            logger.info(f"[PARSED] {title!r} -> {len(assets)} актив(ов)")
+            logger.info(f"[PARSED {ticker}] {title!r} -> {len(assets)} signal(s)")
             return assets
 
         except json.JSONDecodeError as e:
-            # Невалидный JSON от модели — повтор обычно бесполезен.
-            # Считаем «успешным пустым» анализом, чтобы не крутить одну новость вечно.
-            logger.error(f"AI вернул невалидный JSON для новости '{title}': {e}")
+            logger.error(f"Invalid JSON from AI for '{title}' / {ticker}: {e}")
             return []
 
         except Exception as e:
@@ -112,16 +128,16 @@ def analyze_news(title: str) -> list[dict] | None:
             if attempt < settings.OPENROUTER_MAX_RETRIES and _is_retryable(e):
                 wait = 2 ** (attempt - 1)
                 logger.warning(
-                    f"Временная ошибка AI (попытка {attempt}/{settings.OPENROUTER_MAX_RETRIES}) "
-                    f"для '{title}': {e}. Повтор через {wait}с."
+                    f"Transient AI error ({attempt}/{settings.OPENROUTER_MAX_RETRIES}) "
+                    f"for '{title}' / {ticker}: {e}. Retry in {wait}s."
                 )
                 time.sleep(wait)
                 continue
 
-            logger.error(f"Ошибка AI для новости '{title}': {e}")
+            logger.error(f"AI error for '{title}' / {ticker}: {e}")
             return None
 
     logger.error(
-        f"Не удалось получить ответ AI после всех попыток для '{title}': {last_error}"
+        f"AI failed after all retries for '{title}' / {ticker}: {last_error}"
     )
     return None

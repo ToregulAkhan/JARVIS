@@ -25,14 +25,25 @@ class News(Base):
     __tablename__ = "news"
 
     id = Column(Integer, primary_key=True, index=True)
-    source = Column(String(255))          # откуда новость (investing, cointelegraph, ...)
+    source = Column(String(255))
     title = Column(Text)
-    link = Column(String(1000), unique=True)  # используем для дедупликации по URL
+    link = Column(String(1000), unique=True)
     published_at = Column(DateTime, default=_utc_now)
     fetched_at = Column(DateTime, default=_utc_now)
-    is_processed = Column(Boolean, default=False)  # прошла ли новость через AI-анализ
 
     signals = relationship("Signal", back_populates="news")
+    asset_processing = relationship("NewsAssetProcessing", back_populates="news")
+
+
+class NewsAssetProcessing(Base):
+    """Tracks per-asset AI processing status for each news item."""
+    __tablename__ = "news_asset_processing"
+
+    news_id = Column(Integer, ForeignKey("news.id"), primary_key=True)
+    asset = Column(String(50), primary_key=True)
+    processed_at = Column(DateTime, default=_utc_now)
+
+    news = relationship("News", back_populates="asset_processing")
 
 
 class Signal(Base):

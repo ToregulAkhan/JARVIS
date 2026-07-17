@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import init_db, get_db, Signal, News
+from app.assets import normalize_ticker
 from app.news_fetcher import fetch_all_feeds
 from app.signal_engine import process_unprocessed_news
 from app.telegram_bot import send_signals_to_telegram, send_news_digest
@@ -83,10 +84,17 @@ def root():
 
 
 @app.get("/signals")
-def get_signals(limit: int = 20, db: Session = Depends(get_db)):
-    """Последние сигналы, отсортированные по силе сигнала."""
+def get_signals(
+    limit: int = 20,
+    asset: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Latest signals, optionally filtered by asset ticker."""
+    query = db.query(Signal)
+    if asset:
+        query = query.filter(Signal.asset == normalize_ticker(asset))
     signals = (
-        db.query(Signal)
+        query
         .order_by(Signal.signal_strength.desc(), Signal.created_at.desc())
         .limit(limit)
         .all()

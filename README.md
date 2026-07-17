@@ -1,93 +1,93 @@
-# Trading AI Assistant
+# Trading AI Assistant — Multi-Asset
 
-AI-помощник по золоту (XAUUSD): собирает финансовые новости из RSS,
-фильтрует по релевантности, анализирует через OpenRouter и присылает
-торговые сигналы в Telegram вместе с графиком RSI.
+AI-powered trading assistant: collects financial news from RSS, filters by asset,
+analyzes via OpenRouter, and delivers signals + technical analysis through Telegram.
 
-## Как это работает
+## Architecture
 
 ```
-RSS → news_fetcher → фильтр золота → OpenRouter (ai_analyzer)
-    → сила сигнала (signal_engine) → Telegram + RSI (4H)
+app/assets.py              ← single source of truth (add new assets here only)
+app/news_fetcher.py        ← RSS ingestion
+app/signal_engine.py       ← keyword filter + signal pipeline (asset-aware)
+app/ai_analyzer.py         ← OpenRouter analysis per asset
+app/technical_analysis.py  ← RSI + TA (yfinance, per asset)
+app/telegram_handlers.py   ← multi-level menu + dynamic dashboard
+app/telegram_bot.py        ← push formatting & delivery
+app/main.py                ← FastAPI + lifespan
 ```
 
-Режим **ручной**: пайплайн запускается кнопками бота или `POST /run-now`.
-Автопланировщик отключён (можно вернуть в `main.py`).
+## Supported markets
 
-## Установка
+| Category | Assets |
+|----------|--------|
+| Gold | XAUUSD, XAGUSD |
+| Forex | EURUSD, GBPUSD, USDJPY, USDCHF, AUDUSD, USDCAD, NZDUSD |
+| Indices | SPX500, NASDAQ, DOW, DAX, NIKKEI |
+| Crypto | BTCUSD, ETHUSD, SOLUSD, BNBUSD, XRPUSD |
+| Oil | BRENT, WTI |
 
-1. Зависимости:
+## Bot navigation
+
+```
+📊 Select Market
+  → Category (Gold / Forex / …)
+    → Asset (XAUUSD / EURUSD / …)
+      → Dashboard (same for every asset)
+          📊 Latest Signal | 📰 Latest News | 🤖 AI Analysis
+          📈 RSI | 📉 Technical Analysis | 📜 Signal History
+          🔄 Refresh | ⬅️ Back
+```
+
+Selected asset is stored in `context.user_data["asset"]`.
+
+## Adding a new asset
+
+Edit **only** `app/assets.py`:
+
+```python
+"TICKER": {
+    "name": "Display Name",
+    "category": "forex",       # existing category id
+    "emoji": "💶",
+    "yfinance": "TICKER=X",
+    "aliases": ["ALT1", "ALT2"],
+    "keywords": {
+        "strong": ["keyword1", ...],
+        "weak": ["keyword2", ...],
+    },
+},
+```
+
+No other code changes required.
+
+## Setup
 
 ```bash
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
-```
-
-2. Скопируйте `.env.example` в `.env` и заполните:
-
-```bash
 copy .env.example .env
 ```
 
-Обязательно:
-- `OPENROUTER_API_KEY` — https://openrouter.ai/keys
-- `TELEGRAM_BOT_TOKEN` — @BotFather
-- `TELEGRAM_CHAT_ID` — ваш chat id
+Required in `.env`:
+- `OPENROUTER_API_KEY`
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
 
-Рекомендуется в проде:
-- `ADMIN_API_KEY` — защита `POST /run-now` (заголовок `X-API-Key`)
+Recommended:
+- `ADMIN_API_KEY` — protects `POST /run-now`
 
-3. Запуск:
+## Run
 
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Или `start_bot.bat` (Windows).
+API:
+- `GET /signals?asset=XAUUSD` — filter signals by asset
+- `POST /run-now` — full pipeline for all assets
 
-После запуска:
-- `GET /` — healthcheck
-- `GET /news` — новости
-- `GET /signals` — сигналы
-- `POST /run-now` — ручной цикл (с `X-API-Key`, если задан `ADMIN_API_KEY`)
+## Database
 
-## Структура
-
-```
-app/
-  config.py            — настройки из .env
-  models.py            — News, Signal, Outcome
-  news_fetcher.py      — RSS
-  ai_analyzer.py       — OpenRouter
-  signal_engine.py     — фильтр + сила сигнала
-  price_data.py        — цена золота + RSI (yfinance)
-  telegram_bot.py      — push сообщений/графиков
-  telegram_handlers.py — интерактивный бот с кнопками
-  main.py              — FastAPI + lifespan
-```
-
-## Кнопки бота
-
-| Кнопка | Действие |
-|--------|----------|
-| Новости по золоту | последние релевантные заголовки |
-| Анализ золота | AI по необработанным + RSI |
-| Последний сигнал | последний XAUUSD + RSI |
-| История сигналов | последние 10 |
-| Обновить данные | полный цикл: сбор → анализ → рассылка |
-
-## Важные ограничения
-
-1. **Outcome** (проверка точности по цене через 1h/4h/24h) пока не заполняется —
-   следующий шаг развития.
-2. Дедупликация новостей — только по URL; перепечатки с разных сайтов
-   могут усиливать сигнал.
-3. Без `TELEGRAM_CHAT_ID` бот отвечает всем (опасно).
-4. Без `ADMIN_API_KEY` эндпоинт `/run-now` открыт.
-
-## Следующие шаги
-
-- [ ] Автозаполнение `Outcome` по цене после сигнала
-- [ ] Семантическая дедупликация заголовков
-- [ ] Веб-интерфейс поверх `/signals` и `/news`
+Per-asset news processing tracked in `news_asset_processing` table
+(replaces the old single `is_processed` flag on news).
