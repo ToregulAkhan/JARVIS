@@ -356,7 +356,7 @@ ASSETS: dict[str, AssetConfig] = {
             ],
             "weak": [
                 "oil", "energy", "refinery", "gasoline", "diesel",
-                "iran", "israel", "russia", "ukraine", "war", "sanctions",
+                "iron", "israel", "russia", "ukraine", "war", "sanctions",
             ],
         },
     },
@@ -374,7 +374,7 @@ ASSETS: dict[str, AssetConfig] = {
             ],
             "weak": [
                 "oil", "energy", "refinery", "gasoline", "diesel",
-                "iran", "israel", "hormuz", "sanctions",
+                "iron", "israel", "hormuz", "sanctions",
             ],
         },
     },
@@ -385,7 +385,7 @@ ASSETS: dict[str, AssetConfig] = {
 # ---------------------------------------------------------------------------
 
 BTN_BACK = "⬅️ Back"
-BTN_SETTINGS = "⚙️ Settings"
+BTN_SETTINGS = "⚙ Settings"
 BTN_LATEST_SIGNAL = "📊 Latest Signal"
 BTN_LATEST_NEWS = "📰 Latest News"
 BTN_AI_ANALYSIS = "🤖 AI Analysis"
@@ -394,6 +394,13 @@ BTN_TECHNICAL = "📉 Technical Analysis"
 BTN_SIGNAL_HISTORY = "📜 Signal History"
 BTN_REFRESH = "🔄 Refresh"
 BTN_ACCURACY = "📈 Accuracy"
+BTN_MORNING_BRIEFING = "🧠 Morning Briefing"
+BTN_PORTFOLIO = "📊 Portfolio"
+BTN_OPEN_TRADE = "➕ Open Trade"
+BTN_CLOSE_TRADE = "✅ Close Trade"
+BTN_TRADE_HISTORY = "📜 Trade History"
+BTN_ECONOMIC_CALENDAR = "📅 Economic Calendar"
+BTN_JARVIS_HOME = "🤖 JARVIS"
 
 DASHBOARD_BUTTONS = [
     BTN_LATEST_SIGNAL,
@@ -404,6 +411,10 @@ DASHBOARD_BUTTONS = [
     BTN_SIGNAL_HISTORY,
     BTN_REFRESH,
     BTN_ACCURACY,
+    BTN_MORNING_BRIEFING,
+    BTN_PORTFOLIO,
+    BTN_OPEN_TRADE,
+    BTN_CLOSE_TRADE,
     BTN_BACK,
 ]
 

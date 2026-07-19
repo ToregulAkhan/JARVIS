@@ -11,6 +11,14 @@ from app.signal_engine import _calculate_signal_strength
 from app.models import Signal, News
 from app.outcomes import evaluate_outcome
 from app.task_manager import TaskManager
+from app.config import settings
+from app.morning_briefing import format_briefing_for_telegram
+from app.telegram_handlers import (
+    build_main_keyboard,
+    build_other_assets_keyboard,
+    get_back_target,
+    get_main_menu_action,
+)
 
 
 def test_normalize_ticker_supports_aliases():
@@ -91,3 +99,59 @@ def test_task_manager_cancellation():
         assert task.cancelled()
 
     asyncio.run(main())
+
+
+def test_main_keyboard_lists_jarvis_sections():
+    keyboard = build_main_keyboard()
+    labels = [button.text for row in keyboard.keyboard for button in row]
+
+    assert "🤖 JARVIS" in labels
+    assert "🧠 Morning Briefing" in labels
+    assert "🌍 Other Assets" in labels
+    assert "⚙ Settings" in labels
+
+
+def test_other_assets_keyboard_lists_supported_assets():
+    keyboard = build_other_assets_keyboard()
+    labels = [button.text for row in keyboard.keyboard for button in row]
+
+    assert "BTC" in labels
+    assert "ETH" in labels
+    assert "EURUSD" in labels
+    assert "NASDAQ" in labels
+    assert "⬅️ Back" in labels
+
+
+def test_back_target_from_other_assets_returns_to_other_assets():
+    context = SimpleNamespace(user_data={"nav": "dashboard", "return_nav": "other_assets"})
+    assert get_back_target(context) == "other_assets"
+
+
+def test_morning_briefing_routes_to_dedicated_page():
+    from app.telegram_handlers import BTN_MORNING_BRIEFING
+
+    assert get_main_menu_action(BTN_MORNING_BRIEFING) == "morning_briefing"
+
+
+def test_auto_morning_briefing_is_disabled_by_default():
+    assert settings.AUTO_MORNING_BRIEFING_ENABLED is False
+
+
+def test_format_briefing_for_telegram_renders_expected_sections():
+    briefing = {
+        "asset": "XAUUSD",
+        "date": "2026-07-19",
+        "technical": {"summary": "Bullish structure"},
+        "calendar_events": [{"title": "FOMC"}],
+        "session": {"status": "Open"},
+        "sentiment": {"summary": "Risk-on"},
+        "ai_report": "Watch for breakout above resistance.",
+    }
+
+    text = format_briefing_for_telegram(briefing)
+
+    assert "Morning Briefing" in text
+    assert "XAUUSD" in text
+    assert "Bullish structure" in text
+    assert "FOMC" in text
+    assert "Watch for breakout above resistance." in text

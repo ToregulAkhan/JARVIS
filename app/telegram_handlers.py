@@ -9,7 +9,7 @@ Current screen in context.user_data["nav"]: main | category | dashboard | settin
 
 All dashboard actions are handled by reusable functions parameterized by asset ticker.
 
-Responsiveness
+Responsivenessё
 --------------
 Four dashboard actions are expensive (AI Analysis, Refresh, RSI, Technical
 Analysis). They run as background asyncio.Tasks via `task_manager` instead
@@ -41,16 +41,21 @@ from app.assets import (
     BTN_AI_ANALYSIS,
     BTN_ACCURACY,
     BTN_BACK,
+    BTN_CLOSE_TRADE,
+    BTN_ECONOMIC_CALENDAR,
+    BTN_JARVIS_HOME,
     BTN_LATEST_NEWS,
     BTN_LATEST_SIGNAL,
+    BTN_MORNING_BRIEFING,
+    BTN_OPEN_TRADE,
+    BTN_PORTFOLIO,
     BTN_REFRESH,
     BTN_RSI,
     BTN_SETTINGS,
     BTN_SIGNAL_HISTORY,
     BTN_TECHNICAL,
-    CATEGORIES,
+    BTN_TRADE_HISTORY,
     asset_from_button,
-    category_from_button,
     get_asset,
     get_asset_button_label,
     get_assets_by_category,
@@ -59,13 +64,22 @@ from app.assets import (
     normalize_ticker,
 )
 from app.async_helpers import (
+    async_build_morning_briefing,
     async_fetch_all_feeds,
     async_generate_asset_report,
     async_generate_rsi_chart,
     async_get_technical_summary,
+    async_portfolio_summary,
     async_process_unprocessed_news,
     async_send_signals_to_telegram,
 )
+from app.journal_engine import (
+    close_trade as journal_close_trade,
+    get_open_trades as journal_get_open_trades,
+    get_recent_trades as journal_get_recent_trades,
+    log_trade as journal_log_trade,
+)
+from app.morning_briefing import format_briefing_for_telegram
 from app.config import settings
 from app.models import get_db
 from app.outcomes import get_outcome_stats
@@ -89,29 +103,43 @@ DIRECTION_LABEL = {
 
 # Dashboard actions expensive enough that they must run as a cancellable
 # background task instead of being awaited directly in the handler.
-LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL}
+LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL, BTN_PORTFOLIO, BTN_MORNING_BRIEFING}
 
 # ---------------------------------------------------------------------------
 # Keyboards
 # ---------------------------------------------------------------------------
 
+BTN_JARVIS = "🤖 JARVIS"
+BTN_MORNING_BRIEFING = "🧠 Morning Briefing"
+BTN_MARKET_OVERVIEW = "📊 Market Overview"
+BTN_AI_JARVIS = "💬 AI JARVIS"
+BTN_NEWS = "📰 News"
+BTN_MARKET_ANALYSIS = "📈 Market Analysis"
+BTN_ECONOMIC_CALENDAR = "📅 Economic Calendar"
+BTN_TRADES = "📈 Trades"
+BTN_CHART_ANALYSIS = "📷 Chart Analysis"
+BTN_CROWD_SENTIMENT = "👥 Crowd Sentiment"
+BTN_MARKET_HISTORY = "📚 Market History"
+# BTN_PORTFOLIO is imported from app.assets
+
 
 def build_main_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         [
-            [CATEGORIES["gold"]["button"], CATEGORIES["forex"]["button"]],
-            [CATEGORIES["indices"]["button"], CATEGORIES["crypto"]["button"]],
-            [CATEGORIES["oil"]["button"], BTN_SETTINGS],
+            [BTN_JARVIS],
+            [BTN_MARKET_OVERVIEW],
+            [BTN_AI_JARVIS],
+            [BTN_NEWS],
+            [BTN_MARKET_ANALYSIS],
+            [BTN_ECONOMIC_CALENDAR],
+            [BTN_TRADES],
+            [BTN_CHART_ANALYSIS],
+            [BTN_CROWD_SENTIMENT],
+            [BTN_MARKET_HISTORY],
+            [BTN_SETTINGS],
         ],
         resize_keyboard=True,
     )
-
-
-def build_category_keyboard(category_id: str) -> ReplyKeyboardMarkup:
-    assets = get_assets_by_category(category_id)
-    rows = [[get_asset_button_label(ticker)] for ticker, _ in assets]
-    rows.append([BTN_BACK])
-    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
 def build_dashboard_keyboard() -> ReplyKeyboardMarkup:
@@ -120,10 +148,35 @@ def build_dashboard_keyboard() -> ReplyKeyboardMarkup:
             [BTN_LATEST_SIGNAL, BTN_LATEST_NEWS],
             [BTN_AI_ANALYSIS, BTN_RSI],
             [BTN_TECHNICAL, BTN_SIGNAL_HISTORY],
-            [BTN_REFRESH, BTN_BACK],
+            [BTN_REFRESH],
+            [BTN_BACK],
         ],
         resize_keyboard=True,
     )
+
+
+def build_gold_dashboard_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        [
+            [BTN_JARVIS_HOME],
+            [BTN_MORNING_BRIEFING, BTN_AI_ANALYSIS],
+            [BTN_TECHNICAL, BTN_ECONOMIC_CALENDAR],
+            [BTN_OPEN_TRADE, BTN_CLOSE_TRADE],
+            [BTN_TRADE_HISTORY, BTN_PORTFOLIO],
+            [BTN_MARKET_OVERVIEW, BTN_AI_JARVIS],
+            [BTN_NEWS, BTN_MARKET_ANALYSIS],
+            [BTN_TRADES, BTN_CHART_ANALYSIS],
+            [BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY],
+        ],
+        resize_keyboard=True,
+    )
+
+
+def pick_dashboard_keyboard(asset: str):
+    """Return the correct dashboard keyboard for the given asset ticker."""
+    if asset == "XAUUSD":
+        return build_gold_dashboard_keyboard()
+    return build_dashboard_keyboard()
 
 
 def build_settings_keyboard() -> ReplyKeyboardMarkup:
@@ -176,6 +229,62 @@ async def _is_authorized(update: Update) -> bool:
 
 def _require_asset(context: ContextTypes.DEFAULT_TYPE) -> str | None:
     return context.user_data.get("asset")
+
+
+def get_main_menu_action(button_text: str) -> str | None:
+    return {
+        BTN_JARVIS: "placeholder:JARVIS",
+        BTN_MORNING_BRIEFING: "morning_briefing",
+        BTN_MARKET_OVERVIEW: "placeholder:Market Overview",
+        BTN_AI_JARVIS: "placeholder:AI JARVIS",
+        BTN_NEWS: "placeholder:News",
+        BTN_MARKET_ANALYSIS: "placeholder:Market Analysis",
+        BTN_ECONOMIC_CALENDAR: "placeholder:Economic Calendar",
+        BTN_TRADES: "placeholder:Trades",
+        BTN_CHART_ANALYSIS: "placeholder:Chart Analysis",
+        BTN_CROWD_SENTIMENT: "placeholder:Crowd Sentiment",
+        BTN_MARKET_HISTORY: "placeholder:Market History",
+        BTN_PORTFOLIO: "portfolio",
+        BTN_SETTINGS: "placeholder:Settings",
+    }.get(button_text)
+
+
+def format_portfolio_for_telegram(data: dict) -> str:
+    """Format portfolio stats + mentor message into HTML."""
+    portfolio = data["portfolio"]
+    mentor = data["mentor"]
+
+    def _val(v, suffix=""):
+        if v is None:
+            return "—"
+        if isinstance(v, float):
+            return f"{v:.2f}{suffix}"
+        return str(v)
+
+    lines = [
+        "📊 <b>Portfolio Statistics</b>",
+        "━━━━━━━━━━━━━━",
+        f"• Total Trades: <b>{portfolio['total_trades']}</b>",
+        f"• Win Rate: <b>{_val(portfolio.get('win_rate_pct'), '%')}</b>",
+        f"• Average Result: <b>{_val(portfolio.get('avg_result_pct'), '%')}</b>",
+        f"• Best Trade: <b>{_val(portfolio.get('best_trade_pct'), '%')}</b>",
+        f"• Worst Trade: <b>{_val(portfolio.get('worst_trade_pct'), '%')}</b>",
+        f"• Maximum Drawdown: <b>{_val(portfolio.get('max_drawdown_pct'), '%')}</b>",
+        f"• Best Strategy: <b>{_val(portfolio.get('best_strategy_tag'))}</b>",
+        f"• Best Hour (UTC): <b>{_val(portfolio.get('best_hour_utc'))}</b>",
+        "",
+        "━━━━━━━━━━━━━━",
+        "",
+        "<b>🤖 JARVIS Mentor</b>",
+    ]
+
+    msg = mentor.get("message")
+    if msg:
+        lines.append(html.escape(msg))
+    else:
+        lines.append("No discipline issues detected today.")
+
+    return _truncate("\n".join(lines))
 
 
 def format_asset_report(report: dict) -> str:
@@ -250,46 +359,7 @@ async def show_main_menu(
     *,
     hint: bool = False,
 ) -> None:
-    context.user_data["nav"] = "main"
-    context.user_data.pop("category", None)
-    context.user_data.pop("asset", None)
-
-    text = "📊 <b>Select Market</b>\n\nChoose an asset class:"
-    if hint:
-        text = "Use the buttons below to select a market.\n\n" + text
-
-    await update.message.reply_text(
-        text,
-        parse_mode="HTML",
-        reply_markup=build_main_keyboard(),
-    )
-
-
-async def show_category_menu(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    category_id: str,
-    *,
-    hint: bool = False,
-) -> None:
-    cat = get_category(category_id)
-    if not cat:
-        await show_main_menu(update, context)
-        return
-
-    context.user_data["nav"] = "category"
-    context.user_data["category"] = category_id
-    context.user_data.pop("asset", None)
-
-    text = f"{cat['emoji']} <b>{cat['name']}</b>\n\nSelect an instrument:"
-    if hint:
-        text = "Pick an asset from the list.\n\n" + text
-
-    await update.message.reply_text(
-        text,
-        parse_mode="HTML",
-        reply_markup=build_category_keyboard(category_id),
-    )
+    await show_dashboard(update, context, "XAUUSD", hint=hint)
 
 
 async def show_dashboard(
@@ -301,6 +371,7 @@ async def show_dashboard(
 ) -> None:
     ticker = normalize_ticker(asset)
     cfg = get_asset(ticker)
+    logger.info(f"[DASHBOARD_DEBUG] input_asset={asset!r} normalized_ticker={ticker!r} cfg_found={cfg is not None}")
     if not cfg:
         await show_main_menu(update, context)
         return
@@ -308,32 +379,85 @@ async def show_dashboard(
     context.user_data["nav"] = "dashboard"
     context.user_data["asset"] = ticker
     context.user_data["category"] = cfg["category"]
+    context.user_data.setdefault("return_nav", "main")
 
-    text = f"📈 <b>{_asset_header(ticker)}</b>\n\nChoose an action:"
+    text = "Choose an action:"
     if hint:
         text = "Use the dashboard buttons below.\n\n" + text
 
+    # XAUUSD (Gold) has its own keyboard with trade buttons
+    if ticker == "XAUUSD":
+        keyboard = build_gold_dashboard_keyboard()
+    else:
+        keyboard = build_dashboard_keyboard()
+
     await update.message.reply_text(
         text,
         parse_mode="HTML",
-        reply_markup=build_dashboard_keyboard(),
+        reply_markup=keyboard,
     )
+
+
+async def show_placeholder(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    title: str,
+) -> None:
+    context.user_data["nav"] = "placeholder"
+    context.user_data["return_nav"] = "main"
+    text = (
+        f"🚧 <b>{html.escape(title)}</b>\n\n"
+        "This feature will be implemented in a future version of JARVIS."
+    )
+    await update.message.reply_text(
+        text,
+        parse_mode="HTML",
+        reply_markup=build_placeholder_keyboard(),
+    )
+
+
+async def show_morning_briefing_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Build and send the morning briefing for the selected asset."""
+    ticker = normalize_ticker(asset)
+    await update.message.reply_text(
+        "🧠 Building morning briefing..."
+    )
+
+    db, gen = _open_db()
+    try:
+        briefing = await async_build_morning_briefing(db, ticker)
+        text = format_briefing_for_telegram(briefing)
+        await update.message.reply_text(
+            _truncate(text), parse_mode="HTML"
+        )
+    except asyncio.CancelledError:
+        logger.info(f"show_morning_briefing_handler cancelled for {ticker}")
+        raise
+    except Exception as e:
+        logger.exception("show_morning_briefing_handler failed")
+        await update.message.reply_text(f"⚠️ Error: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+def build_placeholder_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True)
 
 
 async def show_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["nav"] = "settings"
+    context.user_data["nav"] = "placeholder"
+    context.user_data["return_nav"] = "main"
     text = (
-        "⚙️ <b>Settings</b>\n\n"
-        f"Signal threshold: <b>{settings.SIGNAL_THRESHOLD}</b>\n"
-        f"AI model: <code>{html.escape(settings.OPENROUTER_MODEL)}</code>\n"
-        f"RSI cache TTL: {settings.RSI_CACHE_TTL_SECONDS}s\n"
-        f"Raw news digest: {'on' if settings.SEND_RAW_NEWS_DIGEST else 'off'}\n"
-        f"Admin API key: {'set' if settings.ADMIN_API_KEY else 'not set'}"
+        "⚙ <b>Settings</b>\n\n"
+        "This feature will be implemented in a future version of JARVIS."
     )
     await update.message.reply_text(
         text,
         parse_mode="HTML",
-        reply_markup=build_settings_keyboard(),
+        reply_markup=build_placeholder_keyboard(),
     )
 
 
@@ -343,15 +467,35 @@ async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     nav = context.user_data.get("nav", "main")
 
     if nav == "dashboard":
-        category = context.user_data.get("category")
-        if category:
-            await show_category_menu(update, context, category)
+        asset = context.user_data.get("asset")
+        # For XAUUSD (Gold) dashboard, re-show the Gold dashboard itself
+        if asset == "XAUUSD":
+            await show_dashboard(update, context, "XAUUSD")
+            return
+        # For non-XAUUSD assets, go to main menu (category/other_assets paths are unreachable)
+        await show_main_menu(update, context)
+    elif nav in ("settings", "placeholder", "open_trade", "close_trade"):
+        # For open_trade and close_trade, clear state and return to dashboard
+        if nav == "open_trade":
+            asset = context.user_data.pop("open_trade_asset", None)
+            context.user_data.pop("open_trade_step", None)
+            context.user_data.pop("open_trade_data", None)
+            if asset:
+                await show_dashboard(update, context, asset)
+            else:
+                await show_dashboard(update, context, "XAUUSD")
+        elif nav == "close_trade":
+            asset = context.user_data.pop("close_trade_asset", None)
+            context.user_data.pop("close_trade_step", None)
+            context.user_data.pop("close_trade_data", None)
+            if asset:
+                await show_dashboard(update, context, asset)
+            else:
+                await show_dashboard(update, context, "XAUUSD")
         else:
-            await show_main_menu(update, context)
-    elif nav in ("category", "settings"):
-        await show_main_menu(update, context)
+            await show_dashboard(update, context, "XAUUSD")
     else:
-        await show_main_menu(update, context)
+        await show_dashboard(update, context, "XAUUSD")
 
 
 # ---------------------------------------------------------------------------
@@ -439,7 +583,7 @@ async def analyze_asset(
     """
     ticker = normalize_ticker(asset)
     await update.message.reply_text(
-        f"⏳ Running AI analysis for {_asset_header(ticker)}..."
+        "⏳ Running AI analysis..."
     )
 
     db, gen = _open_db()
@@ -582,7 +726,7 @@ async def refresh_asset(
 ) -> None:
     ticker = normalize_ticker(asset)
     await update.message.reply_text(
-        f"🔄 Refreshing data for {_asset_header(ticker)}..."
+        "🔄 Refreshing data..."
     )
 
     db, gen = _open_db()
@@ -622,10 +766,627 @@ async def refresh_asset(
 
 
 # ---------------------------------------------------------------------------
+# Portfolio handler
+# ---------------------------------------------------------------------------
+
+
+async def show_portfolio_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Build and send portfolio statistics + mentor message for the selected asset."""
+    ticker = normalize_ticker(asset)
+    await update.message.reply_text(
+        "📊 Building portfolio stats..."
+    )
+
+    db, gen = _open_db()
+    try:
+        data = await async_portfolio_summary(db, ticker)
+        text = format_portfolio_for_telegram(data)
+        await update.message.reply_text(
+            _truncate(text), parse_mode="HTML"
+        )
+    except asyncio.CancelledError:
+        logger.info(f"show_portfolio_handler cancelled for {ticker}")
+        raise
+    except Exception as e:
+        logger.exception("show_portfolio_handler failed")
+        await update.message.reply_text(f"⚠️ Error: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+# ---------------------------------------------------------------------------
+# Trade History handler
+# ---------------------------------------------------------------------------
+
+
+async def show_trade_history_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Build and send recent trade history for XAUUSD."""
+    db, gen = _open_db()
+    try:
+        trades = journal_get_recent_trades(db, asset="XAUUSD", limit=10)
+        if not trades:
+            await update.message.reply_text(
+                "No trades yet."
+            )
+            return
+
+        lines = ["<b>📜 Trade History</b>"]
+        for t in trades:
+            if t.status == "OPEN":
+                # Open trade
+                lines.append(f"🟡 {t.direction} @{t.entry_price} (OPEN)")
+            else:
+                # Closed trade
+                if t.result_pct is not None and t.result_pct > 0:
+                    emoji = "🟢"
+                    sign = "+"
+                else:
+                    emoji = "🔴"
+                    sign = ""
+                lines.append(
+                    f"{emoji} {t.direction} @{t.entry_price} → {t.exit_price} ({sign}{t.result_pct:.2f}%)"
+                )
+
+            if t.strategy_tag is not None:
+                lines.append(f"{t.strategy_tag}")
+            if t.notes is not None:
+                lines.append(f"{t.notes}")
+            lines.append("")  # Empty line between trades
+
+        # Remove trailing empty line
+        if lines and lines[-1] == "":
+            lines = lines[:-1]
+
+        await update.message.reply_text(
+            _truncate("\n".join(lines)),
+            parse_mode="HTML",
+        )
+    except Exception as e:
+        logger.exception("show_trade_history_handler failed")
+        await update.message.reply_text(f"⚠️ Error: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+# ---------------------------------------------------------------------------
+# Economic Calendar handler
+# ---------------------------------------------------------------------------
+
+
+async def show_market_overview_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Market Overview button."""
+    await show_placeholder(update, context, "Market Overview")
+
+
+async def show_ai_jarvis_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for AI JARVIS button."""
+    await show_placeholder(update, context, "AI JARVIS")
+
+
+async def show_news_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for News button."""
+    await show_placeholder(update, context, "News")
+
+
+async def show_market_analysis_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Market Analysis button."""
+    await show_placeholder(update, context, "Market Analysis")
+
+
+async def show_trades_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Trades button."""
+    await show_placeholder(update, context, "Trades")
+
+
+async def show_chart_analysis_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Chart Analysis button."""
+    await show_placeholder(update, context, "Chart Analysis")
+
+
+async def show_crowd_sentiment_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Crowd Sentiment button."""
+    await show_placeholder(update, context, "Crowd Sentiment")
+
+
+async def show_market_history_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Market History button."""
+    await show_placeholder(update, context, "Market History")
+
+
+async def show_economic_calendar_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Build and send today's economic events."""
+    from app.calendar_engine import get_today_events
+
+    events = get_today_events()
+    if not events:
+        await update.message.reply_text(
+            "Сегодня важных экономических событий нет."
+        )
+        return
+
+    lines = ["📅 <b>Экономический календарь</b>"]
+    for e in events:
+        time_str = e.get("time", "")
+        country = e.get("country", "")
+        event = e.get("event", "")
+        importance = e.get("importance", "")
+        lines.append(f"🕐 {time_str} {country} — {event} ({importance})")
+
+    await update.message.reply_text(
+        _truncate("\n".join(lines)),
+        parse_mode="HTML",
+    )
+
+
+# ---------------------------------------------------------------------------
+# JARVIS Home handler (for Gold dashboard)
+# ---------------------------------------------------------------------------
+
+
+async def show_jarvis_home_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Re-show the Gold dashboard (home/refresh button)."""
+    await update.message.reply_text(
+        "Привет, Ахан! JARVIS готов покорять вершины."
+    )
+    await show_dashboard(update, context, "XAUUSD")
+
+
+# ---------------------------------------------------------------------------
+# Open Trade conversation flow
+# ---------------------------------------------------------------------------
+
+BTN_BUY = "BUY"
+BTN_SELL = "SELL"
+BTN_CANCEL = "Cancel"
+
+
+def build_direction_keyboard() -> ReplyKeyboardMarkup:
+    """Keyboard for direction selection in open trade flow."""
+    return ReplyKeyboardMarkup(
+        [[BTN_BUY, BTN_SELL], [BTN_CANCEL]],
+        resize_keyboard=True,
+    )
+
+
+def build_skip_keyboard() -> ReplyKeyboardMarkup:
+    """Keyboard for optional numeric fields in open trade flow."""
+    return ReplyKeyboardMarkup(
+        [["skip"], [BTN_CANCEL]],
+        resize_keyboard=True,
+    )
+
+
+async def start_open_trade(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Start the open trade conversation flow."""
+    context.user_data["nav"] = "open_trade"
+    context.user_data["open_trade_asset"] = asset
+    context.user_data["open_trade_step"] = "direction"
+
+    await update.message.reply_text(
+        "Direction?",
+        reply_markup=build_direction_keyboard(),
+    )
+
+
+async def handle_open_trade_message(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Handle messages during the open trade conversation flow."""
+    text = (update.message.text or "").strip()
+
+    if text == BTN_CANCEL or text == BTN_BACK:
+        # Clear state and return to dashboard
+        asset = context.user_data.pop("open_trade_asset", None)
+        context.user_data.pop("open_trade_step", None)
+        context.user_data.pop("open_trade_data", None)
+        if asset:
+            await show_dashboard(update, context, asset)
+        else:
+            await show_dashboard(update, context, "XAUUSD")
+        return
+
+    step = context.user_data.get("open_trade_step", "direction")
+    trade_data = context.user_data.get("open_trade_data", {})
+
+    if step == "direction":
+        if text not in (BTN_BUY, BTN_SELL):
+            await update.message.reply_text(
+                "❌ Invalid direction. Please select BUY or SELL.",
+                reply_markup=build_direction_keyboard(),
+            )
+            return
+        trade_data["direction"] = text
+        context.user_data["open_trade_step"] = "entry_price"
+        context.user_data["open_trade_data"] = trade_data
+        await update.message.reply_text(
+            "Entry price?",
+            reply_markup=ReplyKeyboardMarkup([["Cancel"]], resize_keyboard=True),
+        )
+        return
+
+    if step == "entry_price":
+        try:
+            entry_price = float(text)
+            trade_data["entry_price"] = entry_price
+            context.user_data["open_trade_step"] = "stop_loss"
+            context.user_data["open_trade_data"] = trade_data
+            await update.message.reply_text(
+                "Stop Loss? (or type 'skip')",
+                reply_markup=build_skip_keyboard(),
+            )
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid entry price. Must be a number.",
+                reply_markup=ReplyKeyboardMarkup([["Cancel"]], resize_keyboard=True),
+            )
+        return
+
+    if step == "stop_loss":
+        if text.lower() == "skip":
+            trade_data["stop_loss"] = None
+        else:
+            try:
+                trade_data["stop_loss"] = float(text)
+            except ValueError:
+                await update.message.reply_text(
+                    "❌ Invalid stop loss. Must be a number or 'skip'.",
+                    reply_markup=build_skip_keyboard(),
+                )
+                return
+        context.user_data["open_trade_step"] = "take_profit"
+        context.user_data["open_trade_data"] = trade_data
+        await update.message.reply_text(
+            "Take Profit? (or type 'skip')",
+            reply_markup=build_skip_keyboard(),
+        )
+        return
+
+    if step == "take_profit":
+        if text.lower() == "skip":
+            trade_data["take_profit"] = None
+        else:
+            try:
+                trade_data["take_profit"] = float(text)
+            except ValueError:
+                await update.message.reply_text(
+                    "❌ Invalid take profit. Must be a number or 'skip'.",
+                    reply_markup=build_skip_keyboard(),
+                )
+                return
+        context.user_data["open_trade_step"] = "strategy_tag"
+        context.user_data["open_trade_data"] = trade_data
+        await update.message.reply_text(
+            "Strategy tag? (optional, or 'skip')",
+            reply_markup=build_skip_keyboard(),
+        )
+        return
+
+    if step == "strategy_tag":
+        if text.lower() == "skip":
+            trade_data["strategy_tag"] = None
+        else:
+            trade_data["strategy_tag"] = text
+        context.user_data["open_trade_step"] = "notes"
+        context.user_data["open_trade_data"] = trade_data
+        await update.message.reply_text(
+            "Notes? (optional, or 'skip')",
+            reply_markup=build_skip_keyboard(),
+        )
+        return
+
+    if step == "notes":
+        if text.lower() == "skip":
+            trade_data["notes"] = None
+        else:
+            trade_data["notes"] = text
+
+        # All data collected, create the trade
+        asset = context.user_data.get("open_trade_asset", "XAUUSD")
+        db, gen = _open_db()
+        try:
+            trade = journal_log_trade(
+                db,
+                asset=asset,
+                direction=trade_data["direction"],
+                entry_price=trade_data["entry_price"],
+                stop_loss=trade_data.get("stop_loss"),
+                take_profit=trade_data.get("take_profit"),
+                strategy_tag=trade_data.get("strategy_tag"),
+                notes=trade_data.get("notes"),
+            )
+            # Clear state after successful creation
+            context.user_data.pop("open_trade_asset", None)
+            context.user_data.pop("open_trade_step", None)
+            context.user_data.pop("open_trade_data", None)
+
+            lines = [
+                "✅ Trade successfully created",
+                "━━━━━━━━━━━━━━",
+                f"🆔 Trade ID: <b>{trade.id}</b>",
+                f"📊 Asset: {trade.asset}",
+                f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+                f"💰 Entry Price: <b>{trade.entry_price}</b>",
+            ]
+            if trade.stop_loss is not None:
+                lines.append(f"🛑 Stop Loss: {trade.stop_loss}")
+            if trade.take_profit is not None:
+                lines.append(f"🎯 Take Profit: {trade.take_profit}")
+            if trade.strategy_tag is not None:
+                lines.append(f"🏷 Strategy Tag: {trade.strategy_tag}")
+            lines.append(f"📌 Status: <b>{trade.status}</b>")
+            if trade.notes is not None:
+                lines.append(f"📝 Notes: {trade.notes}")
+
+            await update.message.reply_text(
+                "\n".join(lines),
+                parse_mode="HTML",
+            )
+            await show_dashboard(update, context, asset)
+        except Exception as e:
+            logger.exception("open_trade failed")
+            # Clear state on failure
+            context.user_data.pop("open_trade_asset", None)
+            context.user_data.pop("open_trade_step", None)
+            context.user_data.pop("open_trade_data", None)
+            await update.message.reply_text(
+                f"⚠️ Error creating trade: {e}",
+            )
+            await show_dashboard(update, context, asset)
+        finally:
+            db.close()
+            gen.close()
+        return
+
+
+# ---------------------------------------------------------------------------
+# Close Trade conversation flow
+# ---------------------------------------------------------------------------
+
+
+def build_close_trade_keyboard(trades: list) -> ReplyKeyboardMarkup:
+    """Keyboard for selecting a trade to close."""
+    rows = []
+    for trade in trades:
+        button_text = f"{trade.direction} @{trade.entry_price}"
+        rows.append([button_text])
+    rows.append([BTN_CANCEL])
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+
+
+async def start_close_trade(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Start the close trade conversation flow."""
+    context.user_data["nav"] = "close_trade"
+    context.user_data["close_trade_asset"] = asset
+    context.user_data["close_trade_step"] = "select_trade"
+
+    db, gen = _open_db()
+    try:
+        open_trades = journal_get_open_trades(db, asset=asset)
+    finally:
+        db.close()
+        gen.close()
+
+    if not open_trades:
+        context.user_data.pop("close_trade_asset", None)
+        context.user_data.pop("close_trade_step", None)
+        context.user_data.pop("close_trade_data", None)
+        await update.message.reply_text(
+            "No open trades.",
+        )
+        await show_dashboard(update, context, asset)
+        return
+
+    await update.message.reply_text(
+        "Select a trade to close:",
+        reply_markup=build_close_trade_keyboard(open_trades),
+    )
+
+
+async def handle_close_trade_message(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Handle messages during the close trade conversation flow."""
+    text = (update.message.text or "").strip()
+
+    if text == BTN_CANCEL or text == BTN_BACK:
+        # Clear state and return to dashboard
+        asset = context.user_data.pop("close_trade_asset", None)
+        context.user_data.pop("close_trade_step", None)
+        context.user_data.pop("close_trade_data", None)
+        if asset:
+            await show_dashboard(update, context, asset)
+        else:
+            await show_dashboard(update, context, "XAUUSD")
+        return
+
+    step = context.user_data.get("close_trade_step", "select_trade")
+    trade_data = context.user_data.get("close_trade_data", {})
+
+    if step == "select_trade":
+        # Parse the selected trade from button text like "BUY @4010" or "SELL @4045"
+        # Extract entry price from the button text
+        if "@" not in text:
+            db, gen = _open_db()
+            try:
+                open_trades = journal_get_open_trades(db, asset=context.user_data.get("close_trade_asset"))
+            finally:
+                db.close()
+                gen.close()
+            await update.message.reply_text(
+                "❌ Invalid selection. Please select a trade from the list.",
+                reply_markup=build_close_trade_keyboard(open_trades),
+            )
+            return
+
+        try:
+            entry_price_str = text.split("@")[1].strip()
+            entry_price = float(entry_price_str)
+        except (IndexError, ValueError):
+            db, gen = _open_db()
+            try:
+                open_trades = journal_get_open_trades(db, asset=context.user_data.get("close_trade_asset"))
+            finally:
+                db.close()
+                gen.close()
+            await update.message.reply_text(
+                "❌ Invalid selection. Please select a trade from the list.",
+                reply_markup=build_close_trade_keyboard(open_trades),
+            )
+            return
+
+        asset = context.user_data.get("close_trade_asset", "XAUUSD")
+        db, gen = _open_db()
+        try:
+            open_trades = journal_get_open_trades(db, asset=asset)
+            # Find the trade with matching entry price
+            selected_trade = None
+            for trade in open_trades:
+                if trade.entry_price == entry_price:
+                    selected_trade = trade
+                    break
+
+            if selected_trade is None:
+                context.user_data.pop("close_trade_asset", None)
+                context.user_data.pop("close_trade_step", None)
+                context.user_data.pop("close_trade_data", None)
+                await update.message.reply_text(
+                    "Trade not found or already closed.",
+                )
+                await show_dashboard(update, context, asset)
+                return
+
+            trade_data["trade_id"] = selected_trade.id
+            context.user_data["close_trade_step"] = "exit_price"
+            context.user_data["close_trade_data"] = trade_data
+            await update.message.reply_text(
+                "Exit price?",
+                reply_markup=ReplyKeyboardMarkup([["Cancel"]], resize_keyboard=True),
+            )
+        finally:
+            db.close()
+            gen.close()
+        return
+
+    if step == "exit_price":
+        try:
+            exit_price = float(text)
+            trade_data["exit_price"] = exit_price
+            context.user_data["close_trade_step"] = "notes"
+            context.user_data["close_trade_data"] = trade_data
+            await update.message.reply_text(
+                "Notes? (optional, or type 'skip')",
+                reply_markup=build_skip_keyboard(),
+            )
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid exit price. Must be a number.",
+                reply_markup=ReplyKeyboardMarkup([["Cancel"]], resize_keyboard=True),
+            )
+        return
+
+    if step == "notes":
+        if text.lower() == "skip":
+            trade_data["notes"] = None
+        else:
+            trade_data["notes"] = text
+
+        trade_id = trade_data.get("trade_id")
+        exit_price = trade_data.get("exit_price")
+        notes = trade_data.get("notes")
+        # FIX: `asset` was previously only defined in the "select_trade" step,
+        # so this step raised "cannot access local variable 'asset'" as soon
+        # as it needed it (in the success path, the not-found path, and the
+        # except block below). Re-derive it here from the same place every
+        # other step in this flow already reads it from.
+        asset = context.user_data.get("close_trade_asset", "XAUUSD")
+
+        db, gen = _open_db()
+        try:
+            trade = journal_close_trade(db, trade_id=trade_id, exit_price=exit_price, notes=notes)
+            if trade is None:
+                context.user_data.pop("close_trade_asset", None)
+                context.user_data.pop("close_trade_step", None)
+                context.user_data.pop("close_trade_data", None)
+                await update.message.reply_text(
+                    "Trade not found or already closed.",
+                )
+                await show_dashboard(update, context, asset)
+                return
+
+            # Clear state after successful close
+            context.user_data.pop("close_trade_asset", None)
+            context.user_data.pop("close_trade_step", None)
+            context.user_data.pop("close_trade_data", None)
+
+            result_emoji = "🟢 Profit" if trade.result_pct > 0 else "🔴 Loss"
+            lines = [
+                "✅ Trade Closed",
+                "━━━━━━━━━━━━━━",
+                f"🆔 Trade ID: <b>{trade.id}</b>",
+                f"📊 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+                f"💰 Entry Price: <b>{trade.entry_price}</b>",
+                f"💵 Exit Price: <b>{trade.exit_price}</b>",
+                f"📊 Result: <b>{trade.result_pct:.2f}%</b>",
+                f"📌 Status: <b>{trade.status}</b>",
+                f"{result_emoji}",
+            ]
+            await update.message.reply_text(
+                "\n".join(lines),
+                parse_mode="HTML",
+            )
+            await show_dashboard(update, context, asset)
+        except Exception as e:
+            logger.exception("close_trade failed")
+            context.user_data.pop("close_trade_asset", None)
+            context.user_data.pop("close_trade_step", None)
+            context.user_data.pop("close_trade_data", None)
+            await update.message.reply_text(
+                f"⚠️ Error closing trade: {e}",
+            )
+            await show_dashboard(update, context, asset)
+        finally:
+            db.close()
+            gen.close()
+        return
+
+
+# ---------------------------------------------------------------------------
 # Message router (single entry point — no duplicated handlers)
 # ---------------------------------------------------------------------------
 
 _DASHBOARD_ACTIONS: dict[str, object] = {
+    BTN_JARVIS_HOME: show_jarvis_home_handler,
+    BTN_MORNING_BRIEFING: show_morning_briefing_handler,
     BTN_LATEST_SIGNAL: show_latest_signal,
     BTN_LATEST_NEWS: show_latest_news,
     BTN_AI_ANALYSIS: analyze_asset,
@@ -634,6 +1395,19 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_SIGNAL_HISTORY: show_signal_history,
     BTN_REFRESH: refresh_asset,
     BTN_ACCURACY: show_accuracy,
+    BTN_PORTFOLIO: show_portfolio_handler,
+    BTN_TRADE_HISTORY: show_trade_history_handler,
+    BTN_ECONOMIC_CALENDAR: show_economic_calendar_handler,
+    BTN_OPEN_TRADE: start_open_trade,
+    BTN_CLOSE_TRADE: start_close_trade,
+    BTN_MARKET_OVERVIEW: show_market_overview_placeholder,
+    BTN_AI_JARVIS: show_ai_jarvis_placeholder,
+    BTN_NEWS: show_news_placeholder,
+    BTN_MARKET_ANALYSIS: show_market_analysis_placeholder,
+    BTN_TRADES: show_trades_placeholder,
+    BTN_CHART_ANALYSIS: show_chart_analysis_placeholder,
+    BTN_CROWD_SENTIMENT: show_crowd_sentiment_placeholder,
+    BTN_MARKET_HISTORY: show_market_history_placeholder,
 }
 
 
@@ -641,11 +1415,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _is_authorized(update):
         return
     await update.message.reply_text(
-        "👋 Welcome to <b>Trading AI Assistant</b>.\n"
-        "Multi-asset news analysis & signals.",
+        "🤖 Welcome to <b>JARVIS</b>.\n"
+        "Your AI-powered market command center.",
         parse_mode="HTML",
     )
-    await show_main_menu(update, context)
+    # Go directly to XAUUSD (Gold) dashboard
+    await show_dashboard(update, context, "XAUUSD")
 
 
 async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -663,27 +1438,20 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     nav = context.user_data.get("nav", "main")
 
     if nav == "main":
-        if text == BTN_SETTINGS:
-            await task_manager.cancel(_task_key(update), reason="opened settings")
-            await show_settings(update, context)
+        action = get_main_menu_action(text)
+        if action == "morning_briefing":
+            await show_morning_briefing_handler(update, context, "XAUUSD")
             return
-        cat_id = category_from_button(text)
-        if cat_id:
-            await task_manager.cancel(_task_key(update), reason="changed category")
-            await show_category_menu(update, context, cat_id)
+        if action == "portfolio":
+            await show_portfolio_handler(update, context, "XAUUSD")
+            return
+        if action and action.startswith("placeholder:"):
+            await show_placeholder(update, context, action.split(":", 1)[1])
             return
         await show_main_menu(update, context, hint=True)
         return
 
-    if nav == "category":
-        category = context.user_data.get("category")
-        ticker = asset_from_button(text, category)
-        if ticker:
-            await task_manager.cancel(_task_key(update), reason="changed asset")
-            await show_dashboard(update, context, ticker)
-            return
-        await show_category_menu(update, context, category, hint=True)
-        return
+    # nav == "category" is now unreachable since /start goes directly to XAUUSD dashboard
 
     if nav == "dashboard":
         asset = _require_asset(context)
@@ -715,11 +1483,211 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await show_dashboard(update, context, asset, hint=True)
         return
 
+    # nav == "other_assets" is now unreachable since /start goes directly to XAUUSD dashboard
+
+    if nav == "open_trade":
+        await handle_open_trade_message(update, context)
+        return
+
+    if nav == "close_trade":
+        await handle_close_trade_message(update, context)
+        return
+
     if nav == "settings":
         await show_settings(update, context)
         return
 
     await show_main_menu(update, context, hint=True)
+
+
+# ---------------------------------------------------------------------------
+# Trade journal slash commands
+# ---------------------------------------------------------------------------
+
+
+async def cmd_logtrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Usage: /logtrade <asset> <BUY|SELL> <entry_price> [stop_loss] [take_profit]"""
+    if not await _is_authorized(update):
+        return
+
+    args = context.args
+    if len(args) < 3:
+        await update.message.reply_text(
+            "Usage:\n"
+            "<code>/logtrade <asset> <BUY|SELL> <entry_price> "
+            "[stop_loss] [take_profit]</code>\n\n"
+            "Example:\n"
+            "<code>/logtrade XAUUSD BUY 4010 3990 4050</code>",
+            parse_mode="HTML",
+        )
+        return
+
+    asset = args[0].upper()
+    direction = args[1].upper()
+    if direction not in ("BUY", "SELL"):
+        await update.message.reply_text(
+            "❌ Direction must be <b>BUY</b> or <b>SELL</b>.", parse_mode="HTML"
+        )
+        return
+
+    try:
+        entry_price = float(args[2])
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Invalid entry price. Must be a number.", parse_mode="HTML"
+        )
+        return
+
+    stop_loss: float | None = None
+    take_profit: float | None = None
+    if len(args) >= 4:
+        try:
+            stop_loss = float(args[3])
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid stop loss. Must be a number.", parse_mode="HTML"
+            )
+            return
+    if len(args) >= 5:
+        try:
+            take_profit = float(args[4])
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid take profit. Must be a number.", parse_mode="HTML"
+            )
+            return
+
+    db, gen = _open_db()
+    try:
+        trade = journal_log_trade(
+            db,
+            asset=asset,
+            direction=direction,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+        )
+        lines = [
+            "✅ <b>Trade Logged</b>",
+            "━━━━━━━━━━━━━━",
+            f"🆔 Trade ID: <b>{trade.id}</b>",
+            f"📊 Asset: {trade.asset}",
+            f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+            f"💰 Entry Price: <b>{trade.entry_price}</b>",
+        ]
+        if trade.stop_loss is not None:
+            lines.append(f"🛑 Stop Loss: {trade.stop_loss}")
+        if trade.take_profit is not None:
+            lines.append(f"🎯 Take Profit: {trade.take_profit}")
+        lines.append(f"📌 Status: <b>{trade.status}</b>")
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    except Exception as e:
+        logger.exception("cmd_logtrade failed")
+        await update.message.reply_text(f"⚠️ Error logging trade: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+async def cmd_closetrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Usage: /closetrade <trade_id> <exit_price>"""
+    if not await _is_authorized(update):
+        return
+
+    args = context.args
+    if len(args) < 2:
+        await update.message.reply_text(
+            "Usage:\n"
+            "<code>/closetrade <trade_id> <exit_price></code>\n\n"
+            "Example:\n"
+            "<code>/closetrade 15 4025</code>",
+            parse_mode="HTML",
+        )
+        return
+
+    try:
+        trade_id = int(args[0])
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Invalid trade ID. Must be a number.", parse_mode="HTML"
+        )
+        return
+
+    try:
+        exit_price = float(args[1])
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Invalid exit price. Must be a number.", parse_mode="HTML"
+        )
+        return
+
+    notes = " ".join(args[2:]) if len(args) > 2 else None
+
+    db, gen = _open_db()
+    try:
+        trade = journal_close_trade(db, trade_id=trade_id, exit_price=exit_price, notes=notes)
+        if trade is None:
+            await update.message.reply_text(
+                "❌ Trade not found or already closed.", parse_mode="HTML"
+            )
+            return
+
+        win = trade.result_pct is not None and trade.result_pct > 0
+        emoji = "✅" if win else "❌"
+        lines = [
+            f"{emoji} <b>Trade Closed</b>",
+            "━━━━━━━━━━━━━━",
+            f"🆔 Trade ID: <b>{trade.id}</b>",
+            f"📊 Asset: {trade.asset}",
+            f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+            f"💰 Entry Price: {trade.entry_price}",
+            f"💵 Exit Price: <b>{trade.exit_price}</b>",
+            f"📊 Result: <b>{trade.result_pct:.2f}%</b>",
+            f"📌 Status: <b>{trade.status}</b>",
+        ]
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    except Exception as e:
+        logger.exception("cmd_closetrade failed")
+        await update.message.reply_text(f"⚠️ Error closing trade: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+async def cmd_trades(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Usage: /trades"""
+    if not await _is_authorized(update):
+        return
+
+    db, gen = _open_db()
+    try:
+        trades = journal_get_recent_trades(db, limit=10)
+        if not trades:
+            await update.message.reply_text(
+                "📭 No trades found in the journal.", parse_mode="HTML"
+            )
+            return
+
+        lines = ["📋 <b>Recent Trades</b>", "━━━━━━━━━━━━━━"]
+        for t in trades:
+            direction_emoji = "🟢" if t.direction == "BUY" else "🔴"
+            status_emoji = "🟢" if t.status == "OPEN" else "🔵"
+            result_str = ""
+            if t.result_pct is not None:
+                sign = "+" if t.result_pct >= 0 else ""
+                result_str = f" | {sign}{t.result_pct:.2f}%"
+            lines.append(
+                f"#{t.id} {t.asset} {direction_emoji} {t.direction} "
+                f"{status_emoji} {t.status}{result_str}"
+            )
+
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    except Exception as e:
+        logger.exception("cmd_trades failed")
+        await update.message.reply_text(f"⚠️ Error fetching trades: {e}")
+    finally:
+        db.close()
+        gen.close()
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -732,6 +1700,9 @@ def build_bot_app() -> Application:
 
     application = Application.builder().token(settings.TELEGRAM_BOT_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("logtrade", cmd_logtrade))
+    application.add_handler(CommandHandler("closetrade", cmd_closetrade))
+    application.add_handler(CommandHandler("trades", cmd_trades))
     application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, route_message)
     )

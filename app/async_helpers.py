@@ -44,6 +44,7 @@ from app.signal_engine import (
     _mark_processed,
     normalize_direction,
 )
+from app.morning_briefing import build_morning_briefing as _sync_build_morning_briefing
 from app.technical_analysis import generate_rsi_chart as _sync_generate_rsi_chart
 from app.technical_analysis import get_technical_summary as _sync_get_technical_summary
 from app.telegram_bot import send_signals_to_telegram as _sync_send_signals_to_telegram
@@ -209,6 +210,26 @@ async def async_send_signals_to_telegram(signals: list, db, asset: str | None = 
     HTTP API) plus, for each strong signal, a synchronous RSI chart render —
     push the whole thing to the executor so it can't freeze the event loop."""
     await run_blocking(_sync_send_signals_to_telegram, signals, db, asset)
+
+
+async def async_build_morning_briefing(db, asset: str = "XAUUSD") -> dict:
+    """Cancellable wrapper around build_morning_briefing."""
+    return await run_blocking(_sync_build_morning_briefing, db, asset)
+
+
+async def async_portfolio_summary(db, asset: str = "XAUUSD") -> dict:
+    """Cancellable wrapper around portfolio_engine + mentor_engine.
+
+    Returns
+    -------
+    dict with keys "portfolio" and "mentor".
+    """
+    from app.portfolio_engine import get_portfolio_stats
+    from app.mentor_engine import get_discipline_check
+
+    portfolio = await run_blocking(get_portfolio_stats, db, asset, 30)
+    mentor = await run_blocking(get_discipline_check, db, asset)
+    return {"portfolio": portfolio, "mentor": mentor}
 
 
 # ---------------------------------------------------------------------------

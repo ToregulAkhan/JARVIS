@@ -88,6 +88,26 @@ class Outcome(Base):
     signal = relationship("Signal", back_populates="outcomes")
 
 
+class Trade(Base):
+    """A journal entry for a trade — opened and eventually closed."""
+    __tablename__ = "trades"
+
+    id = Column(Integer, primary_key=True, index=True)
+    asset = Column(String(50), index=True)
+    direction = Column(String(10))                   # "BUY" or "SELL"
+    entry_price = Column(Float)
+    exit_price = Column(Float, nullable=True)
+    stop_loss = Column(Float, nullable=True)
+    take_profit = Column(Float, nullable=True)
+    opened_at = Column(DateTime, default=_utc_now)
+    closed_at = Column(DateTime, nullable=True)
+    result_pips = Column(Float, nullable=True)
+    result_pct = Column(Float, nullable=True)
+    strategy_tag = Column(String(100), nullable=True)
+    notes = Column(Text, nullable=True)
+    status = Column(String(10), default="OPEN")       # "OPEN" or "CLOSED"
+
+
 # --- Engine и сессия ---
 engine = create_engine(
     settings.DATABASE_URL,

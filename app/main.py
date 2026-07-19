@@ -16,6 +16,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 
+from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
@@ -24,9 +25,10 @@ from app.config import settings
 from app.logging_utils import configure_logging
 from app.models import init_db, get_db, Signal, News
 from app.assets import normalize_ticker
+from app.morning_briefing import build_morning_briefing, format_briefing_for_telegram
 from app.news_fetcher import fetch_all_feeds
 from app.signal_engine import process_unprocessed_news
-from app.telegram_bot import send_signals_to_telegram, send_news_digest
+from app.telegram_bot import send_signals_to_telegram, send_news_digest, send_telegram_message
 from app.telegram_handlers import start_bot_in_background, stop_bot
 
 configure_logging(settings)
@@ -78,6 +80,22 @@ def _require_admin_key(x_api_key: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
 
+def _send_scheduled_morning_briefing() -> None:
+    logger.info("Запуск автоматического morning briefing")
+    db_gen = get_db()
+    db: Session = next(db_gen)
+
+    try:
+        briefing = build_morning_briefing(db, "XAUUSD")
+        message = format_briefing_for_telegram(briefing)
+        send_telegram_message(message)
+    except Exception as exc:
+        logger.exception("Не удалось отправить автоматический morning briefing: %s", exc)
+    finally:
+        db.close()
+        db_gen.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
@@ -109,7 +127,29 @@ async def lifespan(app: FastAPI):
             name="cleanup-thread",
         ).start()
 
+    scheduler = None
+    if settings.AUTO_MORNING_BRIEFING_ENABLED:
+        if settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHAT_ID:
+            scheduler = BackgroundScheduler()
+            scheduler.add_job(
+                _send_scheduled_morning_briefing,
+                "cron",
+                hour=8,
+                minute=0,
+                id="auto-morning-briefing",
+                replace_existing=True,
+            )
+            scheduler.start()
+            logger.info("Автоматический morning briefing включён и запущен в 08:00")
+        else:
+            logger.warning(
+                "AUTO_MORNING_BRIEFING_ENABLED=True, но TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID не заданы"
+            )
+
     yield
+
+    if scheduler is not None:
+        scheduler.shutdown(wait=False)
 
     stop_bot()
 

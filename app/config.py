@@ -90,5 +90,11 @@ class Settings:
     NEWS_RETENTION_DAYS: int = int(os.getenv("NEWS_RETENTION_DAYS", "30"))
     OUTCOME_RETENTION_DAYS: int = int(os.getenv("OUTCOME_RETENTION_DAYS", "90"))
 
+    # ---------------- Morning Briefing ----------------
+
+    AUTO_MORNING_BRIEFING_ENABLED: bool = (
+        os.getenv("AUTO_MORNING_BRIEFING_ENABLED", "false").lower() == "true"
+    )
+
 
 settings = Settings()
