@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import threading
 from io import BytesIO
@@ -37,6 +38,9 @@ from telegram.ext import (
     filters,
 )
 
+from app.ai_analyzer import (
+    _call_completion as _ai_completion,
+)
 from app.assets import (
     BTN_AI_ANALYSIS,
     BTN_ACCURACY,
@@ -474,7 +478,7 @@ async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         # For non-XAUUSD assets, go to main menu (category/other_assets paths are unreachable)
         await show_main_menu(update, context)
-    elif nav in ("settings", "placeholder", "open_trade", "close_trade"):
+    elif nav in ("settings", "placeholder", "open_trade", "close_trade", "ai_chat"):
         # For open_trade and close_trade, clear state and return to dashboard
         if nav == "open_trade":
             asset = context.user_data.pop("open_trade_asset", None)
@@ -492,6 +496,9 @@ async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 await show_dashboard(update, context, asset)
             else:
                 await show_dashboard(update, context, "XAUUSD")
+        elif nav == "ai_chat":
+            context.user_data.pop("ai_chat_history", None)
+            await show_dashboard(update, context, "XAUUSD")
         else:
             await show_dashboard(update, context, "XAUUSD")
     else:
@@ -958,6 +965,377 @@ async def show_jarvis_home_handler(
 
 
 # ---------------------------------------------------------------------------
+# Gold News handler (for the Gold dashboard News button)
+# ---------------------------------------------------------------------------
+
+# Financial keywords that must remain in English during translation
+_GOLD_NEWS_ENGLISH_KEYWORDS = [
+    "Fed", "FOMC", "ECB", "BOJ", "BOE", "SNB",
+    "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD",
+    "CPI", "PPI", "NFP", "GDP", "PCE", "PMI",
+    "Gold", "XAUUSD", "XAU",
+    "ETF", "Treasury", "Treasuries",
+    "NYSE", "NASDAQ", "S&P 500", "SPX",
+    "OPEC", "WTO", "IMF",
+]
+
+# Map common source names to country flags
+_GOLD_NEWS_SOURCE_COUNTRY: dict[str, str] = {
+    "investing": "🇺🇸",
+    "reuters": "🇬🇧",
+    "forexlive": "🇺🇸",
+    "cointelegraph": "🇺🇸",
+    "bloomberg": "🇺🇸",
+    "cnbc": "🇺🇸",
+    "marketwatch": "🇺🇸",
+    "financial times": "🇬🇧",
+    "ft": "🇬🇧",
+    "bbc": "🇬🇧",
+    "wsj": "🇺🇸",
+    "zero hedge": "🇺🇸",
+    "dailyfx": "🇺🇸",
+    "fxstreet": "🇪🇸",
+}
+
+_AI_TRANSLATION_PROMPT = (
+    "Translate the following English financial news title into natural Russian.\n\n"
+    "Rules:\n"
+    "- The result MUST be in Russian. NEVER keep the original English.\n"
+    "- Keep these terms in English exactly as given (do NOT translate):\n"
+    f"  {', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}\n"
+    "- Translate ALL other words naturally into Russian.\n"
+    "- Return ONLY the translated Russian text. No quotes, no JSON, no explanation.\n"
+    "- Do NOT prefix with anything. Just the translation."
+)
+
+
+def _detect_country_flag(title: str, source: str) -> str:
+    """Attempt to detect a country flag from the source name or title keywords."""
+    source_lower = source.lower()
+    for key, flag in _GOLD_NEWS_SOURCE_COUNTRY.items():
+        if key in source_lower:
+            return flag
+    title_lower = title.lower()
+    country_map: dict[str, str] = {
+        "usa": "🇺🇸", "us ": "🇺🇸", "america": "🇺🇸",
+        "uk ": "🇬🇧", "britain": "🇬🇧", "england": "🇬🇧",
+        "eurozone": "🇪🇺", "european": "🇪🇺", "eu ": "🇪🇺",
+        "china": "🇨🇳", "japan": "🇯🇵", "germany": "🇩🇪",
+        "france": "🇫🇷", "switzerland": "🇨🇭", "russia": "🇷🇺",
+        "canada": "🇨🇦", "australia": "🇦🇺", "india": "🇮🇳",
+        "saudi": "🇸🇦", "iran": "🇮🇷", "ukraine": "🇺🇦",
+    }
+    for key, flag in country_map.items():
+        if key in title_lower:
+            return flag
+    return "🌍"
+
+
+async def _translate_title(title: str) -> str:
+    """Translate a single English news title to Russian using the AI helper.
+    Returns the translated Russian text, or the original title on failure."""
+    if not title:
+        return ""
+    reply = _ai_completion(_AI_TRANSLATION_PROMPT, title, label="gold_news_translate")
+    if reply is None:
+        return title
+    return reply.strip()
+
+
+async def _translate_news_batch(
+    news_batch: list[tuple[int, str]],
+) -> dict[int, dict[str, str]]:
+    """
+    Translate news titles to Russian using the existing AI helper.
+    Translates each title individually for reliability.
+    Returns {news_id: {"title_ru": str, "description_ru": str}}.
+    Falls back to original title on failure.
+    """
+    result: dict[int, dict[str, str]] = {}
+    for nid, title in news_batch:
+        title_ru = await _translate_title(title)
+        result[nid] = {"title_ru": title_ru, "description_ru": "—"}
+    return result
+
+
+# Priority keywords for Gold-impact classification
+_GOLD_CRITICAL_KEYWORDS = [
+    "fed", "fomc", "federal reserve", "powell",
+    "interest rate", "rate decision", "rate cut", "rate hike",
+    "cpi", "consumer price", "inflation",
+    "nfp", "nonfarm payroll", "non-farm",
+    "gold price", "xauusd",
+    "nuclear", "war", "military strike", "invasion",
+]
+
+_GOLD_HIGH_KEYWORDS = [
+    "ppi", "producer price",
+    "treasury yield", "treasury", "10-year", "bond yield",
+    "usd", "dollar index", "dxy",
+    "central bank", "ecb", "boj", "boe", "snb",
+    "gdp", "gross domestic",
+    "retail sales",
+    "unemployment", "jobless claims", "payrolls",
+    "geopolitical", "sanctions",
+    "safe haven",
+    "gold demand", "gold supply", "gold reserve",
+    "recession", "economic slowdown",
+]
+
+_GOLD_MEDIUM_KEYWORDS = [
+    "pmi", "manufacturing", "services",
+    "consumer confidence", "consumer sentiment",
+    "trade deficit", "trade war",
+    "china", "tariff",
+    "iran", "israel", "ukraine", "russia",
+    "stimulus", "fiscal",
+    "dollar weakness", "dollar strength",
+    "precious metal", "bullion",
+    "stock market", "equities",
+]
+
+
+def _score_news_priority(title: str) -> int:
+    """Score a news title by impact on Gold.
+    Returns: 2 = CRITICAL, 1 = HIGH, 0 = MEDIUM, -1 = LOW (ignored).
+    """
+    text = (title or "").lower()
+    for kw in _GOLD_CRITICAL_KEYWORDS:
+        if kw in text:
+            return 2
+    for kw in _GOLD_HIGH_KEYWORDS:
+        if kw in text:
+            return 1
+    for kw in _GOLD_MEDIUM_KEYWORDS:
+        if kw in text:
+            return 0
+    return -1
+
+
+_PRIORITY_LABEL = {2: "🔴 CRITICAL", 1: "🟠 HIGH IMPACT", 0: "🟡 MEDIUM IMPACT"}
+
+
+async def show_gold_news_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Fetch the latest RSS feeds and display only the most important Gold news."""
+    TICKER = "XAUUSD"
+    MAX_NEWS = 3
+    MAX_NEWS_IF_MAJOR = 5
+
+    # First, fetch fresh news from all RSS sources
+    db, gen = _open_db()
+    try:
+        await async_fetch_all_feeds(db)
+    except Exception as e:
+        logger.warning(f"show_gold_news_handler: feed fetch error (continuing): {e}")
+
+    # Get the most recent Gold-relevant news from the database
+    try:
+        news_items = filter_news_for_asset(db, TICKER, limit=30)
+    except Exception as e:
+        logger.exception("show_gold_news_handler: filter_news failed")
+        await update.message.reply_text("⚠️ Error fetching news.")
+        return
+    finally:
+        db.close()
+        gen.close()
+
+    if not news_items:
+        await update.message.reply_text(
+            "📰 Новых важных новостей по Gold пока нет."
+        )
+        return
+
+    # Duplicate prevention: compare with previously sent news IDs
+    sent_ids: set[int] = set(context.user_data.get("last_gold_news_ids", []))
+    new_items = [n for n in news_items if n.id not in sent_ids]
+
+    if not new_items:
+        await update.message.reply_text(
+            "📰 Новых важных новостей по Gold пока нет."
+        )
+        return
+
+    # Score and sort by priority
+    scored = []
+    for n in new_items:
+        score = _score_news_priority(n.title or "")
+        if score >= 0:  # Only include MEDIUM and above
+            scored.append((score, n))
+
+    # Sort by priority score descending, then by published_at descending
+    scored.sort(key=lambda x: (-x[0], -(x[1].published_at.timestamp() if x[1].published_at else 0)))
+
+    if not scored:
+        await update.message.reply_text(
+            "📰 Новых важных новостей по Gold пока нет."
+        )
+        return
+
+    # Determine max items: if there are CRITICAL items, allow up to 5; otherwise 3
+    has_critical = any(s[0] == 2 for s in scored)
+    max_items = MAX_NEWS_IF_MAJOR if has_critical else MAX_NEWS
+
+    # Take top priority items
+    selected = scored[:max_items]
+
+    # Update stored IDs with selected items only
+    selected_ids = {n.id for _, n in selected}
+    all_ids = sent_ids | selected_ids
+    context.user_data["last_gold_news_ids"] = list(all_ids)[-50:]
+
+    # Build batch for translation
+    batch_for_translation = [(n.id, n.title or "") for _, n in selected]
+    translated = await _translate_news_batch(batch_for_translation)
+
+    # Format and send each news item
+    for score, n in selected:
+        priority_label = _PRIORITY_LABEL.get(score, "📰")
+        country_flag = _detect_country_flag(n.title or "", n.source or "")
+        t = translated.get(n.id, {})
+        title_ru = t.get("title_ru", n.title or "")
+        desc_ru = t.get("description_ru", "—")
+        source_name = html.escape(n.source or "")
+        link = html.escape(n.link or "", quote=True)
+        time_str = n.published_at.strftime("%d.%m.%Y %H:%M") if n.published_at else "—"
+
+        # FUTURE INTEGRATION POINT: AI analysis can be inserted here
+        # per news item, e.g.:
+        #   analysis = await analyze_news_for_gold(n.title, n.link)
+        #   lines.append(f"🤖 {analysis}")
+
+        lines = [
+            "",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"📰 <b>Gold News</b>",
+            f"{priority_label}",
+            f"{country_flag}",
+            f"<b>{html.escape(title_ru)}</b>",
+            f"{html.escape(desc_ru)}",
+            f"📡 {source_name}",
+            f'🔗 <a href="{link}">Читать полностью</a>',
+            f"🕐 {time_str} UTC",
+        ]
+
+        await update.message.reply_text(
+            "\n".join(lines),
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# AI Chat conversation flow
+# ---------------------------------------------------------------------------
+
+AI_CHAT_SYSTEM_PROMPT = (
+    "You are JARVIS, a personal trading assistant focused on "
+    "XAUUSD (Gold). Respond professionally, concisely, and analytically — no "
+    "filler, no generic disclaimers repeated every message. You do NOT have "
+    "access to the user's portfolio, trade history, live news feed, or technical "
+    "indicators yet in this chat mode — if asked about any of these, say plainly "
+    "that this isn't connected yet (e.g. 'I don't have access to your trade "
+    "history yet' / 'Portfolio data isn't available in chat mode yet'). NEVER "
+    "invent or guess specific numbers, prices, or trade data you don't actually "
+    "have. You are not a general-purpose assistant — decline unrelated topics "
+    "briefly and redirect to trading."
+)
+
+# FUTURE INTEGRATION POINT: To inject additional context (portfolio stats,
+# trade history, latest news, technical summary, economic calendar) into the
+# AI chat, prepend the relevant data as additional system/context messages
+# or as a context block inserted between the system prompt and the user's
+# message in the _call_completion invocation inside handle_ai_chat_message.
+# Do NOT change the chat loop structure — only the context building above
+# the call needs to be extended.
+
+
+async def start_ai_chat(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Start the AI JARVIS persistent chat mode."""
+    context.user_data["nav"] = "ai_chat"
+    context.user_data["ai_chat_history"] = []
+
+    greeting = (
+        "🤖 JARVIS\n\n"
+        "Hello. I am your personal trading assistant.\n"
+        "Ask me anything about trading, markets or your activity.\n\n"
+        "Type your message below."
+    )
+    await update.message.reply_text(
+        greeting,
+        reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
+    )
+
+
+async def handle_ai_chat_message(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Handle messages during the AI JARVIS chat mode."""
+    text = (update.message.text or "").strip()
+
+    # Back button returns to dashboard
+    if text == BTN_BACK:
+        context.user_data.pop("ai_chat_history", None)
+        await show_dashboard(update, context, "XAUUSD")
+        return
+
+    # Ensure chat history exists
+    history: list[dict] = context.user_data.setdefault("ai_chat_history", [])
+
+    # Append user message
+    history.append({"role": "user", "content": text})
+
+    # Keep only last 10 messages (5 exchanges) to bound token cost
+    if len(history) > 10:
+        history = history[-10:]
+        context.user_data["ai_chat_history"] = history
+
+    # Build messages for the AI: system prompt + conversation history
+    messages = [{"role": "system", "content": AI_CHAT_SYSTEM_PROMPT}]
+    for msg in history:
+        messages.append({"role": msg["role"], "content": msg["content"]})
+
+    # FUTURE INTEGRATION POINT: Insert additional context blocks here, e.g.:
+    #   context_block = build_portfolio_context(...)
+    #   messages.insert(1, {"role": "system", "content": context_block})
+
+    # Call the AI via the existing OpenRouter helper — we flatten messages
+    # into the two-param shape _call_completion expects by using the system
+    # prompt as the first arg and concatenating the conversation as the second.
+    # This reuses the exact same retry/fallback/error-handling as every other
+    # AI call in the project.
+    conversation_text = "\n".join(
+        f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content']}"
+        for m in messages[1:]  # skip system prompt
+    )
+    reply = _ai_completion(
+        AI_CHAT_SYSTEM_PROMPT,
+        conversation_text,
+        label="ai_chat",
+    )
+
+    if reply is None:
+        await update.message.reply_text(
+            "⚠️ Sorry, I'm having trouble reaching my AI service right now. "
+            "Please try again.",
+        )
+        return
+
+    # Append JARVIS reply to history
+    history.append({"role": "assistant", "content": reply})
+
+    # Trim again after adding reply
+    if len(history) > 10:
+        history = history[-10:]
+        context.user_data["ai_chat_history"] = history
+
+    await update.message.reply_text(reply)
+
+
+# ---------------------------------------------------------------------------
 # Open Trade conversation flow
 # ---------------------------------------------------------------------------
 
@@ -1401,8 +1779,8 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_OPEN_TRADE: start_open_trade,
     BTN_CLOSE_TRADE: start_close_trade,
     BTN_MARKET_OVERVIEW: show_market_overview_placeholder,
-    BTN_AI_JARVIS: show_ai_jarvis_placeholder,
-    BTN_NEWS: show_news_placeholder,
+    BTN_AI_JARVIS: start_ai_chat,
+    BTN_NEWS: show_gold_news_handler,  # replaced placeholder with live Gold news feed
     BTN_MARKET_ANALYSIS: show_market_analysis_placeholder,
     BTN_TRADES: show_trades_placeholder,
     BTN_CHART_ANALYSIS: show_chart_analysis_placeholder,
@@ -1491,6 +1869,10 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if nav == "close_trade":
         await handle_close_trade_message(update, context)
+        return
+
+    if nav == "ai_chat":
+        await handle_ai_chat_message(update, context)
         return
 
     if nav == "settings":

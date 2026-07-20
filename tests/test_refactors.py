@@ -142,7 +142,7 @@ def test_format_briefing_for_telegram_renders_expected_sections():
         "asset": "XAUUSD",
         "date": "2026-07-19",
         "technical": {"summary": "Bullish structure"},
-        "calendar_events": [{"title": "FOMC"}],
+        "calendar_events": [{"time": "12:30", "country": "USD", "event": "FOMC", "importance": "High"}],
         "session": {"status": "Open"},
         "sentiment": {"summary": "Risk-on"},
         "ai_report": "Watch for breakout above resistance.",
@@ -154,4 +154,5 @@ def test_format_briefing_for_telegram_renders_expected_sections():
     assert "XAUUSD" in text
     assert "Bullish structure" in text
     assert "FOMC" in text
+    assert "High" in text
     assert "Watch for breakout above resistance." in text

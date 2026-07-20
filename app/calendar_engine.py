@@ -18,6 +18,58 @@ IMPORTANCE_MAP = {
     "Low": "Low",
 }
 
+# ForexFactory's "country" field is actually the currency code (USD, EUR, ...).
+# Map each code to a Russian country/region name for display purposes.
+CURRENCY_TO_COUNTRY_RU = {
+    "USD": "США",
+    "CAD": "Канада",
+    "NZD": "Новая Зеландия",
+    "AUD": "Австралия",
+    "JPY": "Япония",
+    "CNY": "Китай",
+    "GBP": "Великобритания",
+    "CHF": "Швейцария",
+    "EUR": "Еврозона",
+    "RUB": "Россия",
+}
+
+# Countries/regions the user wants events for. EUR is kept because Germany,
+# France and Austria report their national data under the EUR currency code
+# on ForexFactory (the event title usually names the country, e.g.
+# "German ZEW Economic Sentiment", "French Flash CPI").
+DEFAULT_ALLOWED_CURRENCIES = {
+    "USD",  # США
+    "CAD",  # Канада
+    "NZD",  # Новая Зеландия
+    "AUD",  # Австралия
+    "JPY",  # Япония
+    "CNY",  # Китай
+    "GBP",  # Великобритания
+    "EUR",  # Германия / Франция / Австрия (Еврозона)
+    "RUB",  # Россия
+}
+
+# Keywords found in EUR event titles that let us show the specific
+# Eurozone country instead of the generic "Еврозона" label.
+_EUR_TITLE_COUNTRY_HINTS = [
+    ("german", "Германия"),
+    ("germany", "Германия"),
+    ("french", "Франция"),
+    ("france", "Франция"),
+    ("austrian", "Австрия"),
+    ("austria", "Австрия"),
+]
+
+
+def _country_name_ru(currency: str, title: str) -> str:
+    """Resolve a display country name in Russian for a given event."""
+    if currency == "EUR":
+        title_lower = (title or "").lower()
+        for hint, name in _EUR_TITLE_COUNTRY_HINTS:
+            if hint in title_lower:
+                return name
+    return CURRENCY_TO_COUNTRY_RU.get(currency, currency)
+
 
 def _parse_time(iso_str: str) -> str:
     """Extract HH:MM (UTC) from an ISO‑like datetime string."""
@@ -33,23 +85,32 @@ def _today_utc_str() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def get_today_events(min_importance: str = "medium") -> list[dict]:
+def get_today_events(
+    min_importance: str = "medium",
+    allowed_currencies: set[str] | None = DEFAULT_ALLOWED_CURRENCIES,
+) -> list[dict]:
     """
     Download the ForexFactory calendar feed and return today's events
-    filtered by importance.
+    filtered by importance and country.
 
     Parameters
     ----------
     min_importance : str
         One of "medium" (default) or "high".
-        - "medium" → keep High and Medium events.
+        - "medium" → keep High and Medium events (Low is always excluded).
         - "high"   → keep only High events.
+    allowed_currencies : set[str] | None
+        Currency codes to keep (ForexFactory tags each event with a currency
+        code, not a country). Defaults to DEFAULT_ALLOWED_CURRENCIES
+        (США, Канада, Новая Зеландия, Австралия, Япония, Китай,
+        Великобритания, Еврозона (Германия/Франция/Австрия), Россия).
+        Pass None to disable the country filter entirely.
 
     Returns
     -------
     list[dict]
-        Each dict has keys: time, country, event, importance, forecast, previous.
-        Returns an empty list on any error.
+        Each dict has keys: time, country (Russian name), event, importance,
+        forecast, previous. Returns an empty list on any error.
     """
     try:
         resp = requests.get(CALENDAR_URL, timeout=REQUEST_TIMEOUT)
@@ -68,21 +129,26 @@ def get_today_events(min_importance: str = "medium") -> list[dict]:
         if not event_date.startswith(today):
             continue
 
-        # --- importance filter ---
+        # --- importance filter (Low is always excluded) ---
         importance = item.get("impact", "")
-        if importance not in IMPORTANCE_MAP:
+        if importance not in IMPORTANCE_MAP or importance == "Low":
             continue
 
         if min_importance == "high" and importance != "High":
             continue
-        if min_importance == "medium" and importance == "Low":
+
+        # --- country / currency filter ---
+        currency = item.get("country", "")
+        if allowed_currencies is not None and currency not in allowed_currencies:
             continue
+
+        title = item.get("title", "")
 
         result.append(
             {
                 "time": _parse_time(event_date),
-                "country": item.get("country", ""),
-                "event": item.get("title", ""),
+                "country": currency,
+                "event": title,
                 "importance": importance,
                 "forecast": item.get("forecast", ""),
                 "previous": item.get("previous", ""),

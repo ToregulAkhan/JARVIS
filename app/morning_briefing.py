@@ -162,9 +162,10 @@ def _format_calendar_lines(calendar_events: list | None) -> str:
     for event in calendar_events:
         if isinstance(event, dict):
             time_str = event.get("time", "") or ""
-            title = event.get("title", "") or ""
-            impact = event.get("impact", "") or ""
-            lines_out.append(f"• {time_str} {html.escape(title)} ({html.escape(impact)})")
+            country = event.get("country", "") or ""
+            evt = event.get("event", "") or ""
+            importance = event.get("importance", "") or ""
+            lines_out.append(f"🕐 {time_str} {html.escape(country)} — {html.escape(evt)} ({html.escape(importance)})")
         else:
             lines_out.append(f"• {html.escape(str(event))}")
     return "\n".join(lines_out[:6]) if lines_out else "No significant economic events today."
