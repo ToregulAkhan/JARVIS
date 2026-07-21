@@ -5,6 +5,7 @@
 - News: сырые новости, собранные из RSS
 - Signal: результат AI-анализа новости (актив, направление, уверенность)
 - Outcome: что реально произошло с ценой актива после сигнала (для проверки точности)
+- GoldNewsCache: кэш AI-результатов (релевантность + перевод) для Gold News
 """
 from datetime import datetime, timezone
 
@@ -41,18 +42,36 @@ class NewsAssetProcessing(Base):
     """Tracks per-asset AI processing status for each news item."""
     __tablename__ = "news_asset_processing"
 
-    news_id = Column(Integer, ForeignKey("news.id"), primary_key=True)
+    news_id = Column(Integer, ForeignKey("news.id", ondelete="CASCADE"), primary_key=True)
     asset = Column(String(50), primary_key=True)
     processed_at = Column(DateTime, default=_utc_now)
 
     news = relationship("News", back_populates="asset_processing")
 
 
+class GoldNewsCache(Base):
+    """
+    Caches AI results (relevance + translation + severity) for Gold News display.
+    
+    Follows the same pattern as NewsAssetProcessing — once a news item
+    has been processed for Gold, it is never sent to the AI again.
+    """
+    __tablename__ = "gold_news_cache"
+
+    news_id = Column(Integer, ForeignKey("news.id", ondelete="CASCADE"), primary_key=True)
+    relevant_to_gold = Column(Boolean, nullable=False)
+    severity = Column(String(10), nullable=True)
+    translated_title = Column(Text, nullable=True)
+    processed_at = Column(DateTime, default=_utc_now)
+
+    news = relationship("News")
+
+
 class Signal(Base):
     __tablename__ = "signals"
 
     id = Column(Integer, primary_key=True, index=True)
-    news_id = Column(Integer, ForeignKey("news.id"))
+    news_id = Column(Integer, ForeignKey("news.id", ondelete="CASCADE"))
 
     asset = Column(String(50), index=True)      # например XAUUSD, BTCUSD, NASDAQ
     direction = Column(String(10))               # UP / DOWN / NEUTRAL
@@ -75,7 +94,7 @@ class Outcome(Base):
     __tablename__ = "outcomes"
 
     id = Column(Integer, primary_key=True, index=True)
-    signal_id = Column(Integer, ForeignKey("signals.id"))
+    signal_id = Column(Integer, ForeignKey("signals.id", ondelete="CASCADE"))
 
     price_at_signal = Column(Float, nullable=True)
     price_after_1h = Column(Float, nullable=True)
@@ -138,6 +157,25 @@ def init_db():
         if "normalized_title_hash" not in news_columns:
             conn.execute(
                 text("ALTER TABLE news ADD COLUMN normalized_title_hash VARCHAR(64)")
+            )
+
+        gold_news_cache_columns = {c["name"] for c in inspector.get_columns("gold_news_cache")}
+        if "severity" not in gold_news_cache_columns:
+            conn.execute(
+                text("ALTER TABLE gold_news_cache ADD COLUMN severity VARCHAR(10)")
+            )
+
+        # One-time cleanup of poisoned cache rows from earlier AI failures:
+        # rows with translated_title IS NULL were created by technical failures
+        # and should be removed so those news items can be retried.
+        result = conn.execute(
+            text("DELETE FROM gold_news_cache WHERE translated_title IS NULL")
+        )
+        deleted = result.rowcount
+        if deleted:
+            import logging
+            logging.getLogger(__name__).info(
+                f"Cleaned up {deleted} poisoned gold_news_cache row(s) (translated_title IS NULL)"
             )
 
 

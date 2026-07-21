@@ -77,6 +77,7 @@ def evaluate_outcome(
 
 
 def create_outcome_for_signal(db: Session, signal: Signal) -> Outcome | None:
+    """Create an empty outcome record for a signal. Prices will be filled later by update_outcome_prices()."""
     if not signal.asset:
         return None
 
@@ -88,47 +89,99 @@ def create_outcome_for_signal(db: Session, signal: Signal) -> Outcome | None:
     if existing:
         return existing
 
-    price_at_signal = None
-    price_after_1h = None
-    price_after_4h = None
-    price_after_24h = None
-
     try:
         from app.technical_analysis import _download_close
 
         ticker = normalize_ticker(signal.asset)
-        close = _download_close(ticker, period="3d", interval="1h")
-        if not close.empty:
-            price_at_signal = float(close.iloc[-1])
-            if len(close) >= 2:
-                price_after_1h = float(close.iloc[-2])
-            if len(close) >= 3:
-                price_after_4h = float(close.iloc[-3])
-            if len(close) >= 4:
-                price_after_24h = float(close.iloc[-4])
+        close = _download_close(ticker, period="2d", interval="1h")
+        price_at_signal = float(close.iloc[-1]) if close is not None and not close.empty else None
     except Exception:
-        return None
-
-    result = evaluate_outcome(
-        price_at_signal=price_at_signal,
-        price_after_1h=price_after_1h,
-        price_after_4h=price_after_4h,
-        price_after_24h=price_after_24h,
-        direction=signal.direction,
-    )
+        price_at_signal = None
 
     outcome = Outcome(
         signal_id=signal.id,
-        price_at_signal=result["price_at_signal"],
-        price_after_1h=result["price_after_1h"],
-        price_after_4h=result["price_after_4h"],
-        price_after_24h=result["price_after_24h"],
-        was_correct=result["was_correct"],
-        checked_at=_utc_now(),
+        price_at_signal=price_at_signal,
+        price_after_1h=None,
+        price_after_4h=None,
+        price_after_24h=None,
+        was_correct=None,
+        checked_at=None,
     )
     db.add(outcome)
     db.flush()
     return outcome
+
+
+def update_outcome_prices(db: Session) -> int:
+    """
+    Update outcome records with future price data.
+    
+    Finds outcomes where was_correct AND checked_at are NULL (not yet fully processed)
+    and fills in price_after_1h, price_after_4h, price_after_24h based on elapsed time.
+    Returns the count of updated records.
+    """
+    from datetime import datetime, timezone
+
+    # Filter by both was_correct and checked_at to avoid reprocessing NEUTRAL outcomes
+    pending_outcomes = db.query(Outcome).filter(
+        Outcome.was_correct.is_(None),
+        Outcome.checked_at.is_(None)
+    ).all()
+    updated_count = 0
+
+    for outcome in pending_outcomes:
+        try:
+            # Get the associated signal to check created_at and direction
+            signal = db.query(Signal).filter(Signal.id == outcome.signal_id).first()
+            if not signal:
+                continue
+
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            elapsed_hours = (now - signal.created_at).total_seconds() / 3600
+
+            # Download current price
+            try:
+                from app.technical_analysis import _download_close
+                ticker = normalize_ticker(signal.asset)
+                close = _download_close(ticker, period="2d", interval="1h")
+                current_price = float(close.iloc[-1]) if close is not None and not close.empty else None
+            except Exception:
+                current_price = None
+
+            # Fill price_after_1h if enough time has passed
+            if elapsed_hours >= 1 and outcome.price_after_1h is None and current_price is not None:
+                outcome.price_after_1h = current_price
+
+            # Fill price_after_4h if enough time has passed
+            if elapsed_hours >= 4 and outcome.price_after_4h is None and current_price is not None:
+                outcome.price_after_4h = current_price
+
+            # Fill price_after_24h and evaluate if enough time has passed
+            if elapsed_hours >= 24 and outcome.price_after_24h is None:
+                if current_price is not None:
+                    outcome.price_after_24h = current_price
+
+                # Evaluate the outcome with available prices
+                result = evaluate_outcome(
+                    price_at_signal=outcome.price_at_signal,
+                    price_after_1h=outcome.price_after_1h,
+                    price_after_4h=outcome.price_after_4h,
+                    price_after_24h=outcome.price_after_24h,
+                    direction=signal.direction,
+                )
+                outcome.was_correct = result["was_correct"]
+                outcome.checked_at = _utc_now()
+                updated_count += 1
+        except Exception:
+            # Continue processing other outcomes even if one fails
+            continue
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    return updated_count
 
 
 def get_outcome_stats(db: Session) -> dict[str, Any]:

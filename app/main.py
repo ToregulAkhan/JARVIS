@@ -27,6 +27,7 @@ from app.models import init_db, get_db, Signal, News
 from app.assets import normalize_ticker
 from app.morning_briefing import build_morning_briefing, format_briefing_for_telegram
 from app.news_fetcher import fetch_all_feeds
+from app.outcomes import update_outcome_prices
 from app.signal_engine import process_unprocessed_news
 from app.telegram_bot import send_signals_to_telegram, send_news_digest, send_telegram_message
 from app.telegram_handlers import start_bot_in_background, stop_bot
@@ -96,6 +97,22 @@ def _send_scheduled_morning_briefing() -> None:
         db_gen.close()
 
 
+def _update_outcome_prices_job() -> None:
+    """Background job to update outcome prices with current market data."""
+    logger.info("Обновление цен для оценки сигналов")
+    db_gen = get_db()
+    db: Session = next(db_gen)
+
+    try:
+        updated = update_outcome_prices(db)
+        logger.info(f"Обновлено {updated} outcome записей")
+    except Exception as exc:
+        logger.exception("Не удалось обновить цены для outcomes: %s", exc)
+    finally:
+        db.close()
+        db_gen.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
@@ -146,7 +163,24 @@ async def lifespan(app: FastAPI):
                 "AUTO_MORNING_BRIEFING_ENABLED=True, но TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID не заданы"
             )
 
+    # Outcome tracking scheduler (independent of AUTO_MORNING_BRIEFING_ENABLED)
+    outcome_scheduler = None
+    if settings.OUTCOME_TRACKING_ENABLED:
+        outcome_scheduler = BackgroundScheduler()
+        outcome_scheduler.add_job(
+            _update_outcome_prices_job,
+            "interval",
+            minutes=30,
+            id="outcome-tracking",
+            replace_existing=True,
+        )
+        outcome_scheduler.start()
+        logger.info("Outcome tracking включён: обновление цен каждые 30 минут")
+
     yield
+
+    if outcome_scheduler is not None:
+        outcome_scheduler.shutdown(wait=False)
 
     if scheduler is not None:
         scheduler.shutdown(wait=False)

@@ -7,10 +7,11 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import News, Outcome
+from app.models import News, Outcome, Signal, NewsAssetProcessing, GoldNewsCache
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +33,24 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
     removed_news = len(news_to_remove)
     removed_outcomes = len(outcomes_to_remove)
 
-    for item in news_to_remove:
-        db.delete(item)
-    for item in outcomes_to_remove:
-        db.delete(item)
+    # Explicitly delete dependent records before News to avoid foreign key constraint errors
+    # This ensures cleanup works even on existing databases without CASCADE constraints
+    for news_item in news_to_remove:
+        db.query(Signal).filter(Signal.news_id == news_item.id).delete(synchronize_session=False)
+        db.query(NewsAssetProcessing).filter(NewsAssetProcessing.news_id == news_item.id).delete(synchronize_session=False)
+        db.query(GoldNewsCache).filter(GoldNewsCache.news_id == news_item.id).delete(synchronize_session=False)
 
-    db.commit()
+    for outcome in outcomes_to_remove:
+        db.delete(outcome)
+
+    for news_item in news_to_remove:
+        db.delete(news_item)
+
+    try:
+        db.commit()
+    except IntegrityError as e:
+        logger.error(f"Integrity error during cleanup: {e}")
+        db.rollback()
 
     cache_files_removed = 0
     temp_files_removed = 0
@@ -47,9 +60,16 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
         for root, _, files in os.walk(directory):
             for filename in files:
                 path = os.path.join(root, filename)
+                # Never delete the active log file
+                if path == settings.LOG_FILE_PATH:
+                    continue
+                # Only delete files older than NEWS_RETENTION_DAYS
                 try:
-                    os.remove(path)
-                    temp_files_removed += 1
+                    file_mtime = os.path.getmtime(path)
+                    file_age_days = (time.time() - file_mtime) / 86400
+                    if file_age_days >= settings.NEWS_RETENTION_DAYS:
+                        os.remove(path)
+                        temp_files_removed += 1
                 except Exception:
                     pass
 
@@ -78,7 +98,10 @@ def run_cleanup_loop(stop_event: threading.Event | None = None) -> None:
         db_gen = get_db()
         db = next(db_gen)
         try:
-            cleanup_expired_data(db)
+            try:
+                cleanup_expired_data(db)
+            except Exception:
+                logger.exception("Error during cleanup_expired_data")
         finally:
             db.close()
             db_gen.close()

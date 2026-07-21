@@ -28,6 +28,16 @@ import json
 import logging
 import threading
 from io import BytesIO
+from typing import NamedTuple
+
+# Snapshot type for GoldNewsCache fields that must survive session close.
+# Storing live ORM objects in a list is unsafe because _save_gold_cache() calls
+# db.commit() which expires all loaded attributes, and the session is closed
+# before those attributes are read again. Capturing plain values avoids DetachedInstanceError.
+class _GoldEntrySnapshot(NamedTuple):
+    """Immutable snapshot of GoldNewsCache fields needed after session close."""
+    severity: str
+    translated_title: str | None
 
 from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import (
@@ -41,6 +51,7 @@ from telegram.ext import (
 from app.ai_analyzer import (
     _call_completion as _ai_completion,
 )
+from app.models import GoldNewsCache, News
 from app.assets import (
     BTN_AI_ANALYSIS,
     BTN_ACCURACY,
@@ -76,6 +87,7 @@ from app.async_helpers import (
     async_portfolio_summary,
     async_process_unprocessed_news,
     async_send_signals_to_telegram,
+    run_blocking,
 )
 from app.journal_engine import (
     close_trade as journal_close_trade,
@@ -105,9 +117,11 @@ DIRECTION_LABEL = {
     "NEUTRAL": "⚪️ Neutral",
 }
 
+BTN_NEWS = "📰 News"
+
 # Dashboard actions expensive enough that they must run as a cancellable
 # background task instead of being awaited directly in the handler.
-LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL, BTN_PORTFOLIO, BTN_MORNING_BRIEFING}
+LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL, BTN_PORTFOLIO, BTN_MORNING_BRIEFING, BTN_NEWS}
 
 # ---------------------------------------------------------------------------
 # Keyboards
@@ -117,7 +131,6 @@ BTN_JARVIS = "🤖 JARVIS"
 BTN_MORNING_BRIEFING = "🧠 Morning Briefing"
 BTN_MARKET_OVERVIEW = "📊 Market Overview"
 BTN_AI_JARVIS = "💬 AI JARVIS"
-BTN_NEWS = "📰 News"
 BTN_MARKET_ANALYSIS = "📈 Market Analysis"
 BTN_ECONOMIC_CALENDAR = "📅 Economic Calendar"
 BTN_TRADES = "📈 Trades"
@@ -928,7 +941,7 @@ async def show_economic_calendar_handler(
     """Build and send today's economic events."""
     from app.calendar_engine import get_today_events
 
-    events = get_today_events()
+    events = await run_blocking(get_today_events)
     if not events:
         await update.message.reply_text(
             "Сегодня важных экономических событий нет."
@@ -997,15 +1010,24 @@ _GOLD_NEWS_SOURCE_COUNTRY: dict[str, str] = {
     "fxstreet": "🇪🇸",
 }
 
-_AI_TRANSLATION_PROMPT = (
-    "Translate the following English financial news title into natural Russian.\n\n"
-    "Rules:\n"
-    "- The result MUST be in Russian. NEVER keep the original English.\n"
-    "- Keep these terms in English exactly as given (do NOT translate):\n"
-    f"  {', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}\n"
-    "- Translate ALL other words naturally into Russian.\n"
-    "- Return ONLY the translated Russian text. No quotes, no JSON, no explanation.\n"
-    "- Do NOT prefix with anything. Just the translation."
+_AI_COMBINED_PROMPT = (
+    "You are filtering financial news for a Gold (XAUUSD) trading terminal. "
+    "Given this headline: '{title}' — determine whether it has a DIRECT, "
+    "MATERIAL impact on Gold/XAUUSD price specifically (not just because it "
+    "mentions USD, EUR, GBP, or a generic macro topic — the news must actually "
+    "matter for Gold). If relevant_to_gold is true, also classify the severity "
+    "of this news for Gold trading as either \"CRITICAL\" (major, market-moving "
+    "event — e.g. central bank rate decisions, war/conflict escalation, major "
+    "CPI/NFP surprises, extreme volatility triggers) or \"HIGH\" (clearly "
+    "relevant and worth knowing, but not an extreme market mover — e.g. routine "
+    "data releases in line with expectations, minor central bank commentary, "
+    "moderate technical levels). Only these two values are allowed for severity "
+    "when relevant_to_gold is true. Then translate the headline into natural Russian. Keep "
+    "these terms unchanged in the translation: "
+    f"{', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}. "
+    "Respond with ONLY this JSON, no other text: "
+    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH", "translated_title": "..."}}. '
+    "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
 )
 
 
@@ -1029,33 +1051,6 @@ def _detect_country_flag(title: str, source: str) -> str:
         if key in title_lower:
             return flag
     return "🌍"
-
-
-async def _translate_title(title: str) -> str:
-    """Translate a single English news title to Russian using the AI helper.
-    Returns the translated Russian text, or the original title on failure."""
-    if not title:
-        return ""
-    reply = _ai_completion(_AI_TRANSLATION_PROMPT, title, label="gold_news_translate")
-    if reply is None:
-        return title
-    return reply.strip()
-
-
-async def _translate_news_batch(
-    news_batch: list[tuple[int, str]],
-) -> dict[int, dict[str, str]]:
-    """
-    Translate news titles to Russian using the existing AI helper.
-    Translates each title individually for reliability.
-    Returns {news_id: {"title_ru": str, "description_ru": str}}.
-    Falls back to original title on failure.
-    """
-    result: dict[int, dict[str, str]] = {}
-    for nid, title in news_batch:
-        title_ru = await _translate_title(title)
-        result[nid] = {"title_ru": title_ru, "description_ru": "—"}
-    return result
 
 
 # Priority keywords for Gold-impact classification
@@ -1115,13 +1110,107 @@ def _score_news_priority(title: str) -> int:
 _PRIORITY_LABEL = {2: "🔴 CRITICAL", 1: "🟠 HIGH IMPACT", 0: "🟡 MEDIUM IMPACT"}
 
 
+def _check_gold_cache(db, news_id: int) -> GoldNewsCache | None:
+    """Look up cached AI result for a news item in the Gold News pipeline."""
+    return (
+        db.query(GoldNewsCache)
+        .filter(GoldNewsCache.news_id == news_id)
+        .first()
+    )
+
+
+def _save_gold_cache(
+    db, news_id: int, relevant: bool, severity: str, translated_title: str | None
+) -> None:
+    """Persist AI result so the same headline is never sent to the AI twice."""
+    from app.models import _utc_now as _model_utc_now
+    existing = _check_gold_cache(db, news_id)
+    if existing:
+        existing.relevant_to_gold = relevant
+        existing.severity = severity
+        existing.translated_title = translated_title
+        existing.processed_at = _model_utc_now()
+    else:
+        db.add(GoldNewsCache(
+            news_id=news_id,
+            relevant_to_gold=relevant,
+            severity=severity,
+            translated_title=translated_title,
+        ))
+    db.commit()
+
+
+def _process_gold_news_item(title: str) -> dict:
+    """
+    Send ONE request to the AI asking for relevance-to-gold, severity, and
+    translation in a single JSON response.  Reuses the existing
+    _call_completion helper from app/ai_analyzer.py.
+    
+    Returns {"relevant_to_gold": bool, "severity": str, "translated_title": str}
+    On failure / invalid JSON — returns relevance False, severity HIGH, and no title.
+    (fail closed — exclude the item from display entirely).
+    """
+    if not title:
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    prompt = _AI_COMBINED_PROMPT.format(title=title)
+    reply = _ai_completion(prompt, title, label="gold_news_relevance_translate")
+
+    if reply is None:
+        logger.warning(f"AI call failed for Gold news item: {title[:60]!r} — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    try:
+        data = json.loads(reply)
+    except json.JSONDecodeError:
+        logger.warning(f"AI returned invalid JSON for Gold news: {reply[:120]!r} — attempt 1 failed, retrying")
+        reply2 = _ai_completion(prompt, title, label="gold_news_relevance_translate")
+        if reply2 is None:
+            logger.warning(f"AI call failed for Gold news item on retry: {title[:60]!r} — excluding after 2 failed attempts")
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        try:
+            data = json.loads(reply2)
+        except json.JSONDecodeError:
+            logger.warning(f"AI returned invalid JSON for Gold news on retry: {reply2[:120]!r} — excluding after 2 failed attempts")
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        reply = reply2
+
+    relevant = data.get("relevant_to_gold", False)
+    severity = data.get("severity")
+    translated = data.get("translated_title")
+    if not isinstance(relevant, bool):
+        logger.warning(f"AI returned non-bool relevant_to_gold={relevant!r} — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if not translated or not isinstance(translated, str):
+        logger.warning(f"AI returned missing/invalid translated_title — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if severity not in {"CRITICAL", "HIGH"}:
+        logger.warning(f"AI returned missing/invalid severity={severity!r} — defaulting to HIGH")
+        severity = "HIGH"
+
+    return {
+        "relevant_to_gold": relevant,
+        "severity": severity,
+        "translated_title": translated.strip(),
+    }
+
+
 async def show_gold_news_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
-    """Fetch the latest RSS feeds and display only the most important Gold news."""
+    """Fetch the latest RSS feeds and display only the most important Gold news.
+
+    Each news item is sent to the AI ONCE for a combined relevance+translation
+    check.  The result is cached in the gold_news_cache table so re-displaying
+    the same news later does not re-call the AI.  Items not DIRECTLY relevant
+    to Gold are excluded.  Displayed items show only the Russian translation.
+    """
+    await update.message.reply_text("📰 Проверяю новости по золоту...")
+
     TICKER = "XAUUSD"
     MAX_NEWS = 3
     MAX_NEWS_IF_MAJOR = 5
+    CACHE_LABEL = "gold_news_cache"
 
     # First, fetch fresh news from all RSS sources
     db, gen = _open_db()
@@ -1130,11 +1219,17 @@ async def show_gold_news_handler(
     except Exception as e:
         logger.warning(f"show_gold_news_handler: feed fetch error (continuing): {e}")
 
-    # Get the most recent Gold-relevant news from the database
+    # Get the most recent news from the database (use broader fetch, we'll
+    # filter by AI relevance instead of loose keyword match)
     try:
-        news_items = filter_news_for_asset(db, TICKER, limit=30)
+        news_items = (
+            db.query(News)
+            .order_by(News.fetched_at.desc())
+            .limit(150)
+            .all()
+        )
     except Exception as e:
-        logger.exception("show_gold_news_handler: filter_news failed")
+        logger.exception("show_gold_news_handler: fetch news failed")
         await update.message.reply_text("⚠️ Error fetching news.")
         return
     finally:
@@ -1157,53 +1252,89 @@ async def show_gold_news_handler(
         )
         return
 
-    # Score and sort by priority
-    scored = []
-    for n in new_items:
-        score = _score_news_priority(n.title or "")
-        if score >= 0:  # Only include MEDIUM and above
-            scored.append((score, n))
+    # Process each item: check cache first, otherwise call AI
+    processed_items: list[tuple[int, _GoldEntrySnapshot, News]] = []  # (score, cache_entry_snapshot, news_item)
+    uncached: list[tuple[int, News]] = []
 
-    # Sort by priority score descending, then by published_at descending
-    scored.sort(key=lambda x: (-x[0], -(x[1].published_at.timestamp() if x[1].published_at else 0)))
+    db2, gen2 = _open_db()
+    try:
+        for n in new_items:
+            cached = _check_gold_cache(db2, n.id)
+            if cached is not None:
+                # Already processed — use cached result
+                if cached.relevant_to_gold and cached.translated_title:
+                    # Score based on cached translated title for priority
+                    score = _score_news_priority(cached.translated_title)
+                    if score >= 0:
+                        # Capture values immediately to avoid DetachedInstanceError after commit/close
+                        severity = cached.severity
+                        translated_title = cached.translated_title
+                        processed_items.append((score, _GoldEntrySnapshot(severity, translated_title), n))
+            else:
+                uncached.append((_score_news_priority(n.title or ""), n))
 
-    if not scored:
+        # Process uncached items — one AI call per item (relevance + severity + translation)
+        for score, n in uncached:
+            result = await run_blocking(_process_gold_news_item, n.title or "")
+            # Only cache genuine AI answers; leave technical failures uncached
+            # so they are retried on the next refresh instead of being
+            # permanently marked as "not relevant".
+            if result.get("translated_title") is not None:
+                _save_gold_cache(
+                    db2,
+                    n.id,
+                    result["relevant_to_gold"],
+                    result["severity"],
+                    result["translated_title"],
+                )
+            if result["relevant_to_gold"] and result["translated_title"]:
+                if score >= 0:
+                    processed_items.append((score, _GoldEntrySnapshot(
+                        result["severity"],
+                        result["translated_title"],
+                    ), n))
+
+    except Exception as e:
+        logger.exception("show_gold_news_handler: AI processing failed")
+        await update.message.reply_text("⚠️ Error processing news.")
+        return
+    finally:
+        db2.close()
+        gen2.close()
+
+    if not processed_items:
         await update.message.reply_text(
             "📰 Новых важных новостей по Gold пока нет."
         )
         return
 
+    # Sort by priority score descending, then by published_at descending
+    processed_items.sort(key=lambda x: (-x[0], -(x[2].published_at.timestamp() if x[2].published_at else 0)))
+
     # Determine max items: if there are CRITICAL items, allow up to 5; otherwise 3
-    has_critical = any(s[0] == 2 for s in scored)
+    has_critical = any(entry.severity == "CRITICAL" for _, entry, _ in processed_items)
     max_items = MAX_NEWS_IF_MAJOR if has_critical else MAX_NEWS
 
     # Take top priority items
-    selected = scored[:max_items]
+    selected = processed_items[:max_items]
 
     # Update stored IDs with selected items only
-    selected_ids = {n.id for _, n in selected}
+    selected_ids = {n.id for _, _, n in selected}
     all_ids = sent_ids | selected_ids
     context.user_data["last_gold_news_ids"] = list(all_ids)[-50:]
 
-    # Build batch for translation
-    batch_for_translation = [(n.id, n.title or "") for _, n in selected]
-    translated = await _translate_news_batch(batch_for_translation)
-
     # Format and send each news item
-    for score, n in selected:
-        priority_label = _PRIORITY_LABEL.get(score, "📰")
-        country_flag = _detect_country_flag(n.title or "", n.source or "")
-        t = translated.get(n.id, {})
-        title_ru = t.get("title_ru", n.title or "")
-        desc_ru = t.get("description_ru", "—")
+    for score, cache_entry, n in selected:
+        priority_label = (
+            "🔴 CRITICAL"
+            if cache_entry.severity == "CRITICAL"
+            else "🟠 HIGH IMPACT"
+        )
+        country_flag = _detect_country_flag(cache_entry.translated_title or n.title or "", n.source or "")
+        title_ru = cache_entry.translated_title or n.title or ""
         source_name = html.escape(n.source or "")
         link = html.escape(n.link or "", quote=True)
         time_str = n.published_at.strftime("%d.%m.%Y %H:%M") if n.published_at else "—"
-
-        # FUTURE INTEGRATION POINT: AI analysis can be inserted here
-        # per news item, e.g.:
-        #   analysis = await analyze_news_for_gold(n.title, n.link)
-        #   lines.append(f"🤖 {analysis}")
 
         lines = [
             "",
@@ -1212,7 +1343,6 @@ async def show_gold_news_handler(
             f"{priority_label}",
             f"{country_flag}",
             f"<b>{html.escape(title_ru)}</b>",
-            f"{html.escape(desc_ru)}",
             f"📡 {source_name}",
             f'🔗 <a href="{link}">Читать полностью</a>',
             f"🕐 {time_str} UTC",
@@ -1311,7 +1441,8 @@ async def handle_ai_chat_message(
         f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content']}"
         for m in messages[1:]  # skip system prompt
     )
-    reply = _ai_completion(
+    reply = await run_blocking(
+        _ai_completion,
         AI_CHAT_SYSTEM_PROMPT,
         conversation_text,
         label="ai_chat",

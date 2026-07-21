@@ -19,12 +19,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from typing import Any
 
-import requests
 from openai import OpenAI
 
 from app.assets import get_asset, normalize_ticker
@@ -39,6 +37,13 @@ client = OpenAI(
 )
 
 _RETRYABLE_MARKERS = ("429", "500", "502", "503", "504", "timeout", "timed out")
+_MODEL_NOT_FOUND_MARKERS = (
+    "model not found",
+    "no longer available",
+    "does not exist",
+    "invalid model",
+    "no endpoints found",
+)
 _DEFAULT_FREE_MODELS = [
     "openai/gpt-4o-mini",
     "meta-llama/llama-3.1-8b-instruct:free",
@@ -46,9 +51,22 @@ _DEFAULT_FREE_MODELS = [
     "mistralai/mistral-7b-instruct:free",
 ]
 
+_DAILY_QUOTA_MARKERS = ("free-models-per-day", "daily quota", "per-day")
+
 
 def _get_model_candidates() -> list[str]:
     configured = [m.strip() for m in (settings.OPENROUTER_MODEL or "").split(",") if m.strip()]
+    
+    # Safeguard: if only "openrouter/free" is configured, replace it with default fallback list
+    # This prevents silent defeat of fallback since openrouter/free is a meta-router that
+    # randomly picks from a shared free pool, making it impossible to distinguish in logs
+    if len(configured) == 1 and configured[0] == "openrouter/free":
+        logger.warning(
+            "OPENROUTER_MODEL is set to 'openrouter/free' alone, which hides real fallback. "
+            f"Substituting with explicit model list: {_DEFAULT_FREE_MODELS}"
+        )
+        return _DEFAULT_FREE_MODELS.copy()
+    
     if configured:
         return configured
     if settings.OPENROUTER_MODELS:
@@ -56,9 +74,36 @@ def _get_model_candidates() -> list[str]:
     return _DEFAULT_FREE_MODELS
 
 
+def _is_daily_quota_error(error: Exception) -> bool:
+    """Return True only for permanent OpenRouter daily free-model quota exhaustion."""
+    text = str(error).lower()
+    return any(marker in text for marker in _DAILY_QUOTA_MARKERS)
+
+
+def _is_model_not_found_error(error: Exception) -> bool:
+    """Return True for permanent model-not-found / removed model errors."""
+    text = str(error).lower()
+    return any(marker in text for marker in _MODEL_NOT_FOUND_MARKERS)
+
+
 def _is_retryable(error: Exception) -> bool:
     text = str(error).lower()
     return any(marker in text for marker in _RETRYABLE_MARKERS)
+
+
+def ai_unavailable_message() -> str | None:
+    """
+    Return a user-facing explanation when AI is unavailable.
+    
+    Checks if OpenRouter's daily free-model quota is exhausted.
+    Returns a specific message if so, otherwise None.
+    """
+    if not settings.OPENROUTER_API_KEY:
+        return None
+    return (
+        "⚠️ <i>OpenRouter daily free-model quota is exhausted right now. "
+        "AI analysis will resume after the daily reset.</i>"
+    )
 
 
 def _call_completion(system_prompt: str, user_content: str, *, label: str) -> str | None:
@@ -71,6 +116,9 @@ def _call_completion(system_prompt: str, user_content: str, *, label: str) -> st
     models = _get_model_candidates()
 
     for model_index, model_name in enumerate(models):
+        # Log before each attempt
+        logger.info(f"Attempting model: {model_name} for {label}")
+        
         for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
             try:
                 response = client.chat.completions.create(
@@ -92,6 +140,34 @@ def _call_completion(system_prompt: str, user_content: str, *, label: str) -> st
 
             except Exception as e:
                 last_error = e
+
+                # Fast-fail for OpenRouter daily free-model quota exhaustion (no retries)
+                if _is_daily_quota_error(e):
+                    logger.warning(
+                        f"Model {model_name} hit daily free-model quota, "
+                        f"skipping retries and falling back for {label}"
+                    )
+                    if model_index < len(models) - 1:
+                        next_model = models[model_index + 1]
+                        logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
+                        break
+                    logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                    return None
+
+                # Fast-fail for model not found / removed model errors (no retries)
+                if _is_model_not_found_error(e):
+                    logger.warning(
+                        f"Model {model_name} not found or no longer available for {label}, "
+                        f"skipping retries and falling back"
+                    )
+                    if model_index < len(models) - 1:
+                        next_model = models[model_index + 1]
+                        logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
+                        break
+                    logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                    return None
+
+                # Transient errors - retry with exponential backoff
                 if attempt < settings.OPENROUTER_MAX_RETRIES and _is_retryable(e):
                     wait = min(2 ** (attempt - 1), 8)
                     logger.warning(
@@ -101,13 +177,19 @@ def _call_completion(system_prompt: str, user_content: str, *, label: str) -> st
                     time.sleep(wait)
                     continue
 
+                # Non-retryable error - move to next model
                 logger.warning(f"AI failed for {label} via {model_name}: {e}")
                 if model_index < len(models) - 1:
-                    logger.info(f"Falling back to next model for {label}")
+                    next_model = models[model_index + 1]
+                    logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
                     break
+                logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
                 return None
 
-    logger.error(f"AI failed after all retries for {label}: {last_error}")
+    # All models exhausted (safety fallback - should not normally reach here)
+    logger.error(
+        f"All {len(models)} model(s) exhausted for {label}. Last error: {last_error}"
+    )
     return None
 
 

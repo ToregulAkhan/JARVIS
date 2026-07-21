@@ -147,7 +147,7 @@ def get_today_events(
         result.append(
             {
                 "time": _parse_time(event_date),
-                "country": currency,
+                "country": _country_name_ru(currency, title),
                 "event": title,
                 "importance": importance,
                 "forecast": item.get("forecast", ""),

@@ -96,5 +96,11 @@ class Settings:
         os.getenv("AUTO_MORNING_BRIEFING_ENABLED", "false").lower() == "true"
     )
 
+    # ---------------- Outcome Tracking ----------------
+
+    OUTCOME_TRACKING_ENABLED: bool = (
+        os.getenv("OUTCOME_TRACKING_ENABLED", "true").lower() == "true"
+    )
+
 
 settings = Settings()

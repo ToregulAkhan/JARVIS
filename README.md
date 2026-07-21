@@ -158,6 +158,7 @@ The application reads its configuration from a `.env` file.
 | `CLEANUP_INTERVAL_HOURS` | Cleanup interval in hours. |
 | `NEWS_RETENTION_DAYS` | Retention period for news entries. |
 | `OUTCOME_RETENTION_DAYS` | Retention period for outcome records. |
+| `OUTCOME_TRACKING_ENABLED` | Enables automatic outcome price tracking (default: true). |
 
 Example:
 

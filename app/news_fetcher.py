@@ -81,7 +81,6 @@ def fetch_all_feeds(db: Session) -> list[News]:
             continue
 
         source_name = parsed.feed.get("title", feed_url)
-        feed_added: list[News] = []
 
         for entry in parsed.entries:
             link = entry.get("link")
@@ -117,15 +116,14 @@ def fetch_all_feeds(db: Session) -> list[News]:
                 normalized_title_hash=title_signature,
             )
             db.add(news_item)
-            feed_added.append(news_item)
 
-        try:
-            db.commit()
-            new_items.extend(feed_added)
-        except IntegrityError:
-            # Гонка с другим потоком / дубликат link
-            db.rollback()
-            logger.warning(f"Конфликт уникальности при сохранении ленты {feed_url}")
+            try:
+                db.commit()
+                new_items.append(news_item)
+            except IntegrityError:
+                # Гонка с другим потоком / дубликат link
+                db.rollback()
+                logger.warning(f"Конфликт уникальности при сохранении новости {link}")
 
     for item in new_items:
         try:

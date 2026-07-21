@@ -145,10 +145,18 @@ def _format_sentiment_lines(sentiment: dict | None) -> str:
     if isinstance(sentiment, dict) and sentiment.get("error"):
         return "Sentiment data unavailable."
     try:
-        score = sentiment.get("score")
-        if isinstance(score, (int, float)):
-            label = "📈 Bullish" if score > 0 else "📉 Bearish" if score < 0 else "⚪️ Neutral"
-            return f"{label} ({score:.2f})"
+        sentiment_label = sentiment.get("sentiment")
+        bullish_pct = sentiment.get("bullish_pct")
+        bearish_pct = sentiment.get("bearish_pct")
+        neutral_pct = sentiment.get("neutral_pct")
+        based_on_signals = sentiment.get("based_on_signals")
+        if sentiment_label in {"Bullish", "Bearish", "Neutral"}:
+            emoji = {"Bullish": "📈", "Bearish": "📉", "Neutral": "⚪️"}.get(sentiment_label, "⚪️")
+            return (
+                f"{emoji} {sentiment_label} "
+                f"(bullish {bullish_pct:.0f}% / bearish {bearish_pct:.0f}% / neutral {neutral_pct:.0f}%, "
+                f"based on {based_on_signals} signals)"
+            )
     except Exception:
         pass
     return html.escape(str(sentiment))
@@ -179,28 +187,19 @@ def _format_session_lines(session: dict | None) -> str:
         return "Session data unavailable."
     try:
         session_type = session.get("session", "Session")
-        open_val = session.get("open")
-        close_val = session.get("close")
-        high_val = session.get("high")
-        low_val = session.get("low")
-        change_val = session.get("change")
-        change_pct_val = session.get("change_pct")
-        lines = [f"<b>{html.escape(str(session_type))}</b>"]
-        if open_val is not None:
-            lines.append(f"Open: {open_val:.4f}")
-        if close_val is not None:
-            lines.append(f"Close: {close_val:.4f}")
-        if high_val is not None:
-            lines.append(f"High: {high_val:.4f}")
-        if low_val is not None:
-            lines.append(f"Low: {low_val:.4f}")
-        if change_val is not None:
-            sign = "+" if change_val >= 0 else ""
-            lines.append(f"Change: {sign}{change_val:.4f}")
-        if change_pct_val is not None:
-            sign = "+" if change_pct_val >= 0 else ""
-            lines.append(f"Change%: {sign}{change_pct_val:.2f}%")
-        return "\n".join(lines) if len(lines) > 1 else "Session data unavailable."
+        session_date = session.get("session_date", "")
+        range_high = session.get("range_high")
+        range_low = session.get("range_low")
+        direction = session.get("direction", "flat")
+        volatility_level = session.get("volatility_level", "")
+        dir_emoji = {"up": "🟢", "down": "🔴", "flat": "⚪️"}.get(direction, "⚪️")
+        lines = [f"<b>{html.escape(str(session_type))}</b> ({session_date})"]
+        if range_low is not None and range_high is not None:
+            lines.append(f"Range: {range_low:.4f} – {range_high:.4f}")
+        lines.append(f"Direction: {dir_emoji} {direction}")
+        if volatility_level:
+            lines.append(f"Volatility: {volatility_level}")
+        return "\n".join(lines)
     except Exception:
         return "Session data unavailable."
 
@@ -279,15 +278,22 @@ def format_briefing_for_telegram(briefing: dict) -> str:
         if reasoning:
             lines += ["", f"💡 {html.escape(reasoning)}"]
     else:
-        # Technical details + "AI analysis is temporarily unavailable."
+        # Technical details + AI-unavailable message
         technical = briefing.get("technical")
         lines += [
             "🎯 <b>AI Plan</b>",
             _format_technical_lines(technical),
             "",
-            "⚠️ <i>AI analysis is temporarily unavailable. "
-            "Displaying technical information instead.</i>",
         ]
+        from app.ai_analyzer import ai_unavailable_message
+        ai_msg = ai_unavailable_message()
+        if ai_msg:
+            lines.append(ai_msg)
+        else:
+            lines.append(
+                "⚠️ <i>AI analysis is temporarily unavailable. "
+                "Displaying technical information instead.</i>"
+            )
 
     lines += ["", "━━━━━━━━━━━━━━"]
 
