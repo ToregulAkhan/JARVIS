@@ -19,11 +19,11 @@ from typing import Any
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import mplfinance as mpf
 import numpy as np
 import pandas as pd
 import yfinance as yf
-from matplotlib.figure import Figure
-from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from app.assets import get_asset, normalize_ticker
 from app.calendar_engine import get_today_events
@@ -323,7 +323,7 @@ def build_market_overview() -> dict:
 
     # --- fetch TFs ---
     try:
-        daily = _download_ohlc(asset, period="60d", interval="1d")
+        daily = _download_ohlc(asset, period="6mo", interval="1d")
     except Exception as exc:
         logger.warning("daily tf fetch failed: %s", exc)
         daily = pd.DataFrame()
@@ -503,26 +503,29 @@ def generate_overview_chart(asset: str, force_refresh: bool = False) -> bytes:
         ):
             return cached["image_bytes"]
 
-    m5 = _download_ohlc(asset, period="60d", interval="5m")
+    m5 = _download_ohlc(asset, period="5d", interval="5m")
     if m5 is None or m5.empty:
         raise RuntimeError(f"Could not fetch 5M chart data for {asset}")
 
     # _download_ohlc already normalizes MultiIndex columns via _normalize_ohlc.
-    closes = m5["Close"]
+    ohlc = m5[["Open", "High", "Low", "Close"]].copy()
 
-    fig = Figure(figsize=(10, 4.5), dpi=120)
-    canvas = FigureCanvasAgg(fig)
-    ax = fig.add_subplot(111)
-
-    ax.plot(closes.index, closes.values, linewidth=0.9)
-    ax.set_title(f"{cfg['emoji']} {cfg['name']} ({asset}) — 5M")
-    ax.grid(True)
-
-    fig.tight_layout()
+    fig, _ = mpf.plot(
+        ohlc,
+        type="candle",
+        style="charles",
+        title=f"{cfg['name']} ({asset}) - 5M",
+        ylabel="Price",
+        figratio=(10, 6),
+        figscale=1.0,
+        returnfig=True,
+    )
     buf = BytesIO()
-    canvas.print_png(buf)
+    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
     buf.seek(0)
     image_bytes = buf.getvalue()
+
+    plt.close(fig)
 
     with _CHART_LOCK:
         _chart_cache[asset] = {"image_bytes": image_bytes, "ts": now}

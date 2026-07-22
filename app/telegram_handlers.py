@@ -47,6 +47,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.request import HTTPXRequest
 
 from app.ai_analyzer import (
     _call_completion as _ai_completion,
@@ -2649,7 +2650,18 @@ def build_bot_app() -> Application:
     if not settings.TELEGRAM_BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set in .env")
 
-    application = Application.builder().token(settings.TELEGRAM_BOT_TOKEN).build()
+    request = HTTPXRequest(
+        connect_timeout=30,
+        read_timeout=60,
+        write_timeout=60,
+        pool_timeout=60,
+    )
+    application = (
+        Application.builder()
+        .request(request)
+        .token(settings.TELEGRAM_BOT_TOKEN)
+        .build()
+    )
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("logtrade", cmd_logtrade))
     application.add_handler(CommandHandler("closetrade", cmd_closetrade))
