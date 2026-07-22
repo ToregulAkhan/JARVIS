@@ -94,6 +94,7 @@ from app.journal_engine import (
     log_trade as journal_log_trade,
 )
 from app.morning_briefing import format_briefing_for_telegram
+from app.market_overview import build_market_overview, format_market_overview, generate_overview_chart
 from app.config import settings
 from app.models import get_db
 from app.outcomes import get_outcome_stats
@@ -117,10 +118,6 @@ DIRECTION_LABEL = {
 
 BTN_NEWS = "📰 News"
 
-# Dashboard actions expensive enough that they must run as a cancellable
-# background task instead of being awaited directly in the handler.
-LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL, BTN_PORTFOLIO, BTN_MORNING_BRIEFING, BTN_NEWS}
-
 # ---------------------------------------------------------------------------
 # Keyboards
 # ---------------------------------------------------------------------------
@@ -136,6 +133,10 @@ BTN_CHART_ANALYSIS = "📷 Chart Analysis"
 BTN_CROWD_SENTIMENT = "👥 Crowd Sentiment"
 BTN_MARKET_HISTORY = "📚 Market History"
 # BTN_PORTFOLIO is imported from app.assets
+
+# Dashboard actions expensive enough that they must run as a cancellable
+# background task instead of being awaited directly in the handler.
+LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL, BTN_PORTFOLIO, BTN_MORNING_BRIEFING, BTN_NEWS, BTN_MARKET_OVERVIEW}
 
 
 def build_main_keyboard() -> ReplyKeyboardMarkup:
@@ -249,7 +250,7 @@ def get_main_menu_action(button_text: str) -> str | None:
     return {
         BTN_JARVIS: "placeholder:JARVIS",
         BTN_MORNING_BRIEFING: "morning_briefing",
-        BTN_MARKET_OVERVIEW: "placeholder:Market Overview",
+        BTN_MARKET_OVERVIEW: "market_overview",
         BTN_AI_JARVIS: "placeholder:AI JARVIS",
         BTN_NEWS: "placeholder:News",
         BTN_MARKET_ANALYSIS: "placeholder:Market Analysis",
@@ -975,11 +976,42 @@ async def show_trade_history_handler(
 # ---------------------------------------------------------------------------
 
 
-async def show_market_overview_placeholder(
+async def show_market_overview_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
-    """Placeholder handler for Market Overview button."""
-    await show_placeholder(update, context, "Market Overview")
+    """Build and send the Market Overview for XAUUSD."""
+    status_msg = await update.message.reply_text("⏳ Собираю Market Overview...")
+
+    try:
+        overview = await run_blocking(build_market_overview)
+        text = format_market_overview(overview)
+
+        try:
+            await status_msg.edit_text(text, parse_mode="HTML")
+        except Exception:
+            await status_msg.delete()
+            await update.message.reply_text(text, parse_mode="HTML")
+
+        image_bytes = await run_blocking(generate_overview_chart, "XAUUSD")
+        caption = (
+            f"📊 <b>Market Overview — {overview['emoji']} {overview['name']} ({overview['asset']})</b>\n"
+            f"Price: <b>{overview['price']:.2f}</b>"
+        )
+        await update.message.reply_photo(
+            photo=BytesIO(image_bytes),
+            caption=caption,
+            parse_mode="HTML",
+        )
+    except asyncio.CancelledError:
+        logger.info("show_market_overview_handler cancelled")
+        raise
+    except Exception as e:
+        logger.exception("show_market_overview_handler failed")
+        try:
+            await status_msg.edit_text("⚠️ Не удалось получить Market Overview, попробуйте позже.")
+        except Exception:
+            await status_msg.delete()
+            await update.message.reply_text(f"⚠️ Не удалось получить Market Overview: {e}")
 
 
 async def show_ai_jarvis_placeholder(
@@ -1830,7 +1862,7 @@ async def handle_log_trade_message(
 
                 result_emoji = "🟢" if trade.is_profit else "🔴"
                 result_text = "Profit" if trade.is_profit else "Loss"
-                
+
                 lines = [
                     "✅ <b>Trade Added to History</b>",
                     "━━━━━━━━━━━━━━",
@@ -1842,7 +1874,7 @@ async def handle_log_trade_message(
                     f"📏 Lot Size: <b>{trade_data.get('lot_size', 'N/A')}</b>",
                 ]
                 if trade.reason:
-                    lines.append(f"💡 Reason: {trade.reason}")
+                    lines.append(f"💡 Reason: {html.escape(trade.reason)}")
                 lines.append(f"{result_emoji} Result: {result_text}")
                 lines.append(f"💵 Amount: <b>{trade.result_amount}</b>")
                 lines.append(f"📊 Return: <b>{trade.result_pct:.2f}%</b>")
@@ -1851,11 +1883,11 @@ async def handle_log_trade_message(
                 await update.message.reply_text(
                     "\n".join(lines),
                     parse_mode="HTML",
-                    reply_markup=ReplyKeyboardMarkup(
-                        [[BTN_TRADE_HISTORY], [BTN_BACK]],
-                        resize_keyboard=True,
-                    ),
                 )
+
+                # Immediately show main menu instead of intermediate buttons
+                asset_ticker = context.user_data.get("log_trade_asset", "XAUUSD")
+                await show_dashboard(update, context, asset_ticker)
             except Exception as e:
                 logger.exception("log_trade failed")
                 context.user_data.pop("log_trade_asset", None)
@@ -2283,7 +2315,7 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_TRADE_HISTORY: show_trade_history_handler,
     BTN_ECONOMIC_CALENDAR: show_economic_calendar_handler,
     BTN_TRADES: start_log_trade,
-    BTN_MARKET_OVERVIEW: show_market_overview_placeholder,
+    BTN_MARKET_OVERVIEW: show_market_overview_handler,
     BTN_AI_JARVIS: start_ai_chat,
     BTN_NEWS: show_gold_news_handler,  # replaced placeholder with live Gold news feed
     BTN_MARKET_ANALYSIS: show_market_analysis_placeholder,
@@ -2323,6 +2355,9 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         action = get_main_menu_action(text)
         if action == "morning_briefing":
             await show_morning_briefing_handler(update, context, "XAUUSD")
+            return
+        if action == "market_overview":
+            await show_market_overview_handler(update, context, "XAUUSD")
             return
         if action == "portfolio":
             await show_portfolio_handler(update, context, "XAUUSD")
