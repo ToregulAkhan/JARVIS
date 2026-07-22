@@ -396,8 +396,6 @@ BTN_REFRESH = "🔄 Refresh"
 BTN_ACCURACY = "📈 Accuracy"
 BTN_MORNING_BRIEFING = "🧠 Morning Briefing"
 BTN_PORTFOLIO = "📊 Portfolio"
-BTN_OPEN_TRADE = "➕ Open Trade"
-BTN_CLOSE_TRADE = "✅ Close Trade"
 BTN_TRADE_HISTORY = "📜 Trade History"
 BTN_ECONOMIC_CALENDAR = "📅 Economic Calendar"
 BTN_JARVIS_HOME = "🤖 JARVIS"
@@ -413,8 +411,6 @@ DASHBOARD_BUTTONS = [
     BTN_ACCURACY,
     BTN_MORNING_BRIEFING,
     BTN_PORTFOLIO,
-    BTN_OPEN_TRADE,
-    BTN_CLOSE_TRADE,
     BTN_BACK,
 ]
 

@@ -20,23 +20,46 @@ def log_trade(
     asset: str,
     direction: str,
     entry_price: float,
+    exit_price: Optional[float] = None,
     stop_loss: Optional[float] = None,
     take_profit: Optional[float] = None,
     strategy_tag: Optional[str] = None,
     notes: Optional[str] = None,
+    reason: Optional[str] = None,
+    result_amount: Optional[float] = None,
+    is_profit: Optional[bool] = None,
+    status: str = "OPEN",
 ) -> Trade:
-    """Create a new OPEN trade and persist it."""
+    """Create a new trade and persist it.
+    
+    If exit_price and result_amount/is_profit are provided, the trade will be
+    created with status="CLOSED" and all result fields populated.
+    """
     trade = Trade(
         asset=asset,
         direction=direction,
         entry_price=entry_price,
+        exit_price=exit_price,
         stop_loss=stop_loss,
         take_profit=take_profit,
         opened_at=_utc_now(),
         strategy_tag=strategy_tag,
         notes=notes,
-        status="OPEN",
+        reason=reason,
+        result_amount=result_amount,
+        is_profit=is_profit,
+        status=status,
     )
+    
+    # If closing the trade immediately, compute result_pct
+    if status == "CLOSED" and exit_price is not None:
+        if direction == "SELL":
+            raw_pct = (entry_price - exit_price) / entry_price * 100.0
+        else:
+            raw_pct = (exit_price - entry_price) / entry_price * 100.0
+        trade.result_pct = round(raw_pct, 4)
+        trade.closed_at = _utc_now()
+    
     db.add(trade)
     db.commit()
     db.refresh(trade)
@@ -48,6 +71,8 @@ def close_trade(
     trade_id: int,
     exit_price: float,
     notes: Optional[str] = None,
+    result_amount: Optional[float] = None,
+    is_profit: Optional[bool] = None,
 ) -> Optional[Trade]:
     """
     Close an OPEN trade.
@@ -55,6 +80,7 @@ def close_trade(
     - Sets exit_price, closed_at, status="CLOSED"
     - Computes result_pct as (exit_price - entry_price) / entry_price * 100,
       sign-adjusted for SELL direction.
+    - Stores user-provided result_amount and is_profit if provided.
     - Returns None if trade_id not found or already closed.
     """
     trade: Optional[Trade] = db.query(Trade).filter(Trade.id == trade_id).first()
@@ -73,6 +99,10 @@ def close_trade(
 
     if notes is not None:
         trade.notes = notes
+    if result_amount is not None:
+        trade.result_amount = result_amount
+    if is_profit is not None:
+        trade.is_profit = is_profit
 
     db.commit()
     db.refresh(trade)

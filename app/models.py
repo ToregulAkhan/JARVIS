@@ -122,8 +122,11 @@ class Trade(Base):
     closed_at = Column(DateTime, nullable=True)
     result_pips = Column(Float, nullable=True)
     result_pct = Column(Float, nullable=True)
+    result_amount = Column(Float, nullable=True)     # absolute PnL amount (positive = profit, negative = loss)
+    is_profit = Column(Boolean, nullable=True)        # True = profit, False = loss, None = undefined/unknown
     strategy_tag = Column(String(100), nullable=True)
     notes = Column(Text, nullable=True)
+    reason = Column(Text, nullable=True)              # reason for entering the trade
     status = Column(String(10), default="OPEN")       # "OPEN" or "CLOSED"
 
 
@@ -163,6 +166,20 @@ def init_db():
         if "severity" not in gold_news_cache_columns:
             conn.execute(
                 text("ALTER TABLE gold_news_cache ADD COLUMN severity VARCHAR(10)")
+            )
+
+        trades_columns = {c["name"] for c in inspector.get_columns("trades")}
+        if "result_amount" not in trades_columns:
+            conn.execute(
+                text("ALTER TABLE trades ADD COLUMN result_amount FLOAT")
+            )
+        if "is_profit" not in trades_columns:
+            conn.execute(
+                text("ALTER TABLE trades ADD COLUMN is_profit BOOLEAN")
+            )
+        if "reason" not in trades_columns:
+            conn.execute(
+                text("ALTER TABLE trades ADD COLUMN reason TEXT")
             )
 
         # One-time cleanup of poisoned cache rows from earlier AI failures:
