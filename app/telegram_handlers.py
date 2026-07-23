@@ -96,6 +96,7 @@ from app.journal_engine import (
 )
 from app.morning_briefing import format_briefing_for_telegram
 from app.market_overview import build_market_overview, format_market_overview, generate_overview_chart
+from app.market_analysis import build_market_analysis, format_market_analysis
 from app.config import settings
 from app.models import get_db
 from app.outcomes import get_outcome_stats
@@ -137,7 +138,7 @@ BTN_MARKET_HISTORY = "📚 Market History"
 
 # Dashboard actions expensive enough that they must run as a cancellable
 # background task instead of being awaited directly in the handler.
-LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL, BTN_PORTFOLIO, BTN_MORNING_BRIEFING, BTN_NEWS, BTN_MARKET_OVERVIEW}
+LONG_RUNNING_ACTIONS: set[str] = {BTN_AI_ANALYSIS, BTN_REFRESH, BTN_RSI, BTN_TECHNICAL, BTN_PORTFOLIO, BTN_MORNING_BRIEFING, BTN_NEWS, BTN_MARKET_OVERVIEW, BTN_MARKET_ANALYSIS}
 
 
 def build_main_keyboard() -> ReplyKeyboardMarkup:
@@ -254,7 +255,7 @@ def get_main_menu_action(button_text: str) -> str | None:
         BTN_MARKET_OVERVIEW: "market_overview",
         BTN_AI_JARVIS: "placeholder:AI JARVIS",
         BTN_NEWS: "placeholder:News",
-        BTN_MARKET_ANALYSIS: "placeholder:Market Analysis",
+        BTN_MARKET_ANALYSIS: "market_analysis",
         BTN_ECONOMIC_CALENDAR: "placeholder:Economic Calendar",
         BTN_TRADES: "placeholder:Trades",
         BTN_CHART_ANALYSIS: "placeholder:Chart Analysis",
@@ -1029,11 +1030,32 @@ async def show_news_placeholder(
     await show_placeholder(update, context, "News")
 
 
-async def show_market_analysis_placeholder(
+async def show_market_analysis_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
-    """Placeholder handler for Market Analysis button."""
-    await show_placeholder(update, context, "Market Analysis")
+    """Build and send the deep-dive Market Analysis for XAUUSD (text only)."""
+    status_msg = await update.message.reply_text("⏳ Провожу глубокий анализ рынка...")
+
+    try:
+        analysis = await run_blocking(build_market_analysis)
+        text = format_market_analysis(analysis)
+
+        try:
+            await status_msg.edit_text(text, parse_mode="HTML")
+        except Exception:
+            await status_msg.delete()
+            await update.message.reply_text(text, parse_mode="HTML")
+
+    except asyncio.CancelledError:
+        logger.info("show_market_analysis_handler cancelled")
+        raise
+    except Exception as e:
+        logger.exception("show_market_analysis_handler failed")
+        try:
+            await status_msg.edit_text("⚠️ Не удалось получить Market Analysis, попробуйте позже.")
+        except Exception:
+            await status_msg.delete()
+            await update.message.reply_text(f"⚠️ Не удалось получить Market Analysis: {e}")
 
 
 async def show_trades_placeholder(
@@ -2319,7 +2341,7 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_MARKET_OVERVIEW: show_market_overview_handler,
     BTN_AI_JARVIS: start_ai_chat,
     BTN_NEWS: show_gold_news_handler,  # replaced placeholder with live Gold news feed
-    BTN_MARKET_ANALYSIS: show_market_analysis_placeholder,
+    BTN_MARKET_ANALYSIS: show_market_analysis_handler,
     BTN_CHART_ANALYSIS: show_chart_analysis_placeholder,
     BTN_CROWD_SENTIMENT: show_crowd_sentiment_placeholder,
     BTN_MARKET_HISTORY: show_market_history_placeholder,
@@ -2359,6 +2381,9 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             return
         if action == "market_overview":
             await show_market_overview_handler(update, context, "XAUUSD")
+            return
+        if action == "market_analysis":
+            await show_market_analysis_handler(update, context, "XAUUSD")
             return
         if action == "portfolio":
             await show_portfolio_handler(update, context, "XAUUSD")
