@@ -102,5 +102,9 @@ class Settings:
         os.getenv("OUTCOME_TRACKING_ENABLED", "true").lower() == "true"
     )
 
+    # ---------------- User timezone ----------------
+
+    USER_TIMEZONE_OFFSET_HOURS: int = int(os.getenv("USER_TIMEZONE_OFFSET_HOURS", "5"))
+
 
 settings = Settings()

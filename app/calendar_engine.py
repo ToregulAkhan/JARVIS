@@ -4,7 +4,7 @@ Calendar engine — fetches today's economic events from the ForexFactory calend
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 import requests
 
@@ -83,27 +83,48 @@ def _country_name_ru(currency: str, title: str) -> str:
     return CURRENCY_TO_COUNTRY_RU.get(currency, currency)
 
 
-def _parse_time(iso_str: str) -> str:
-    """Extract HH:MM (UTC) from an ISO‑like datetime string."""
+def _to_local_time(iso_str: str, offset_hours: int) -> str:
+    """Convert an ISO-8601 datetime string to local HH:MM.
+
+    The ForexFactory feed uses America/New_York timezone (-04:00 or -05:00).
+    This function parses the aware datetime, converts it to the user's local
+    timezone, and returns just the time as "HH:MM".
+
+    Parameters
+    ----------
+    iso_str : str
+        ISO-8601 string like "2026-07-22T15:00:00-04:00".
+    offset_hours : int
+        User's timezone offset in hours (e.g. +5 for UTC+5).
+
+    Returns
+    -------
+    str
+        Local time "HH:MM" string, or empty string on parse failure.
+    """
     try:
         dt = datetime.fromisoformat(iso_str)
-        return dt.strftime("%H:%M")
+        target_tz = timezone(timedelta(hours=offset_hours))
+        local_dt = dt.astimezone(target_tz)
+        return local_dt.strftime("%H:%M")
     except (ValueError, TypeError):
         return ""
 
 
-def _today_utc_str() -> str:
-    """Return today's date as YYYY-MM-DD in UTC."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+def _today_local_str(offset_hours: int) -> str:
+    """Return today's date as YYYY-MM-DD in the user's local timezone."""
+    target_tz = timezone(timedelta(hours=offset_hours))
+    return datetime.now(target_tz).strftime("%Y-%m-%d")
 
 
 def get_today_events(
     min_importance: str = "medium",
     allowed_currencies: set[str] | None = DEFAULT_ALLOWED_CURRENCIES,
+    offset_hours: int = 5,
 ) -> list[dict]:
     """
     Download the ForexFactory calendar feed and return today's events
-    filtered by importance and country.
+    filtered by importance, country, and user's local timezone.
 
     Parameters
     ----------
@@ -113,26 +134,29 @@ def get_today_events(
         - "high"   → keep only High events.
     allowed_currencies : set[str] | None
         Currency codes to keep (ForexFactory tags each event with a currency
-        code, not a country). Defaults to DEFAULT_ALLOWED_CURRENCIES
-        (США, Канада, Новая Зеландия, Австралия, Япония, Китай,
-        Великобритания, Еврозона (Германия/Франция/Австрия), Россия).
+        code, not a country). Defaults to DEFAULT_ALLOWED_CURRENCIES.
         Pass None to disable the country filter entirely.
+    offset_hours : int
+        User's timezone offset in hours (e.g. 5 for UTC+5).
+        The feed is in America/New_York time, so this drives both the
+        local date filter and the time output.
 
     Returns
     -------
     list[dict]
-        Each dict has keys: time, country (Russian name), event, importance,
-        forecast, previous. Returns an empty list on any error.
+        Each dict has keys: time (local HH:MM), country (Russian name),
+        currency, event, importance, forecast, previous.
+        Returns an empty list on any error.
     """
     global _calendar_cache_raw, _calendar_cache_date, _calendar_cache_ts
 
-    today = _today_utc_str()
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     now = time.monotonic()
 
-    # --- cache hit? (same day AND still within TTL) ---
+    # --- cache hit? (same UTC day AND still within TTL) ---
     cache_hit = (
         _calendar_cache_raw is not None
-        and _calendar_cache_date == today
+        and _calendar_cache_date == today_utc
         and (now - _calendar_cache_ts) < _CALENDAR_CACHE_TTL
     )
 
@@ -152,7 +176,6 @@ def get_today_events(
                 )
                 if _calendar_cache_raw is not None:
                     data = _calendar_cache_raw
-                    # skip successful fetch path: do not overwrite cache on 429 fallback
                 else:
                     logger.warning(
                         "Rate limited on very first fetch — no cache yet, returning empty list."
@@ -171,17 +194,29 @@ def get_today_events(
             else:
                 return []
         else:
-            # Only update cache when fresh data was successfully retrieved.
             _calendar_cache_raw = data
-            _calendar_cache_date = today
+            _calendar_cache_date = today_utc
             _calendar_cache_ts = now
+
+    target_tz = timezone(timedelta(hours=offset_hours))
+    today_local = datetime.now(target_tz).date()
 
     result: list[dict] = []
 
     for item in data:
-        # --- date filter ---
-        event_date = item.get("date", "")
-        if not event_date.startswith(today):
+        raw_date_str = item.get("date", "")
+        if not raw_date_str:
+            continue
+
+        # Parse the feed's aware datetime and convert to local timezone
+        try:
+            dt_feed = datetime.fromisoformat(raw_date_str)
+        except (ValueError, TypeError):
+            continue
+        local_dt = dt_feed.astimezone(target_tz)
+
+        # --- date filter: keep only events whose local date is today ---
+        if local_dt.date() != today_local:
             continue
 
         # --- importance filter (Low is always excluded) ---
@@ -201,8 +236,9 @@ def get_today_events(
 
         result.append(
             {
-                "time": _parse_time(event_date),
+                "time": local_dt.strftime("%H:%M"),
                 "country": _country_name_ru(currency, title),
+                "currency": currency,
                 "event": title,
                 "importance": importance,
                 "forecast": item.get("forecast", ""),

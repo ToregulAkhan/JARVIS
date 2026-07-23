@@ -124,6 +124,7 @@ class Trade(Base):
     result_pct = Column(Float, nullable=True)
     result_amount = Column(Float, nullable=True)     # absolute PnL amount (positive = profit, negative = loss)
     is_profit = Column(Boolean, nullable=True)        # True = profit, False = loss, None = undefined/unknown
+    lot_size = Column(Float, nullable=True)
     strategy_tag = Column(String(100), nullable=True)
     notes = Column(Text, nullable=True)
     reason = Column(Text, nullable=True)              # reason for entering the trade
@@ -180,6 +181,10 @@ def init_db():
         if "reason" not in trades_columns:
             conn.execute(
                 text("ALTER TABLE trades ADD COLUMN reason TEXT")
+            )
+        if "lot_size" not in trades_columns:
+            conn.execute(
+                text("ALTER TABLE trades ADD COLUMN lot_size FLOAT")
             )
 
         # One-time cleanup of poisoned cache rows from earlier AI failures:

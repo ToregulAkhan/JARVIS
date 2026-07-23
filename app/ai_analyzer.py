@@ -444,3 +444,117 @@ def synthesize_asset_report(
         return None
 
     return data
+
+
+# ---------------------------------------------------------------------------
+# Chart screenshot analysis (Trades > Analyze Screenshot)
+# ---------------------------------------------------------------------------
+# Independent from the trade journal / New Trade flow — just reads a chart
+# image and returns a structured technical read (SMC-style: structure,
+# liquidity, order blocks, FVGs) plus an entry idea. Uses the same model
+# fallback list as _call_completion, but only the entries that support
+# vision input on OpenRouter (gpt-4o-mini and gemini-2.0-flash both do).
+
+_VISION_CAPABLE_MODELS = [
+    "openai/gpt-4o-mini",
+    "google/gemini-2.0-flash-exp:free",
+]
+
+_SCREENSHOT_SYSTEM_PROMPT = """You are an expert price-action / Smart Money Concepts (SMC) chart analyst.
+You will be shown a screenshot of a trading chart (TradingView / MetaTrader).
+Analyze it visually and return ONLY a single JSON object, no markdown, no commentary, with this exact shape:
+
+{
+  "trend": "...",
+  "market_structure": "...",
+  "liquidity": "...",
+  "order_blocks": "...",
+  "fair_value_gaps": "...",
+  "entry_idea": "...",
+  "stop_loss": "...",
+  "take_profit": "...",
+  "risk": "..."
+}
+
+Rules:
+- Every value must be a short, concrete string written in fluent Russian (2-3 sentences max, or "не определено" if not visible on the chart).
+- Base every field strictly on what is visible in the screenshot (candles, levels, drawn lines) — never invent price levels you cannot see.
+- stop_loss and take_profit should reference actual visible price levels/zones when possible, otherwise describe them relative to visible structure.
+- risk should be a short qualitative read (e.g. low/medium/high and why), not financial advice disclaimers.
+- Return valid JSON only — nothing before or after it."""
+
+
+def _call_vision_completion(image_b64: str, mime_type: str, *, label: str) -> str | None:
+    """Vision-capable variant of _call_completion: sends one image + prompt."""
+    if not settings.OPENROUTER_API_KEY:
+        logger.error("OPENROUTER_API_KEY is missing")
+        return None
+
+    last_error: Exception | None = None
+
+    for model_index, model_name in enumerate(_VISION_CAPABLE_MODELS):
+        logger.info(f"Attempting vision model: {model_name} for {label}")
+        for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
+            try:
+                response = client.chat.completions.create(
+                    model=model_name,
+                    temperature=0.2,
+                    messages=[
+                        {"role": "system", "content": _SCREENSHOT_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": "Analyze this chart screenshot."},
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:{mime_type};base64,{image_b64}"},
+                                },
+                            ],
+                        },
+                    ],
+                )
+                content = response.choices[0].message.content
+                if not content:
+                    raise ValueError("Empty model response")
+                text = content.strip().replace("```json", "").replace("```", "").strip()
+                logger.info(f"Vision AI request succeeded using model {model_name} for {label}")
+                return text
+            except Exception as e:
+                last_error = e
+                if _is_retryable(e) and attempt < settings.OPENROUTER_MAX_RETRIES:
+                    wait = min(2 ** (attempt - 1), 8)
+                    logger.warning(f"Transient vision AI error for {label} via {model_name}: {e}. Retry in {wait}s.")
+                    time.sleep(wait)
+                    continue
+                logger.warning(f"Vision AI failed for {label} via {model_name}: {e}")
+                break
+
+    logger.error(f"All vision model(s) exhausted for {label}. Last error: {last_error}")
+    return None
+
+
+def analyze_chart_screenshot(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict | None:
+    """Analyze a chart screenshot and return a structured SMC-style read.
+
+    Returns a dict with keys: trend, market_structure, liquidity,
+    order_blocks, fair_value_gaps, entry_idea, stop_loss, take_profit, risk.
+    Returns None on any AI/network failure.
+    """
+    import base64
+
+    image_b64 = base64.b64encode(image_bytes).decode("ascii")
+    text = _call_vision_completion(image_b64, mime_type, label="chart screenshot analysis")
+    if text is None:
+        return None
+
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from vision AI for screenshot analysis: {e}")
+        return None
+
+    if not isinstance(data, dict):
+        logger.warning(f"Vision AI returned non-dict for screenshot analysis: {data!r}")
+        return None
+
+    return data
