@@ -5,6 +5,7 @@
 
 import logging
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -89,6 +90,11 @@ class Settings:
     CLEANUP_INTERVAL_HOURS: int = int(os.getenv("CLEANUP_INTERVAL_HOURS", "24"))
     NEWS_RETENTION_DAYS: int = int(os.getenv("NEWS_RETENTION_DAYS", "30"))
     OUTCOME_RETENTION_DAYS: int = int(os.getenv("OUTCOME_RETENTION_DAYS", "90"))
+
+    # ---------------- File storage ----------------
+
+    DATA_DIR: str = os.getenv("DATA_DIR", "data")
+    SCREENSHOTS_DIR: str = os.getenv("SCREENSHOTS_DIR", "data/screenshots")
 
     # ---------------- Morning Briefing ----------------
 

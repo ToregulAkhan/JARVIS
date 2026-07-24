@@ -53,8 +53,17 @@ from telegram.request import HTTPXRequest
 from app.ai_analyzer import (
     _call_completion as _ai_completion,
     analyze_chart_screenshot,
+    extract_pattern_signature,
+    rank_similar_market_situations,
 )
-from app.models import GoldNewsCache, News
+from app.file_storage import save_screenshot_file
+from app.market_history_engine import (
+    build_candidate_payload,
+    find_candidate_situations,
+    get_trading_pattern_stats,
+    save_screenshot_analysis,
+)
+from app.models import GoldNewsCache, News, ScreenshotAnalysis
 from app.assets import (
     BTN_AI_ANALYSIS,
     BTN_ACCURACY,
@@ -239,6 +248,22 @@ def _open_db():
     return next(gen), gen
 
 
+async def _safe_delete_message(message) -> None:
+    if message is None:
+        return
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+
+async def _safe_delete_message_by_id(bot, chat_id: int, message_id: int) -> None:
+    try:
+        await bot.delete_message(chat_id=chat_id, message_id=message_id)
+    except Exception:
+        pass
+
+
 def _asset_header(ticker: str) -> str:
     cfg = get_asset(ticker)
     if not cfg:
@@ -283,7 +308,7 @@ def get_main_menu_action(button_text: str) -> str | None:
         BTN_TRADES: "placeholder:Trades",
         BTN_CHART_ANALYSIS: "placeholder:Chart Analysis",
         BTN_CROWD_SENTIMENT: "placeholder:Crowd Sentiment",
-        BTN_MARKET_HISTORY: "placeholder:Market History",
+        BTN_MARKET_HISTORY: "market_history",
         BTN_PORTFOLIO: "portfolio",
         BTN_SETTINGS: "placeholder:Settings",
     }.get(button_text)
@@ -514,7 +539,7 @@ async def show_morning_briefing_handler(
         try:
             await status_msg.edit_text(_truncate(text), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(_truncate(text), parse_mode="HTML")
     except asyncio.CancelledError:
         logger.info(f"show_morning_briefing_handler cancelled for {ticker}")
@@ -524,7 +549,7 @@ async def show_morning_briefing_handler(
         try:
             await status_msg.edit_text("⚠️ Не удалось загрузить брифинг, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить брифинг: {e}")
     finally:
         db.close()
@@ -569,11 +594,11 @@ async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         old_msg_id = context.user_data.pop("trade_history_msg_id", None)
         if old_msg_id:
             try:
-                await context.bot.delete_message(chat_id=update.effective_chat.id, message_id=old_msg_id)
+                await _safe_delete_message_by_id(context.bot, update.effective_chat.id, old_msg_id)
             except Exception:
                 pass
         try:
-            await update.message.delete()
+            await _safe_delete_message(update.message)
         except Exception:
             pass
         context.user_data.pop("trade_history_page", None)
@@ -618,7 +643,7 @@ async def show_latest_signal(
             try:
                 await status_msg.edit_text(f"ℹ️ Пока нет сигналов по {_asset_header(ticker)}.")
             except Exception:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
                 await update.message.reply_text(f"ℹ️ Пока нет сигналов по {_asset_header(ticker)}.")
             return
 
@@ -634,14 +659,14 @@ async def show_latest_signal(
         try:
             await status_msg.edit_text(_truncate(text), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(_truncate(text), parse_mode="HTML")
     except Exception as e:
         logger.exception("show_latest_signal failed")
         try:
             await status_msg.edit_text(f"⚠️ Не удалось загрузить сигнал: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить сигнал: {e}")
     finally:
         db.close()
@@ -660,7 +685,7 @@ async def show_latest_news(
             try:
                 await status_msg.edit_text(f"ℹ️ Пока нет новостей по {_asset_header(ticker)}.")
             except Exception:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
                 await update.message.reply_text(f"ℹ️ Пока нет новостей по {_asset_header(ticker)}.")
             return
 
@@ -678,7 +703,7 @@ async def show_latest_news(
                 disable_web_page_preview=True,
             )
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(
                 _truncate("\n\n".join(lines)),
                 parse_mode="HTML",
@@ -689,7 +714,7 @@ async def show_latest_news(
         try:
             await status_msg.edit_text(f"⚠️ Не удалось загрузить новости: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить новости: {e}")
     finally:
         db.close()
@@ -718,7 +743,7 @@ async def analyze_asset(
                     f"ℹ️ Пока нет важных новостей по {_asset_header(ticker)} для анализа."
                 )
             except Exception:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
                 await update.message.reply_text(
                     f"ℹ️ Пока нет важных новостей по {_asset_header(ticker)} для анализа."
                 )
@@ -727,7 +752,7 @@ async def analyze_asset(
         try:
             await status_msg.edit_text(format_asset_report(report), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(format_asset_report(report), parse_mode="HTML")
         await show_rsi(update, context, ticker)
     except asyncio.CancelledError:
@@ -738,7 +763,7 @@ async def analyze_asset(
         try:
             await status_msg.edit_text("⚠️ Не удалось получить данные, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось получить данные: {e}")
     finally:
         db.close()
@@ -761,7 +786,7 @@ async def show_rsi(
         try:
             await status_msg.edit_text("⚠️ Не удалось построить RSI-график, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось построить RSI-график: {e}")
         return
 
@@ -777,7 +802,7 @@ async def show_rsi(
             parse_mode="HTML",
         )
         try:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
         except Exception:
             pass
     except Exception as e:
@@ -785,7 +810,7 @@ async def show_rsi(
         try:
             await status_msg.edit_text(f"⚠️ Ошибка отправки графика: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Ошибка отправки графика: {e}")
 
 
@@ -805,7 +830,7 @@ async def show_technical_analysis(
         try:
             await status_msg.edit_text("⚠️ Не удалось получить технический анализ, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось получить технический анализ: {e}")
         return
 
@@ -821,7 +846,7 @@ async def show_technical_analysis(
     try:
         await status_msg.edit_text(_truncate(text), parse_mode="HTML")
     except Exception:
-        await status_msg.delete()
+        await _safe_delete_message(status_msg)
         await update.message.reply_text(_truncate(text), parse_mode="HTML")
 
 
@@ -847,14 +872,14 @@ async def show_accuracy(
         try:
             await status_msg.edit_text(_truncate(text), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(_truncate(text), parse_mode="HTML")
     except Exception as e:
         logger.exception("show_accuracy failed")
         try:
             await status_msg.edit_text(f"⚠️ Не удалось загрузить статистику: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить статистику: {e}")
     finally:
         db.close()
@@ -873,7 +898,7 @@ async def show_signal_history(
             try:
                 await status_msg.edit_text(f"ℹ️ Пока нет истории сигналов по {_asset_header(ticker)}.")
             except Exception:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
                 await update.message.reply_text(f"ℹ️ Пока нет истории сигналов по {_asset_header(ticker)}.")
             return
 
@@ -890,14 +915,14 @@ async def show_signal_history(
         try:
             await status_msg.edit_text(_truncate("\n".join(lines)), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(_truncate("\n".join(lines)), parse_mode="HTML")
     except Exception as e:
         logger.exception("show_signal_history failed")
         try:
             await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сигналов: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить историю сигналов: {e}")
     finally:
         db.close()
@@ -936,7 +961,7 @@ async def refresh_asset(
         try:
             await status_msg.edit_text(text, parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(text, parse_mode="HTML")
         await show_rsi(update, context, ticker)
     except asyncio.CancelledError:
@@ -947,7 +972,7 @@ async def refresh_asset(
         try:
             await status_msg.edit_text("⚠️ Не удалось обновить данные, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось обновить данные: {e}")
     finally:
         db.close()
@@ -973,7 +998,7 @@ async def show_portfolio_handler(
         try:
             await status_msg.edit_text(_truncate(text), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(_truncate(text), parse_mode="HTML")
     except asyncio.CancelledError:
         logger.info(f"show_portfolio_handler cancelled for {ticker}")
@@ -983,7 +1008,7 @@ async def show_portfolio_handler(
         try:
             await status_msg.edit_text("⚠️ Не удалось получить статистику портфеля, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось получить статистику портфеля: {e}")
     finally:
         db.close()
@@ -1027,7 +1052,7 @@ async def show_trade_history_handler(
     old_msg_id = context.user_data.pop("trade_history_msg_id", None)
     if old_msg_id:
         try:
-            await context.bot.delete_message(chat_id=update.effective_chat.id, message_id=old_msg_id)
+            await _safe_delete_message_by_id(context.bot, update.effective_chat.id, old_msg_id)
         except Exception:
             pass
 
@@ -1043,7 +1068,7 @@ async def show_trade_history_handler(
             text = "ℹ️ Пока нет сделок." if page == 0 else "ℹ️ Больше сделок нет."
             has_prev = page > 0
             try:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
             except Exception:
                 pass
             sent = await update.message.reply_text(
@@ -1082,7 +1107,7 @@ async def show_trade_history_handler(
         lines.append(f"Page {page + 1} / {max(1, -(-total // TRADE_HISTORY_PAGE_SIZE))}")
 
         try:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
         except Exception:
             pass
         sent = await update.message.reply_text(
@@ -1096,7 +1121,7 @@ async def show_trade_history_handler(
         try:
             await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
     finally:
         db.close()
@@ -1139,14 +1164,14 @@ async def show_trade_statistics_handler(
         try:
             await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("\n".join(lines), parse_mode="HTML")
     except Exception as e:
         logger.exception("show_trade_statistics_handler failed")
         try:
             await status_msg.edit_text(f"⚠️ Не удалось посчитать статистику: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось посчитать статистику: {e}")
     finally:
         db.close()
@@ -1195,6 +1220,31 @@ def _format_screenshot_analysis(data: dict) -> str:
     )
 
 
+async def _save_screenshot_analysis_record(
+    db,
+    image_bytes,
+    mime_type,
+    raw_analysis,
+    source="analyze_screenshot",
+    trade_id=None,
+    pattern_tags=None,
+    pattern_summary=None,
+):
+    image_path = save_screenshot_file(image_bytes, mime_type)
+    try:
+        save_screenshot_analysis(
+            db,
+            image_path=image_path,
+            raw_analysis=raw_analysis,
+            source=source,
+            trade_id=trade_id,
+            pattern_tags=pattern_tags,
+            pattern_summary=pattern_summary,
+        )
+    except Exception:
+        logger.exception("Failed to save screenshot analysis record")
+
+
 async def handle_screenshot_message(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
@@ -1218,22 +1268,230 @@ async def handle_screenshot_message(
             try:
                 await status_msg.edit_text("⚠️ Не удалось проанализировать скриншот, попробуйте позже.")
             except Exception:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
                 await update.message.reply_text("⚠️ Не удалось проанализировать скриншот, попробуйте позже.")
             return
+
+        signature = await run_blocking(extract_pattern_signature, {"screenshot_analysis": data})
+        pattern_tags = signature["tags"] if signature else None
+        pattern_summary = signature["summary"] if signature else None
+
+        db, gen = _open_db()
+        try:
+            await _save_screenshot_analysis_record(
+                db,
+                image_bytes,
+                "image/jpeg",
+                data,
+                pattern_tags=pattern_tags,
+                pattern_summary=pattern_summary,
+            )
+        finally:
+            db.close()
+            gen.close()
 
         text = _format_screenshot_analysis(data)
         try:
             await status_msg.edit_text(text, parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(text, parse_mode="HTML")
     except Exception as e:
         logger.exception("handle_screenshot_message failed")
         try:
             await status_msg.edit_text(f"⚠️ Ошибка анализа скриншота: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(f"⚠️ Ошибка анализа скриншота: {e}")
+
+
+def _format_market_history_result(results: list[dict], stats: dict | None) -> str:
+    lines = ["🧠 <b>Market History</b>", "━━━━━━━━━━━━━━"]
+    if not results:
+        lines.append("ℹ️ Похожих ситуаций в истории пока не найдено.")
+        return _truncate("\n".join(lines))
+
+    for item in results:
+        lines.append(f"• <b>Id:</b> {item['id']}")
+        lines.append(f"  <b>Почему похоже:</b> {html.escape(item['similarity_reason'])}")
+        summary = item.get("summary") or "—"
+        lines.append(f"  <b>Summary:</b> {html.escape(summary)}")
+        trade_context = item.get("trade_context")
+        if trade_context:
+            result_pct = trade_context.get("result_pct")
+            profit_label = "прибыль" if trade_context.get("is_profit") else "убыток"
+            pct_display = f"{result_pct:+.2f}%" if isinstance(result_pct, float) else "—"
+            reason = trade_context.get("reason") or trade_context.get("notes") or "—"
+            lines.append(f"  <b>Trade:</b> {profit_label}, {pct_display}")
+            lines.append(f"  <b>Reason:</b> {html.escape(_truncate(reason, limit=120))}")
+        lines.append("")
+
+    if stats and stats.get("total"):
+        lines.append("━━━━━━━━━━━━━━")
+        lines.append(
+            f"📊 Статистика по похожим ситуациям: {stats['total']} сделок, win rate {stats['win_rate_pct']}%"
+        )
+
+    return _truncate("\n".join(lines))
+
+
+async def handle_market_history_query(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    image_bytes: bytes | None = None,
+    text: str | None = None,
+) -> None:
+    if not await _is_authorized(update):
+        return
+
+    status_msg = await update.message.reply_text("⏳ Ищу похожие ситуации в истории...")
+    try:
+        screenshot_analysis = None
+        if image_bytes is not None:
+            screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+            if screenshot_analysis is None:
+                try:
+                    await status_msg.edit_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+                return
+
+        signature_input = {}
+        if screenshot_analysis is not None:
+            signature_input["screenshot_analysis"] = screenshot_analysis
+        if text is not None:
+            signature_input["user_text"] = text
+
+        signature = await run_blocking(extract_pattern_signature, signature_input)
+        if signature is None or not signature.get("tags") or not signature.get("summary"):
+            try:
+                await status_msg.edit_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+            return
+
+        db, gen = _open_db()
+        try:
+            candidates = find_candidate_situations(db, signature["tags"], limit=20)
+            payload = build_candidate_payload(candidates)
+            ranked = await run_blocking(
+                rank_similar_market_situations,
+                signature["summary"],
+                signature["tags"],
+                payload,
+            )
+
+            if not ranked:
+                text_result = _format_market_history_result([], None)
+                try:
+                    await status_msg.edit_text(text_result, parse_mode="HTML")
+                except Exception:
+                    try:
+                        await _safe_delete_message(status_msg)
+                    except Exception:
+                        pass
+                    await update.message.reply_text(text_result, parse_mode="HTML")
+                return
+
+            ranked_ids = {item["id"] for item in ranked}
+            selected_payload = [item for item in payload if item["id"] in ranked_ids]
+            merged_results = []
+            for item in ranked:
+                payload_item = next((p for p in selected_payload if p["id"] == item["id"]), None)
+                if payload_item:
+                    merged = {
+                        "id": item["id"],
+                        "similarity_reason": item["similarity_reason"],
+                        "summary": payload_item.get("summary"),
+                        "trade_context": payload_item.get("trade_context"),
+                        "tags": payload_item.get("tags", []),
+                    }
+                    merged_results.append(merged)
+
+            stats = None
+            if any(item.get("trade_context") for item in merged_results):
+                combined_tags = set()
+                for item in merged_results:
+                    combined_tags.update(item.get("tags", []))
+                stats = get_trading_pattern_stats(db, list(combined_tags))
+
+            text_result = _format_market_history_result(merged_results, stats)
+            try:
+                await status_msg.edit_text(text_result, parse_mode="HTML")
+            except Exception:
+                try:
+                    await _safe_delete_message(status_msg)
+                except Exception:
+                    pass
+                await update.message.reply_text(text_result, parse_mode="HTML")
+        finally:
+            db.close()
+            gen.close()
+    except Exception as e:
+        logger.exception("handle_market_history_query failed")
+        try:
+            await status_msg.edit_text(f"⚠️ Не удалось проанализировать ситуацию: {e}")
+        except Exception:
+            try:
+                await _safe_delete_message(status_msg)
+            except Exception:
+                pass
+            await update.message.reply_text(f"⚠️ Не удалось проанализировать ситуацию: {e}")
+
+
+async def _handle_log_trade_photo(update: Update, context: ContextTypes.DEFAULT_TYPE, image_bytes: bytes) -> None:
+    step = context.user_data.get("log_trade_step")
+    if step != "screenshot":
+        return
+
+    trade_data = context.user_data.get("log_trade_data", {})
+    status_msg = await update.message.reply_text("⏳ Анализирую скриншот для сделки...")
+    try:
+        analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+        if analysis is None:
+            try:
+                await status_msg.edit_text("⚠️ Не удалось проанализировать скриншот, пожалуйста, попробуйте снова или нажмите Skip.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("⚠️ Не удалось проанализировать скриншот, пожалуйста, попробуйте снова или нажмите Skip.")
+            return
+
+        db, gen = _open_db()
+        signature = await run_blocking(extract_pattern_signature, {"screenshot_analysis": analysis})
+        pattern_tags = signature["tags"] if signature else None
+        pattern_summary = signature["summary"] if signature else None
+        try:
+            screenshot = save_screenshot_analysis(
+                db,
+                image_path=save_screenshot_file(image_bytes, "image/jpeg"),
+                raw_analysis=analysis,
+                source="trade_journal",
+                pattern_tags=pattern_tags,
+                pattern_summary=pattern_summary,
+            )
+            trade_data["screenshot_analysis_id"] = screenshot.id
+            context.user_data["log_trade_data"] = trade_data
+        finally:
+            db.close()
+            gen.close()
+
+        context.user_data["log_trade_step"] = "result"
+        await status_msg.edit_text(
+            "✅ Скриншот сохранён. Теперь выберите результат сделки.",
+            parse_mode="HTML",
+        )
+        await update.message.reply_text(
+            "📝 Step 7/8: Result?",
+            reply_markup=build_trade_result_keyboard(),
+        )
+    except Exception as e:
+        logger.exception("handle_log_trade_photo failed")
+        try:
+            await status_msg.edit_text(f"⚠️ Ошибка анализа скриншота: {e}")
+        except Exception:
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Ошибка анализа скриншота: {e}")
 
 
@@ -1241,9 +1499,28 @@ async def route_photo_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     """Entry point for incoming photo messages."""
     if not await _is_authorized(update):
         return
-    if context.user_data.get("nav") == "analyze_screenshot":
+    nav = context.user_data.get("nav")
+    if nav == "analyze_screenshot":
         await handle_screenshot_message(update, context)
-    # Photos received outside the Analyze Screenshot flow are silently ignored,
+        return
+    if nav == "market_history":
+        if not update.message.photo:
+            return
+        photo = update.message.photo[-1]
+        photo_file = await photo.get_file()
+        image_bytes = bytes(await photo_file.download_as_bytearray())
+        caption = (update.message.caption or "").strip() or None
+        await handle_market_history_query(update, context, image_bytes=image_bytes, text=caption)
+        return
+    if nav == "log_trade" and context.user_data.get("log_trade_step") == "screenshot":
+        if not update.message.photo:
+            return
+        photo = update.message.photo[-1]
+        photo_file = await photo.get_file()
+        image_bytes = bytes(await photo_file.download_as_bytearray())
+        await _handle_log_trade_photo(update, context, image_bytes)
+        return
+    # Photos received outside recognized flows are silently ignored,
     # matching the existing behaviour for unrecognized input.
 
 
@@ -1265,7 +1542,7 @@ async def show_market_overview_handler(
         try:
             await status_msg.edit_text(text, parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(text, parse_mode="HTML")
 
         image_bytes = await run_blocking(generate_overview_chart, "XAUUSD")
@@ -1286,7 +1563,7 @@ async def show_market_overview_handler(
         try:
             await status_msg.edit_text("⚠️ Не удалось получить Market Overview, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось получить Market Overview: {e}")
 
 
@@ -1317,7 +1594,7 @@ async def show_market_analysis_handler(
         try:
             await status_msg.edit_text(text, parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(text, parse_mode="HTML")
 
     except asyncio.CancelledError:
@@ -1328,7 +1605,7 @@ async def show_market_analysis_handler(
         try:
             await status_msg.edit_text("⚠️ Не удалось получить Market Analysis, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось получить Market Analysis: {e}")
 
 
@@ -1349,8 +1626,16 @@ async def show_crowd_sentiment_placeholder(
 async def show_market_history_placeholder(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
-    """Placeholder handler for Market History button."""
-    await show_placeholder(update, context, "Market History")
+    context.user_data["nav"] = "market_history"
+    await update.message.reply_text(
+        "🧠 <b>Market History</b>\n\n"
+        "Что вы хотите узнать?\n\n"
+        "• Пришлите скриншот графика\n"
+        "• Или опишите ситуацию текстом\n"
+        "• Или пришлите и то, и другое вместе",
+        parse_mode="HTML",
+        reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
+    )
 
 
 async def show_economic_calendar_handler(
@@ -1366,7 +1651,7 @@ async def show_economic_calendar_handler(
         try:
             await status_msg.edit_text("📅 Сегодня важных экономических событий нет.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("📅 Сегодня важных экономических событий нет.")
         return
 
@@ -1395,7 +1680,7 @@ async def show_economic_calendar_handler(
     try:
         await status_msg.edit_text(_truncate("\n".join(lines)), parse_mode="HTML")
     except Exception:
-        await status_msg.delete()
+        await _safe_delete_message(status_msg)
         await update.message.reply_text(_truncate("\n".join(lines)), parse_mode="HTML")
 
 
@@ -1675,7 +1960,7 @@ async def show_gold_news_handler(
         try:
             await status_msg.edit_text("📰 Новых важных новостей по Gold пока нет.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("📰 Новых важных новостей по Gold пока нет.")
         return
 
@@ -1687,7 +1972,7 @@ async def show_gold_news_handler(
         try:
             await status_msg.edit_text("📰 Новых важных новостей по Gold пока нет.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("📰 Новых важных новостей по Gold пока нет.")
         return
 
@@ -1738,7 +2023,7 @@ async def show_gold_news_handler(
         try:
             await status_msg.edit_text("⚠️ Не удалось обработать новости, попробуйте позже.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("⚠️ Не удалось обработать новости, попробуйте позже.")
         return
     finally:
@@ -1749,7 +2034,7 @@ async def show_gold_news_handler(
         try:
             await status_msg.edit_text("📰 Новых важных новостей по Gold пока нет.")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("📰 Новых важных новостей по Gold пока нет.")
         return
 
@@ -1770,7 +2055,7 @@ async def show_gold_news_handler(
 
     # Status message replaced by first news item
     try:
-        await status_msg.delete()
+        await _safe_delete_message(status_msg)
     except Exception:
         pass
 
@@ -2112,11 +2397,27 @@ async def handle_log_trade_message(
             trade_data["reason"] = None
         else:
             trade_data["reason"] = text
-        context.user_data["log_trade_step"] = "result"
+        context.user_data["log_trade_step"] = "screenshot"
         context.user_data["log_trade_data"] = trade_data
         await update.message.reply_text(
-            "📝 Step 6/7: Result?",
-            reply_markup=build_trade_result_keyboard(),
+            "📝 Step 6/8: Пришлите скриншот графика для сделки или нажмите Skip.",
+            reply_markup=ReplyKeyboardMarkup([[BTN_SKIP, BTN_CANCEL]], resize_keyboard=True),
+        )
+        return
+
+    if step == "screenshot":
+        if text.lower() == BTN_SKIP.lower() or text.lower() == "skip":
+            trade_data["screenshot_analysis_id"] = None
+            context.user_data["log_trade_step"] = "result"
+            context.user_data["log_trade_data"] = trade_data
+            await update.message.reply_text(
+                "📝 Step 7/8: Result?",
+                reply_markup=build_trade_result_keyboard(),
+            )
+            return
+        await update.message.reply_text(
+            "❌ Пожалуйста, пришлите фото или нажмите Skip.",
+            reply_markup=ReplyKeyboardMarkup([[BTN_SKIP, BTN_CANCEL]], resize_keyboard=True),
         )
         return
 
@@ -2134,7 +2435,7 @@ async def handle_log_trade_message(
         context.user_data["log_trade_step"] = "result_amount"
         context.user_data["log_trade_data"] = trade_data
         await update.message.reply_text(
-            "📝 Step 7/7: Result amount?\n"
+            "📝 Step 8/8: Result amount?\n"
             "(How much profit/loss in currency units?)",
             reply_markup=ReplyKeyboardMarkup([[BTN_CANCEL]], resize_keyboard=True),
         )
@@ -2198,7 +2499,14 @@ async def handle_log_trade_message(
                     status="CLOSED",
                     lot_size=trade_data.get("lot_size"),
                 )
-                
+                if trade_data.get("screenshot_analysis_id"):
+                    screenshot = db.query(ScreenshotAnalysis).filter(
+                        ScreenshotAnalysis.id == trade_data["screenshot_analysis_id"]
+                    ).first()
+                    if screenshot:
+                        screenshot.trade_id = trade.id
+                        db.commit()
+
                 # Clear state
                 context.user_data.pop("log_trade_asset", None)
                 context.user_data.pop("log_trade_step", None)
@@ -2708,6 +3016,9 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         if action == "portfolio":
             await show_portfolio_handler(update, context, "XAUUSD")
             return
+        if action == "market_history":
+            await show_market_history_placeholder(update, context, "XAUUSD")
+            return
         if action and action.startswith("placeholder:"):
             await show_placeholder(update, context, action.split(":", 1)[1])
             return
@@ -2779,14 +3090,14 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         if text == BTN_HISTORY_NEXT:
             await show_trade_history_handler(update, context, asset, page=page + 1)
             try:
-                await update.message.delete()
+                await _safe_delete_message(update.message)
             except Exception:
                 pass
             return
         if text == BTN_HISTORY_PREV:
             await show_trade_history_handler(update, context, asset, page=max(0, page - 1))
             try:
-                await update.message.delete()
+                await _safe_delete_message(update.message)
             except Exception:
                 pass
             return
@@ -2801,6 +3112,10 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             "📷 Пришлите скриншот графика (фото), чтобы получить анализ.",
             reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
         )
+        return
+
+    if nav == "market_history":
+        await handle_market_history_query(update, context, text=text)
         return
 
     if nav == "log_trade":
@@ -2903,14 +3218,14 @@ async def cmd_logtrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         try:
             await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("\n".join(lines), parse_mode="HTML")
     except Exception as e:
         logger.exception("cmd_logtrade failed")
         try:
             await status_msg.edit_text(f"⚠️ Не удалось создать сделку: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось создать сделку: {e}")
     finally:
         db.close()
@@ -2960,7 +3275,7 @@ async def cmd_closetrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             try:
                 await status_msg.edit_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
             except Exception:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
                 await update.message.reply_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
             return
 
@@ -2980,14 +3295,14 @@ async def cmd_closetrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         try:
             await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("\n".join(lines), parse_mode="HTML")
     except Exception as e:
         logger.exception("cmd_closetrade failed")
         try:
             await status_msg.edit_text(f"⚠️ Не удалось закрыть сделку: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось закрыть сделку: {e}")
     finally:
         db.close()
@@ -3008,7 +3323,7 @@ async def cmd_trades(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             try:
                 await status_msg.edit_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
             except Exception:
-                await status_msg.delete()
+                await _safe_delete_message(status_msg)
                 await update.message.reply_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
             return
 
@@ -3028,14 +3343,14 @@ async def cmd_trades(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         try:
             await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text("\n".join(lines), parse_mode="HTML")
     except Exception as e:
         logger.exception("cmd_trades failed")
         try:
             await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
         except Exception:
-            await status_msg.delete()
+            await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
     finally:
         db.close()

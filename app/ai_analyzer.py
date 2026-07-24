@@ -263,6 +263,60 @@ def _ensure_russian_explanations(asset: str, payload: Any, *, label: str) -> Any
     return regenerated
 
 
+def _build_russian_text_fields_regeneration_prompt(fields: list[str], payload: Any) -> str:
+    field_list = ", ".join(fields)
+    return (
+        "You are correcting a previous AI response. Rewrite only the specified text fields in fluent Russian "
+        "while preserving the exact JSON shape, field names, ticker symbols, and English keyword values such as UP, DOWN, NEUTRAL, BUY, SELL, HOLD, HIGH, MEDIUM, LOW. "
+        "Do not translate JSON keys or ticker symbols. Return only valid JSON.\n\n"
+        f"Fields to rewrite: {field_list}\n"
+        f"Previous payload:\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+
+
+def _ensure_russian_text_fields(payload: Any, fields: list[str], *, label: str) -> Any:
+    if not isinstance(payload, dict):
+        return payload
+
+    if not any(_looks_like_english_text(payload.get(field)) for field in fields):
+        return payload
+
+    regenerated_text = _call_completion(
+        _build_russian_text_fields_regeneration_prompt(fields, payload),
+        json.dumps(payload, ensure_ascii=False),
+        label=f"russian-regeneration / {label}",
+    )
+    if regenerated_text is None:
+        return payload
+
+    try:
+        regenerated = json.loads(regenerated_text)
+    except json.JSONDecodeError:
+        logger.warning(f"Regeneration response was not valid JSON for {label}")
+        return payload
+
+    if not isinstance(regenerated, dict):
+        logger.warning(f"Regenerated response was not a dict for {label}: {regenerated!r}")
+        return payload
+
+    return regenerated
+
+
+def _translate_text_to_russian_if_english(text: str, *, label: str) -> str:
+    if not _looks_like_english_text(text):
+        return text
+
+    prompt = (
+        "You are translating a short trading market summary or explanation into fluent Russian. "
+        "Preserve numeric values, ticker symbols, and standard English trading keywords such as UP, DOWN, NEUTRAL, BUY, SELL, HOLD, HIGH, MEDIUM, LOW. "
+        "Return only the translated text, with no markdown, no extra explanation."
+    )
+    response = _call_completion(prompt, text, label=label)
+    if response is None:
+        return text
+    return response.strip()
+
+
 # ---------------------------------------------------------------------------
 # Per-headline signal extraction (unchanged behavior)
 # ---------------------------------------------------------------------------
@@ -531,6 +585,166 @@ def _call_vision_completion(image_b64: str, mime_type: str, *, label: str) -> st
 
     logger.error(f"All vision model(s) exhausted for {label}. Last error: {last_error}")
     return None
+
+
+PATTERN_TAGS = [
+    "impulse_move",
+    "accumulation",
+    "distribution",
+    "liquidity_sweep",
+    "bos",
+    "choch",
+    "false_breakout",
+    "retest",
+    "deep_correction",
+    "trend_reversal",
+    "trend_continuation",
+    "premium_zone",
+    "discount_zone",
+    "range_bound",
+    "breakout_continuation",
+    "slow_recovery",
+    "sharp_drop",
+    "order_block_reaction",
+    "fvg_fill",
+]
+
+
+def _normalize_pattern_tags(raw_tags: list) -> list[str]:
+    if not isinstance(raw_tags, list):
+        return ["other"]
+
+    normalized: list[str] = []
+    for tag in raw_tags:
+        if isinstance(tag, str) and tag in PATTERN_TAGS:
+            normalized.append(tag)
+        elif isinstance(tag, str) and tag != "other":
+            logger.warning(f"Dropped unknown market history tag: {tag}")
+
+    if not normalized:
+        return ["other"]
+    return normalized
+
+
+def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
+    """Extract market logic tags and a short Russian summary from chart analysis or free text.
+
+    The caller may pass either:
+    - a dict from analyze_chart_screenshot(),
+    - a free-form text string,
+    - or a mixed payload dict containing both screenshot_analysis and user_text.
+    """
+    if isinstance(analysis_or_text, str):
+        payload = {"user_text": analysis_or_text}
+    else:
+        payload = analysis_or_text
+
+    system_prompt = (
+        "You are an AI that extracts the underlying market logic from a chart analysis and/or a trader's text. "
+        "Focus on the price movement logic and market structure, not on visual chart decorations or exact price levels. "
+        "Use ONLY the following tags, and never invent additional tags. If none of them fit, return [\"other\"].\n\n"
+        f"Allowed tags: {', '.join(PATTERN_TAGS)}\n\n"
+        "Return only valid JSON with exactly these fields:\n"
+        "{\n"
+        "  \"tags\": [ ... ],\n"
+        "  \"summary\": \"...\"\n"
+        " }\n"
+        "The summary must be written in fluent Russian. No extra fields, no markdown, no explanation."
+    )
+    user_content = json.dumps(payload, ensure_ascii=False)
+    text = _call_completion(system_prompt, user_content, label="market_history pattern signature")
+    if text is None:
+        return None
+
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from pattern signature AI: {e}")
+        return None
+
+    if not isinstance(result, dict):
+        logger.warning(f"Pattern signature AI returned non-dict: {result!r}")
+        return None
+
+    result = _ensure_russian_text_fields(result, ["summary"], label="market_history pattern signature")
+
+    tags = result.get("tags")
+    summary = result.get("summary")
+    if isinstance(summary, str):
+        summary = _translate_text_to_russian_if_english(summary, label="market_history summary translation")
+    if not isinstance(summary, str):
+        logger.warning("Pattern signature AI returned invalid summary")
+        return None
+
+    validated_tags = _normalize_pattern_tags(tags) if isinstance(tags, list) else ["other"]
+    return {"tags": validated_tags, "summary": summary.strip()}
+
+
+def rank_similar_market_situations(
+    query_summary: str,
+    query_tags: list[str],
+    candidates: list[dict],
+) -> list[dict] | None:
+    """Rank similar market situations by logic and return up to 5 results.
+
+    Note: the caller should pre-filter candidates to at most ~20 items before
+    calling this function, to keep the prompt size reasonable.
+    """
+    system_prompt = (
+        "You are a trader's memory assistant. You are given the current market situation "
+        "and a list of past candidate situations. Your task is to rank the truly similar "
+        "market movements by logic, not by wording or surface similarity. "
+        "Return at most 5 candidates, sorted from most to least similar. If none are genuinely similar, return an empty list. "
+        "Do not invent similarity. Only choose candidates that are really relevant. "
+        "Return strictly JSON: an array of objects with fields {\n"
+        "  \"id\": int,\n"
+        "  \"similarity_reason\": \"...\"\n"
+        "}. The similarity_reason must be written in fluent Russian. No additional fields, no markdown."
+    )
+    user_payload = {
+        "query_summary": query_summary,
+        "query_tags": query_tags,
+        "candidates": candidates,
+    }
+    user_content = json.dumps(user_payload, ensure_ascii=False)
+
+    text = _call_completion(system_prompt, user_content, label="market_history rank candidates")
+    if text is None:
+        return None
+
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from similarity ranking AI: {e}")
+        return None
+
+    if not isinstance(result, list):
+        logger.warning(f"Similarity ranking AI returned non-list: {result!r}")
+        return None
+
+    result = [
+        _ensure_russian_text_fields(item, ["similarity_reason"], label="market_history rank candidates")
+        if isinstance(item, dict)
+        else item
+        for item in result
+    ]
+
+    parsed_results: list[dict] = []
+    for item in result:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id")
+        similarity_reason = item.get("similarity_reason")
+        if isinstance(similarity_reason, str):
+            similarity_reason = _translate_text_to_russian_if_english(
+                similarity_reason,
+                label="market_history similarity_reason translation",
+            )
+        if not isinstance(item_id, int) or not isinstance(similarity_reason, str):
+            continue
+        parsed_results.append({"id": item_id, "similarity_reason": similarity_reason.strip()})
+
+    return parsed_results
 
 
 def analyze_chart_screenshot(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict | None:

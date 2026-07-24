@@ -130,6 +130,29 @@ class Trade(Base):
     reason = Column(Text, nullable=True)              # reason for entering the trade
     status = Column(String(10), default="OPEN")       # "OPEN" or "CLOSED"
 
+    screenshot_analysis = relationship(
+        "ScreenshotAnalysis", back_populates="trade", uselist=False
+    )
+
+
+class ScreenshotAnalysis(Base):
+    """Скриншот графика + структурированный AI-анализ (SMC) + логическая сигнатура
+    для поиска в Market History. Это и есть "память" трейдера — каждая запись
+    результат либо Analyze Screenshot, либо приложения скриншота к Trade Journal."""
+    __tablename__ = "screenshot_analyses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    asset = Column(String(50), index=True, nullable=True)
+    image_path = Column(String(500), nullable=False)
+    raw_analysis_json = Column(Text, nullable=False)
+    pattern_tags = Column(Text, nullable=True)
+    pattern_summary = Column(Text, nullable=True)
+    source = Column(String(20), default="analyze_screenshot")
+    trade_id = Column(Integer, ForeignKey("trades.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+    trade = relationship("Trade", back_populates="screenshot_analysis", uselist=False)
+
 
 # --- Engine и сессия ---
 engine = create_engine(
