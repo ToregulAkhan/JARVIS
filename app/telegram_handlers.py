@@ -193,7 +193,7 @@ def build_gold_dashboard_keyboard() -> ReplyKeyboardMarkup:
             [BTN_PORTFOLIO, BTN_TRADES],
             [BTN_MARKET_OVERVIEW, BTN_AI_JARVIS],
             [BTN_NEWS, BTN_MARKET_ANALYSIS],
-            [BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY],
+            [BTN_MARKET_HISTORY],
         ],
         resize_keyboard=True,
     )
