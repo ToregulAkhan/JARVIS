@@ -277,14 +277,15 @@ def _task_key(update: Update) -> int:
 
 
 async def _is_authorized(update: Update) -> bool:
-    if not settings.TELEGRAM_CHAT_ID:
+    allowed_chat_ids = settings.telegram_allowed_chat_ids
+    if not allowed_chat_ids:
         logger.error("TELEGRAM_CHAT_ID is required for bot startup")
         if update.message:
             await update.message.reply_text("⚠️ Bot is not configured correctly.")
         return False
 
     chat_id = str(update.effective_chat.id) if update.effective_chat else None
-    if chat_id != str(settings.TELEGRAM_CHAT_ID):
+    if chat_id not in allowed_chat_ids:
         logger.warning(f"Access denied for chat_id={chat_id}")
         if update.message:
             await update.message.reply_text("⛔ Access denied.")

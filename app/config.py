@@ -45,6 +45,11 @@ class Settings:
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
 
+    # Дополнительные Telegram ID, которым разрешён доступ к боту (общий аккаунт —
+    # все видят одни и те же сделки/журнал/историю). Через запятую, например:
+    # TELEGRAM_ALLOWED_CHAT_IDS=111111111,222222222
+    TELEGRAM_ALLOWED_CHAT_IDS: str = os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "")
+
     # ---------------- RSS ----------------
 
     RSS_FEEDS = [
@@ -111,6 +116,23 @@ class Settings:
     # ---------------- User timezone ----------------
 
     USER_TIMEZONE_OFFSET_HOURS: int = int(os.getenv("USER_TIMEZONE_OFFSET_HOURS", "5"))
+
+    # ---------------- Доступ ----------------
+
+    @property
+    def telegram_allowed_chat_ids(self) -> list[str]:
+        """Все Telegram chat_id, которым разрешён доступ к боту: основной
+        TELEGRAM_CHAT_ID + все из TELEGRAM_ALLOWED_CHAT_IDS. Основной чат остаётся
+        первым в списке — именно на него по умолчанию уходят проактивные рассылки
+        (сигналы, дайджест новостей, утренний брифинг)."""
+        ids: list[str] = []
+        if self.TELEGRAM_CHAT_ID:
+            ids.append(str(self.TELEGRAM_CHAT_ID).strip())
+        for raw in self.TELEGRAM_ALLOWED_CHAT_IDS.split(","):
+            cid = raw.strip()
+            if cid and cid not in ids:
+                ids.append(cid)
+        return ids
 
 
 settings = Settings()

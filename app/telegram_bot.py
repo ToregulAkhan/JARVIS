@@ -85,47 +85,62 @@ def send_telegram_message(text: str) -> bool:
     if not settings.TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is missing")
         return False
-    if not settings.TELEGRAM_CHAT_ID:
+
+    chat_ids = settings.telegram_allowed_chat_ids
+    if not chat_ids:
         logger.error("TELEGRAM_CHAT_ID is missing")
         return False
 
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": settings.TELEGRAM_CHAT_ID,
-        "text": _truncate(text),
-        "parse_mode": "HTML",
-        "disable_web_page_preview": False,
-    }
+    body = _truncate(text)
 
-    try:
-        response = requests.post(url, json=payload, timeout=10)
-        response.raise_for_status()
-        return True
-    except Exception as e:
-        logger.error(f"Failed to send message: {e}")
-        return False
+    ok = False
+    for chat_id in chat_ids:
+        payload = {
+            "chat_id": chat_id,
+            "text": body,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": False,
+        }
+        try:
+            response = requests.post(url, json=payload, timeout=10)
+            response.raise_for_status()
+            ok = True
+        except Exception as e:
+            logger.error(f"Failed to send message to chat_id={chat_id}: {e}")
+
+    return ok
 
 
 def send_telegram_photo(image_bytes: bytes, caption: str = "") -> bool:
-    if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID:
+    if not settings.TELEGRAM_BOT_TOKEN:
+        logger.error("Telegram credentials missing")
+        return False
+
+    chat_ids = settings.telegram_allowed_chat_ids
+    if not chat_ids:
         logger.error("Telegram credentials missing")
         return False
 
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendPhoto"
-    files = {"photo": ("chart.png", image_bytes, "image/png")}
-    data = {
-        "chat_id": settings.TELEGRAM_CHAT_ID,
-        "caption": _truncate(caption, 1000),
-        "parse_mode": "HTML",
-    }
+    body_caption = _truncate(caption, 1000)
 
-    try:
-        response = requests.post(url, files=files, data=data, timeout=20)
-        response.raise_for_status()
-        return True
-    except Exception as e:
-        logger.error(f"Failed to send photo: {e}")
-        return False
+    ok = False
+    for chat_id in chat_ids:
+        files = {"photo": ("chart.png", image_bytes, "image/png")}
+        data = {
+            "chat_id": chat_id,
+            "caption": body_caption,
+            "parse_mode": "HTML",
+        }
+        try:
+            response = requests.post(url, files=files, data=data, timeout=20)
+            response.raise_for_status()
+            ok = True
+        except Exception as e:
+            logger.error(f"Failed to send photo to chat_id={chat_id}: {e}")
+
+    return ok
 
 
 def send_rsi_chart_for_asset(asset: str) -> bool:
