@@ -117,6 +117,77 @@ def _today_local_str(offset_hours: int) -> str:
     return datetime.now(target_tz).strftime("%Y-%m-%d")
 
 
+def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
+    """Fetch raw calendar JSON from ForexFactory with cache/error handling.
+
+    This is the shared fetch/cache logic used by both get_today_events() and
+    get_week_events(). It respects the module-level cache and TTL, and falls
+    back to stale cache on rate-limit / network errors.
+
+    Parameters
+    ----------
+    url : str
+        The calendar feed URL. Defaults to this week; pass last-week URL for
+        backfill.
+
+    Returns
+    -------
+    list[dict]
+        Raw parsed JSON list, or an empty list on hard failure.
+    """
+    global _calendar_cache_raw, _calendar_cache_date, _calendar_cache_ts
+
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now = time.monotonic()
+
+    # --- cache hit? (same UTC day AND still within TTL) ---
+    # Note: we only reuse cache when fetching the default this-week URL.
+    # For backfill (last week), we always fetch fresh.
+    cache_hit = (
+        url == CALENDAR_URL
+        and _calendar_cache_raw is not None
+        and _calendar_cache_date == today_utc
+        and (now - _calendar_cache_ts) < _CALENDAR_CACHE_TTL
+    )
+
+    if cache_hit:
+        return _calendar_cache_raw
+
+    try:
+        resp = requests.get(url, timeout=REQUEST_TIMEOUT)
+        resp.raise_for_status()
+        data = resp.json()
+    except requests.HTTPError as http_err:
+        status = getattr(http_err.response, "status_code", None)
+        if status == 429:
+            logger.warning(
+                "Rate limited by ForexFactory (429) for %s. "
+                "Using cached/stale data if available.",
+                url,
+            )
+            if _calendar_cache_raw is not None:
+                return _calendar_cache_raw
+            logger.warning("Rate limited on very first fetch — no cache yet, returning empty list.")
+            return []
+        else:
+            logger.warning("Failed to fetch calendar feed from %s", url, exc_info=True)
+            if _calendar_cache_raw is not None:
+                return _calendar_cache_raw
+            return []
+    except Exception:
+        logger.warning("Failed to fetch calendar feed from %s", url, exc_info=True)
+        if _calendar_cache_raw is not None:
+            return _calendar_cache_raw
+        return []
+    else:
+        # Only update the module-level cache for the default this-week URL
+        if url == CALENDAR_URL:
+            _calendar_cache_raw = data
+            _calendar_cache_date = today_utc
+            _calendar_cache_ts = now
+        return data
+
+
 def get_today_events(
     min_importance: str = "medium",
     allowed_currencies: set[str] | None = DEFAULT_ALLOWED_CURRENCIES,
@@ -148,55 +219,7 @@ def get_today_events(
         currency, event, importance, forecast, previous.
         Returns an empty list on any error.
     """
-    global _calendar_cache_raw, _calendar_cache_date, _calendar_cache_ts
-
-    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    now = time.monotonic()
-
-    # --- cache hit? (same UTC day AND still within TTL) ---
-    cache_hit = (
-        _calendar_cache_raw is not None
-        and _calendar_cache_date == today_utc
-        and (now - _calendar_cache_ts) < _CALENDAR_CACHE_TTL
-    )
-
-    if cache_hit:
-        data = _calendar_cache_raw
-    else:
-        try:
-            resp = requests.get(CALENDAR_URL, timeout=REQUEST_TIMEOUT)
-            resp.raise_for_status()
-            data = resp.json()
-        except requests.HTTPError as http_err:
-            status = getattr(http_err.response, "status_code", None)
-            if status == 429:
-                logger.warning(
-                    "Rate limited by ForexFactory (429). "
-                    "Using cached/stale data if available."
-                )
-                if _calendar_cache_raw is not None:
-                    data = _calendar_cache_raw
-                else:
-                    logger.warning(
-                        "Rate limited on very first fetch — no cache yet, returning empty list."
-                    )
-                    return []
-            else:
-                logger.warning("Failed to fetch calendar feed from %s", CALENDAR_URL, exc_info=True)
-                if _calendar_cache_raw is not None:
-                    data = _calendar_cache_raw
-                else:
-                    return []
-        except Exception:
-            logger.warning("Failed to fetch calendar feed from %s", CALENDAR_URL, exc_info=True)
-            if _calendar_cache_raw is not None:
-                data = _calendar_cache_raw
-            else:
-                return []
-        else:
-            _calendar_cache_raw = data
-            _calendar_cache_date = today_utc
-            _calendar_cache_ts = now
+    data = _fetch_calendar_raw(CALENDAR_URL)
 
     target_tz = timezone(timedelta(hours=offset_hours))
     today_local = datetime.now(target_tz).date()
@@ -247,3 +270,256 @@ def get_today_events(
         )
 
     return result
+
+
+def get_week_events(
+    min_importance: str = "high",
+    allowed_currencies: set[str] | None = DEFAULT_ALLOWED_CURRENCIES,
+    offset_hours: int = 5,
+) -> list[dict]:
+    """Same feed/cache/parsing as get_today_events, but returns every event
+    in the currently cached week (not just today) — used to archive events
+    into EconomicEvent for long-lookback periods (15d/30d).
+
+    Parameters
+    ----------
+    min_importance : str
+        One of "medium" or "high". Defaults to "high" for archiving.
+    allowed_currencies : set[str] | None
+        Currency codes to keep. Defaults to DEFAULT_ALLOWED_CURRENCIES.
+    offset_hours : int
+        User's timezone offset in hours.
+
+    Returns
+    -------
+    list[dict]
+        Each dict has keys: date (ISO-8601 local datetime), time (local HH:MM),
+        country (Russian name), currency, event, importance, forecast, previous,
+        actual. Returns an empty list on any error.
+    """
+    data = _fetch_calendar_raw(CALENDAR_URL)
+
+    target_tz = timezone(timedelta(hours=offset_hours))
+
+    result: list[dict] = []
+
+    for item in data:
+        raw_date_str = item.get("date", "")
+        if not raw_date_str:
+            continue
+
+        # Parse the feed's aware datetime and convert to local timezone
+        try:
+            dt_feed = datetime.fromisoformat(raw_date_str)
+        except (ValueError, TypeError):
+            continue
+        local_dt = dt_feed.astimezone(target_tz)
+
+        # --- importance filter (Low is always excluded) ---
+        importance = item.get("impact", "")
+        if importance not in IMPORTANCE_MAP or importance == "Low":
+            continue
+
+        if min_importance == "high" and importance != "High":
+            continue
+
+        # --- country / currency filter ---
+        currency = item.get("country", "")
+        if allowed_currencies is not None and currency not in allowed_currencies:
+            continue
+
+        title = item.get("title", "")
+
+        result.append(
+            {
+                "date": local_dt.isoformat(),
+                "time": local_dt.strftime("%H:%M"),
+                "country": _country_name_ru(currency, title),
+                "currency": currency,
+                "event": title,
+                "importance": importance,
+                "forecast": item.get("forecast", ""),
+                "previous": item.get("previous", ""),
+                "actual": item.get("actual", ""),
+            }
+        )
+
+    return result
+
+
+def archive_calendar_events(db, min_importance: str = "high") -> int:
+    """Archive current week's calendar events into EconomicEvent table.
+
+    This function is called periodically to accumulate calendar data for
+    long-lookback AI analysis (15d/30d periods). It performs an upsert
+    based on dedup_key to avoid duplicates while updating actual/forecast
+    values when they become available after event release.
+
+    Parameters
+    ----------
+    db : Session
+        SQLAlchemy database session.
+    min_importance : str
+        Minimum importance level to archive. Defaults to "high" to keep
+        only the most critical events.
+
+    Returns
+    -------
+    int
+        Number of new/updated records.
+    """
+    from app.models import EconomicEvent
+
+    events = get_week_events(min_importance=min_importance)
+    if not events:
+        logger.info("No calendar events to archive")
+        return 0
+
+    updated_count = 0
+
+    for event_data in events:
+        # Parse the ISO datetime string back to datetime object
+        try:
+            event_date = datetime.fromisoformat(event_data["date"])
+        except (ValueError, KeyError):
+            continue
+
+        # Build dedup key: currency|title|event_date_iso
+        dedup_key = f"{event_data['currency']}|{event_data['event']}|{event_data['date']}"
+
+        # Try to find existing record
+        existing = db.query(EconomicEvent).filter_by(dedup_key=dedup_key).first()
+
+        if existing:
+            # Update existing record (e.g., actual value became available)
+            updated = False
+            if event_data.get("actual") and not existing.actual:
+                existing.actual = event_data["actual"]
+                updated = True
+            if event_data.get("forecast") and not existing.forecast:
+                existing.forecast = event_data["forecast"]
+                updated = True
+            if event_data.get("previous") and not existing.previous:
+                existing.previous = event_data["previous"]
+                updated = True
+            if updated:
+                existing.fetched_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                updated_count += 1
+        else:
+            # Create new record
+            economic_event = EconomicEvent(
+                event_date=event_date,
+                currency=event_data["currency"],
+                country_ru=event_data["country"],
+                title=event_data["event"],
+                importance=event_data["importance"],
+                forecast=event_data.get("forecast", ""),
+                previous=event_data.get("previous", ""),
+                actual=event_data.get("actual", ""),
+                dedup_key=dedup_key,
+            )
+            db.add(economic_event)
+            updated_count += 1
+
+    try:
+        db.commit()
+        logger.info("Archived %d calendar events (%d new, %d updated)",
+                   updated_count,
+                   updated_count - sum(1 for e in events if db.query(EconomicEvent)
+                                     .filter_by(dedup_key=f"{e['currency']}|{e['event']}|{e['date']}")
+                                     .first() is None),
+                   sum(1 for e in events if db.query(EconomicEvent)
+                       .filter_by(dedup_key=f"{e['currency']}|{e['event']}|{e['date']}")
+                       .first() is not None))
+    except Exception as exc:
+        logger.error("Failed to commit archived calendar events: %s", exc)
+        db.rollback()
+        return 0
+
+    return updated_count
+
+
+def backfill_last_week_events(db, min_importance: str = "high") -> int:
+    """One-time backfill: fetch last week's calendar and archive it.
+
+    This is called once at startup to populate ~2 weeks of history instead
+    of waiting for the bot to accumulate data over time.
+
+    Parameters
+    ----------
+    db : Session
+        SQLAlchemy database session.
+    min_importance : str
+        Minimum importance level to archive. Defaults to "high".
+
+    Returns
+    -------
+    int
+        Number of archived events from last week.
+    """
+    last_week_url = CALENDAR_URL.replace("thisweek", "lastweek")
+    logger.info("Backfilling last week's calendar from %s", last_week_url)
+
+    # Fetch last week's data directly (bypass cache)
+    data = _fetch_calendar_raw(last_week_url)
+    if not data:
+        logger.warning("No data received from last week calendar feed")
+        return 0
+
+    target_tz = timezone(timedelta(hours=5))  # Default to UTC+5 for backfill
+    from app.models import EconomicEvent
+
+    archived = 0
+
+    for item in data:
+        raw_date_str = item.get("date", "")
+        if not raw_date_str:
+            continue
+
+        try:
+            dt_feed = datetime.fromisoformat(raw_date_str)
+        except (ValueError, TypeError):
+            continue
+        local_dt = dt_feed.astimezone(target_tz)
+
+        # Apply filters
+        importance = item.get("impact", "")
+        if importance not in IMPORTANCE_MAP or importance == "Low":
+            continue
+        if min_importance == "high" and importance != "High":
+            continue
+
+        currency = item.get("country", "")
+        if currency not in DEFAULT_ALLOWED_CURRENCIES:
+            continue
+
+        title = item.get("title", "")
+        dedup_key = f"{currency}|{title}|{local_dt.isoformat()}"
+
+        # Skip if already exists
+        if db.query(EconomicEvent).filter_by(dedup_key=dedup_key).first():
+            continue
+
+        economic_event = EconomicEvent(
+            event_date=local_dt.replace(tzinfo=None),
+            currency=currency,
+            country_ru=_country_name_ru(currency, title),
+            title=title,
+            importance=importance,
+            forecast=item.get("forecast", ""),
+            previous=item.get("previous", ""),
+            actual=item.get("actual", ""),
+            dedup_key=dedup_key,
+        )
+        db.add(economic_event)
+        archived += 1
+
+    try:
+        db.commit()
+        logger.info("Backfilled %d events from last week", archived)
+    except Exception as exc:
+        logger.error("Failed to commit backfilled events: %s", exc)
+        db.rollback()
+        return 0
+
+    return archived

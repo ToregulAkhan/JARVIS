@@ -28,6 +28,7 @@ import json
 import logging
 import random
 import threading
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import NamedTuple
 
@@ -55,11 +56,13 @@ from app.ai_analyzer import (
     analyze_chart_screenshot,
     extract_pattern_signature,
     rank_similar_market_situations,
+    _process_gold_news_item,
 )
 from app.file_storage import save_screenshot_file
 from app.market_history_engine import (
     build_candidate_payload,
     find_candidate_situations,
+    get_overall_pattern_stats_summary,
     get_trading_pattern_stats,
     save_screenshot_analysis,
 )
@@ -92,6 +95,7 @@ from app.async_helpers import (
     async_build_morning_briefing,
     async_fetch_all_feeds,
     async_generate_asset_report,
+    async_generate_news_period_report,
     async_generate_rsi_chart,
     async_get_technical_summary,
     async_portfolio_summary,
@@ -197,12 +201,10 @@ def build_gold_dashboard_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         [
             [BTN_JARVIS_HOME],
-            [BTN_MORNING_BRIEFING, BTN_AI_ANALYSIS],
-            [BTN_TECHNICAL, BTN_ECONOMIC_CALENDAR],
+            [BTN_AI_ANALYSIS, BTN_AI_JARVIS],
+            [BTN_MARKET_ANALYSIS,BTN_ECONOMIC_CALENDAR],
             [BTN_PORTFOLIO, BTN_TRADES],
-            [BTN_MARKET_OVERVIEW, BTN_AI_JARVIS],
-            [BTN_NEWS, BTN_MARKET_ANALYSIS],
-            [BTN_MARKET_HISTORY],
+            [BTN_MARKET_OVERVIEW]
         ],
         resize_keyboard=True,
     )
@@ -351,6 +353,118 @@ def format_portfolio_for_telegram(data: dict) -> str:
         lines.append("No discipline issues detected today.")
 
     return _truncate("\n".join(lines))
+
+
+_MAX_RENDERED_SOURCES = 12
+
+
+def _render_sources(selected: list[dict], hours: int) -> list[str]:
+    """Render news sources with clickable links for 24h, or just names for longer periods.
+    
+    For 24h period: shows source name + link for each news item (limited to _MAX_RENDERED_SOURCES).
+    For 5d/15d/30d periods: shows only unique source names without links.
+    
+    `selected` is expected to be sorted by descending severity (CRITICAL → HIGH → MEDIUM) 
+    so the top entries are the most significant news.
+    """
+    if not selected:
+        return ["• —"]
+
+    if hours <= 24:
+        # 24 часа — источник + ссылка на конкретную новость, с лимитом
+        lines: list[str] = []
+        for item in selected[:_MAX_RENDERED_SOURCES]:
+            source_name = html.escape(str(item.get("source") or "Источник"))
+            link = item.get("link")
+            lines.append(f"• {source_name}")
+            if link:
+                lines.append(f"  {html.escape(str(link))}")
+        remaining = len(selected) - _MAX_RENDERED_SOURCES
+        if remaining > 0:
+            lines.append(f"• …и ещё {remaining} источник(ов)")
+        return lines
+
+    # 5/15/30 дней — только уникальные названия источников, без ссылок
+    unique_sources = list(dict.fromkeys(
+        str(item.get("source") or "Источник") for item in selected
+    ))
+    return [f"• {html.escape(name)}" for name in unique_sources]
+
+
+_SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
+
+
+def format_news_period_report(report: dict, period_label: str, news_count: int, selected: list[dict] | None = None, hours: int = 24) -> str:
+    """Render a Gold-news period report as a Telegram-safe HTML message."""
+    def _render_bullets(items: list[str]) -> list[str]:
+        if not items:
+            return ["• —"]
+        return [f"• {html.escape(str(item))}" for item in items]
+
+    sentiment = str(report.get("sentiment") or "NEUTRAL").upper()
+    sentiment_emoji = {"BULLISH": "🟢", "NEUTRAL": "🟡", "BEARISH": "🔴"}.get(sentiment, "🟡")
+    sentiment_label = {
+        "BULLISH": "Бычье",
+        "NEUTRAL": "Нейтральное",
+        "BEARISH": "Медвежье",
+    }.get(sentiment, "Нейтральное")
+
+    analyzed_at = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5)))
+
+    # Sort selected by descending severity (CRITICAL → HIGH → MEDIUM) so the
+    # top entries in _render_sources are the most significant news.
+    sorted_selected = list(selected or [])
+    sorted_selected.sort(
+        key=lambda item: _SEVERITY_ORDER.get(item.get("severity", "MEDIUM"), 99)
+    )
+
+    lines = [
+        "📰 <b>AI News Analysis</b>",
+        "",
+        "📅 <b>Период анализа:</b>",
+        html.escape(period_label),
+        "",
+        "📊 <b>Проанализировано:</b>",
+        f"• {news_count} новостей",
+        "",
+        "🕒 <b>Время анализа:</b>",
+        f"{analyzed_at.strftime('%d.%m.%Y %H:%M')} GMT+5",
+        "",
+        "🤖 AI собрал и проанализировал все важные новости, влияющие на рынок золота (XAUUSD).",
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "🔗 <b>Источники</b>",
+        *(_render_sources(sorted_selected, hours)),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "📌 <b>Основные причины</b>",
+        *(_render_bullets(report.get("main_reasons") or [])),
+        "",
+        "🟢 <b>Позитивные факторы</b>",
+        *(_render_bullets(report.get("positive_factors") or [])),
+        "",
+        "🔴 <b>Негативные факторы</b>",
+        *(_render_bullets(report.get("negative_factors") or [])),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "🧠 <b>Общий анализ новостей</b>",
+        html.escape(str(report.get("general_analysis") or "Недостаточно данных для развёрнутого анализа.")),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "📈 <b>Настроение рынка</b>",
+        f"{sentiment_emoji} {sentiment_label}",
+    ]
+
+    text = "\n".join(lines)
+    # Safety net: if the whole message exceeds ~3900 chars, truncate it
+    # to stay within Telegram's 4096 hard limit.
+    if len(text) > 3900:
+        text = text[:3900].rstrip() + "\n\n… (сообщение сокращено)"
+    return _truncate(text)
 
 
 def format_asset_report(report: dict) -> str:
@@ -722,6 +836,80 @@ async def show_latest_news(
         gen.close()
 
 
+async def _show_gold_period_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    context.user_data["nav"] = "gold_period_menu"
+    keyboard = ReplyKeyboardMarkup(
+        [["24h", "5d"], ["15d", "30d"], [BTN_BACK]],
+        resize_keyboard=True,
+    )
+    await update.message.reply_text(
+        "🧠 Выберите период для AI-анализа новостей по Gold:",
+        reply_markup=keyboard,
+    )
+
+
+async def _handle_gold_period_selection(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    text = (update.message.text or "").strip()
+    if text == BTN_BACK:
+        await handle_back(update, context)
+        return
+
+    periods = {"24h": 24, "5d": 120, "15d": 360, "30d": 720}
+    period_labels = {
+        24: "Последние 24 часа",
+        120: "Последние 5 дней",
+        360: "Последние 15 дней",
+        720: "Последние 30 дней",
+    }
+    hours = periods.get(text)
+    if hours is None:
+        await update.message.reply_text("⚠️ Выберите один из предложенных периодов.")
+        return
+
+    context.user_data["gold_period_hours"] = hours
+    status_msg = await update.message.reply_text("⏳ Генерирую AI-анализ по новостям Gold...")
+    db, gen = _open_db()
+    try:
+        result = await async_generate_news_period_report(db, hours)
+        if result.get("empty"):
+            await status_msg.edit_text(result.get("message", "Новостей за выбранный период не найдено."))
+            await update.message.reply_text(
+                "Выберите действие:",
+                reply_markup=build_gold_dashboard_keyboard(),
+            )
+            context.user_data["nav"] = "dashboard"
+            return
+
+        await status_msg.edit_text(
+            format_news_period_report(
+                result["report"],
+                period_labels.get(hours, f"Последние {hours} часов"),
+                result.get("selected_count", 0),
+                selected=result.get("selected_news"),
+                hours=hours,
+            ),
+            parse_mode="HTML",
+        )
+        await update.message.reply_text(
+            "Выберите действие:",
+            reply_markup=build_gold_dashboard_keyboard(),
+        )
+        context.user_data["nav"] = "dashboard"
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("gold period AI analysis failed")
+        await status_msg.edit_text(f"⚠️ Не удалось получить данные: {exc}")
+        await update.message.reply_text(
+            "Выберите действие:",
+            reply_markup=build_gold_dashboard_keyboard(),
+        )
+        context.user_data["nav"] = "dashboard"
+    finally:
+        db.close()
+        gen.close()
+
+
 async def analyze_asset(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
@@ -731,6 +919,10 @@ async def analyze_asset(
     processed — never re-calling the AI for the same news item twice), then
     sends exactly ONE consolidated market report. No per-article messages.
     """
+    if asset == "XAUUSD":
+        await _show_gold_period_menu(update, context)
+        return
+
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Генерирую AI-анализ...")
 
@@ -1521,6 +1713,15 @@ async def route_photo_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         image_bytes = bytes(await photo_file.download_as_bytearray())
         await _handle_log_trade_photo(update, context, image_bytes)
         return
+    if nav == "ai_chat":
+        if not update.message.photo:
+            return
+        photo = update.message.photo[-1]
+        photo_file = await photo.get_file()
+        image_bytes = bytes(await photo_file.download_as_bytearray())
+        caption = (update.message.caption or "").strip() or None
+        await handle_ai_chat_screenshot(update, context, image_bytes, caption)
+        return
     # Photos received outside recognized flows are silently ignored,
     # matching the existing behaviour for unrecognized input.
 
@@ -2198,6 +2399,56 @@ async def handle_ai_chat_message(
             f"max drawdown {ps.get('max_drawdown_pct', 'N/A')}%."
         )
 
+    # Part A: Always include aggregated Market History pattern stats
+    pattern_stats_summary = get_overall_pattern_stats_summary(db, top_n=5)
+    if pattern_stats_summary:
+        lines = "; ".join(
+            f"{p['tag']} ({p['total']} случаев, {p['win_rate']}% win rate)"
+            for p in pattern_stats_summary
+        )
+        context_lines.append(f"Market History pattern stats: {lines}")
+
+    # Part B: Check if user is asking about similar past situations
+    _MARKET_HISTORY_TRIGGER_WORDS = (
+        "похож", "похожая", "похожую", "было ли такое", "такое было",
+        "раньше был", "аналогич", "history", "similar", "such setup",
+    )
+
+    def _looks_like_market_history_query(text: str) -> bool:
+        lowered = text.lower()
+        return any(word in lowered for word in _MARKET_HISTORY_TRIGGER_WORDS)
+
+    if _looks_like_market_history_query(text):
+        # User is asking about similar past situations - search market history
+        signature = await run_blocking(extract_pattern_signature, text)
+        if signature and signature.get("tags") and signature.get("summary"):
+            db, gen = _open_db()
+            try:
+                candidates = find_candidate_situations(db, signature["tags"], limit=20)
+                payload = build_candidate_payload(candidates)
+                ranked = await run_blocking(
+                    rank_similar_market_situations,
+                    signature["summary"],
+                    signature["tags"],
+                    payload,
+                )
+                if ranked:
+                    ranked_ids = {item["id"] for item in ranked}
+                    selected = [p for p in payload if p["id"] in ranked_ids]
+                    history_lines = ["Найденные похожие прошлые ситуации (используй это в ответе, если уместно):"]
+                    for item in ranked:
+                        match = next((p for p in selected if p["id"] == item["id"]), None)
+                        if match:
+                            trade_note = ""
+                            if match.get("trade_context"):
+                                tc = match["trade_context"]
+                                trade_note = f" (результат сделки: {tc.get('result_pct', '—')}%)"
+                            history_lines.append(f"- {match.get('summary', '')}{trade_note} — {item['similarity_reason']}")
+                    context_lines.append("\n".join(history_lines))
+            finally:
+                db.close()
+                gen.close()
+
     if recent_trades:
         trade_lines = ["Recent trades:"]
         for t in recent_trades:
@@ -2246,6 +2497,175 @@ async def handle_ai_chat_message(
         context.user_data["ai_chat_history"] = history
 
     await update.message.reply_text(reply)
+
+
+async def handle_ai_chat_screenshot(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, image_bytes: bytes, caption: str | None
+) -> None:
+    """Handle a screenshot sent in AI JARVIS chat - analyze it and search for similar situations."""
+    if not await _is_authorized(update):
+        return
+
+    status_msg = await update.message.reply_text("⏳ Анализирую график и ищу похожие ситуации...")
+    try:
+        # Analyze the screenshot
+        screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+        if screenshot_analysis is None:
+            try:
+                await status_msg.edit_text("⚠️ Не удалось проанализировать скриншот, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("⚠️ Не удалось проанализировать скриншот, попробуйте позже.")
+            return
+
+        # Extract pattern signature from the screenshot
+        signature_input = {"screenshot_analysis": screenshot_analysis}
+        if caption:
+            signature_input["user_text"] = caption
+
+        signature = await run_blocking(extract_pattern_signature, signature_input)
+        if not signature or not signature.get("tags") or not signature.get("summary"):
+            try:
+                await status_msg.edit_text("⚠️ Не удалось определить паттерн на графике, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("⚠️ Не удалось определить паттерн на графике, попробуйте позже.")
+            return
+
+        # Search for similar situations in market history
+        db, gen = _open_db()
+        try:
+            candidates = find_candidate_situations(db, signature["tags"], limit=20)
+            payload = build_candidate_payload(candidates)
+            ranked = await run_blocking(
+                rank_similar_market_situations,
+                signature["summary"],
+                signature["tags"],
+                payload,
+            )
+
+            if not ranked:
+                history_lines = ["Похожих ситуаций в истории не найдено."]
+            else:
+                ranked_ids = {item["id"] for item in ranked}
+                selected = [p for p in payload if p["id"] in ranked_ids]
+                history_lines = ["📚 Найденные похожие прошлые ситуации (используй это в ответе, если уместно):"]
+                for item in ranked:
+                    match = next((p for p in selected if p["id"] == item["id"]), None)
+                    if match:
+                        trade_note = ""
+                        if match.get("trade_context"):
+                            tc = match["trade_context"]
+                            trade_note = f" (результат сделки: {tc.get('result_pct', '—')}%)"
+                        history_lines.append(f"- {match.get('summary', '')}{trade_note} — {item['similarity_reason']}")
+
+            # Add the market history results to context
+            context_lines = [f"Market History (from screenshot): {line}" for line in history_lines]
+
+            # Get user context (same as in handle_ai_chat_message)
+            recent_trades = journal_get_recent_trades(db, asset="XAUUSD", limit=10)
+            trade_stats = journal_compute_trade_stats(db, asset="XAUUSD")
+            portfolio_stats = get_portfolio_stats(db, asset="XAUUSD", days=30)
+            pattern_stats_summary = get_overall_pattern_stats_summary(db, top_n=5)
+
+        finally:
+            db.close()
+            gen.close()
+
+        # Build context for AI
+        ai_context_lines: list[str] = []
+
+        if trade_stats and trade_stats.get("total_trades", 0) > 0:
+            ts = trade_stats
+            ai_context_lines.append(
+                f"Trade stats: total {ts['total_trades']}, "
+                f"win rate {ts.get('win_rate_pct', 'N/A')}%, "
+                f"net profit {ts.get('net_profit_pct', 'N/A')}%, "
+                f"wins {ts.get('wins', 0)}, losses {ts.get('losses', 0)}, "
+                f"avg RR {ts.get('avg_rr', 'N/A')}, "
+                f"current streak {ts.get('current_streak', 0)}."
+            )
+
+        if portfolio_stats and portfolio_stats.get("total_trades", 0) > 0:
+            ps = portfolio_stats
+            ai_context_lines.append(
+                f"Portfolio (30d): total {ps['total_trades']} trades, "
+                f"win rate {ps.get('win_rate_pct', 0)}%, "
+                f"avg result {ps.get('avg_result_pct', 'N/A')}%, "
+                f"best trade {ps.get('best_trade_pct', 'N/A')}%, "
+                f"worst trade {ps.get('worst_trade_pct', 'N/A')}%, "
+                f"max drawdown {ps.get('max_drawdown_pct', 'N/A')}%."
+            )
+
+        if pattern_stats_summary:
+            lines = "; ".join(
+                f"{p['tag']} ({p['total']} случаев, {p['win_rate']}% win rate)"
+                for p in pattern_stats_summary
+            )
+            ai_context_lines.append(f"Market History pattern stats: {lines}")
+
+        # Add market history results from screenshot
+        ai_context_lines.extend(context_lines)
+
+        if recent_trades:
+            trade_lines = ["Recent trades:"]
+            for t in recent_trades:
+                entry = t.entry_price or "—"
+                exit_ = t.exit_price or "—"
+                pnl = f"{t.result_pct:+.2f}%" if t.result_pct is not None else "—"
+                date = (t.closed_at or t.opened_at).strftime("%d.%m") if (t.closed_at or t.opened_at) else "—"
+                trade_lines.append(f"  {t.direction} entry={entry} exit={exit_} P/L={pnl} ({date})")
+            ai_context_lines.append("\n".join(trade_lines))
+        else:
+            ai_context_lines.append("No trades logged yet.")
+
+        # Build AI prompt
+        user_question = caption or "Проанализируй этот график и дай рекомендацию"
+        context_block = "=== USER DATA ===\n" + "\n".join(ai_context_lines)
+        conversation_text = f"User: {user_question}\n\n{context_block}"
+
+        reply = await run_blocking(
+            _ai_completion,
+            AI_CHAT_SYSTEM_PROMPT,
+            conversation_text,
+            label="ai_chat_screenshot",
+        )
+
+        if reply is None:
+            try:
+                await status_msg.edit_text(
+                    "⚠️ Sorry, I'm having trouble reaching my AI service right now. "
+                    "Please try again."
+                )
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(
+                    "⚠️ Sorry, I'm having trouble reaching my AI service right now. "
+                    "Please try again."
+                )
+            return
+
+        try:
+            await status_msg.edit_text(reply)
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(reply)
+
+        # Add to chat history
+        history.append({"role": "user", "content": f"[Screenshot] {user_question}"})
+        history.append({"role": "assistant", "content": reply})
+
+        if len(history) > 10:
+            history = history[-10:]
+            context.user_data["ai_chat_history"] = history
+
+    except Exception as e:
+        logger.exception("handle_ai_chat_screenshot failed")
+        try:
+            await status_msg.edit_text(f"⚠️ Ошибка анализа скриншота: {e}")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(f"⚠️ Ошибка анализа скриншота: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -3002,6 +3422,14 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     nav = context.user_data.get("nav", "main")
+
+    if nav == "gold_period_menu":
+        await task_manager.start(
+            _task_key(update),
+            lambda: _handle_gold_period_selection(update, context),
+            label=f"AI News Analysis [{text}]",
+        )
+        return
 
     if nav == "main":
         action = get_main_menu_action(text)

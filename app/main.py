@@ -31,6 +31,7 @@ from app.outcomes import update_outcome_prices
 from app.signal_engine import process_unprocessed_news
 from app.telegram_bot import send_signals_to_telegram, send_news_digest, send_telegram_message
 from app.telegram_handlers import start_bot_in_background, stop_bot
+from app.calendar_engine import archive_calendar_events, backfill_last_week_events
 
 configure_logging(settings)
 
@@ -123,6 +124,26 @@ async def lifespan(app: FastAPI):
 
     init_db()
 
+    # One-time backfill of last week's calendar events to populate ~2 weeks of history
+    if settings.CALENDAR_ARCHIVE_ENABLED:
+        try:
+            db_gen = get_db()
+            db: Session = next(db_gen)
+            try:
+                from app.calendar_engine import backfill_last_week_events
+                backfilled = backfill_last_week_events(db, min_importance="high")
+                if backfilled > 0:
+                    logger.info(f"Initial calendar backfill completed: {backfilled} events from last week")
+                else:
+                    logger.info("Initial calendar backfill: no new events to add (already up to date)")
+            except Exception as exc:
+                logger.warning(f"Initial calendar backfill failed: {exc}")
+            finally:
+                db.close()
+                db_gen.close()
+        except Exception as exc:
+            logger.warning(f"Failed to initialize calendar backfill: {exc}")
+
     if not settings.ADMIN_API_KEY:
         logger.warning(
             "ADMIN_API_KEY не задан — POST /run-now открыт без ключа "
@@ -176,6 +197,34 @@ async def lifespan(app: FastAPI):
         )
         outcome_scheduler.start()
         logger.info("Outcome tracking включён: обновление цен каждые 30 минут")
+
+    # Calendar archive scheduler - accumulates economic events for long-lookback analysis
+    calendar_scheduler = None
+    if settings.CALENDAR_ARCHIVE_ENABLED:
+        def _archive_calendar_job():
+            """Archive calendar events to EconomicEvent table."""
+            db_gen = get_db()
+            db: Session = next(db_gen)
+            try:
+                from app.calendar_engine import archive_calendar_events
+                updated = archive_calendar_events(db, min_importance="high")
+                logger.info(f"Calendar archive job completed: {updated} events archived")
+            except Exception as exc:
+                logger.exception("Calendar archive job failed: %s", exc)
+            finally:
+                db.close()
+                db_gen.close()
+
+        calendar_scheduler = BackgroundScheduler()
+        calendar_scheduler.add_job(
+            _archive_calendar_job,
+            "interval",
+            minutes=20,  # Match the calendar cache TTL
+            id="calendar-archive",
+            replace_existing=True,
+        )
+        calendar_scheduler.start()
+        logger.info("Calendar archive включён: архивация событий каждые 20 минут")
 
     yield
 

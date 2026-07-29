@@ -7,11 +7,12 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import News, Outcome, Signal, NewsAssetProcessing, GoldNewsCache
+from app.models import News, Outcome, Signal, NewsAssetProcessing, GoldNewsCache, EconomicEvent
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +22,57 @@ def _utc_now() -> datetime:
 
 
 def cleanup_expired_data(db: Session) -> dict[str, int]:
+    """
+    Severity-aware news retention policy:
+
+    - CRITICAL news (classified in GoldNewsCache.severity == "CRITICAL")
+      are kept for NEWS_RETENTION_DAYS_CRITICAL days (default 90).
+    - Non-CRITICAL classified news (severity HIGH, MEDIUM, etc.)
+      are kept for NEWS_RETENTION_DAYS_NON_CRITICAL days (default 3).
+    - Unclassified news (no GoldNewsCache record at all) are kept for
+      NEWS_RETENTION_DAYS days (default 30) as a safety net — they must
+      not be deleted before the lazy classifier has had a chance to run.
+    """
     if not settings.CLEANUP_ENABLED:
         return {"news_removed": 0, "outcomes_removed": 0, "cache_files_removed": 0, "temp_files_removed": 0}
 
-    cutoff_news = _utc_now() - timedelta(days=settings.NEWS_RETENTION_DAYS)
+    cutoff_critical = _utc_now() - timedelta(days=settings.NEWS_RETENTION_DAYS_CRITICAL)
+    cutoff_non_critical = _utc_now() - timedelta(days=settings.NEWS_RETENTION_DAYS_NON_CRITICAL)
+    cutoff_unclassified = _utc_now() - timedelta(days=settings.NEWS_RETENTION_DAYS)
     cutoff_outcomes = _utc_now() - timedelta(days=settings.OUTCOME_RETENTION_DAYS)
+    cutoff_economic_events = _utc_now() - timedelta(days=settings.ECONOMIC_EVENT_RETENTION_DAYS)
 
-    news_to_remove = db.query(News).filter(News.fetched_at < cutoff_news).all()
+    # Build a subquery of classified news IDs with their severity
+    classified_ids_subq = (
+        db.query(GoldNewsCache.news_id, GoldNewsCache.severity).subquery()
+    )
+
+    news_to_remove = (
+        db.query(News)
+        .outerjoin(classified_ids_subq, News.id == classified_ids_subq.c.news_id)
+        .filter(
+            or_(
+                # Classified as CRITICAL — long retention
+                and_(
+                    classified_ids_subq.c.severity == "CRITICAL",
+                    News.fetched_at < cutoff_critical,
+                ),
+                # Classified, but NOT CRITICAL — short retention
+                and_(
+                    classified_ids_subq.c.severity.isnot(None),
+                    classified_ids_subq.c.severity != "CRITICAL",
+                    News.fetched_at < cutoff_non_critical,
+                ),
+                # Not classified at all — absolute ceiling (safety net)
+                and_(
+                    classified_ids_subq.c.severity.is_(None),
+                    News.fetched_at < cutoff_unclassified,
+                ),
+            )
+        )
+        .all()
+    )
+
     outcomes_to_remove = db.query(Outcome).filter(Outcome.checked_at < cutoff_outcomes).all()
 
     removed_news = len(news_to_remove)
@@ -45,6 +90,14 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
 
     for news_item in news_to_remove:
         db.delete(news_item)
+
+    # Clean up old economic events (keep for 180 days by default)
+    economic_events_to_remove = db.query(EconomicEvent).filter(
+        EconomicEvent.fetched_at < cutoff_economic_events
+    ).all()
+    removed_economic_events = len(economic_events_to_remove)
+    for event in economic_events_to_remove:
+        db.delete(event)
 
     try:
         db.commit()
@@ -86,6 +139,7 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
     return {
         "news_removed": removed_news,
         "outcomes_removed": removed_outcomes,
+        "economic_events_removed": removed_economic_events,
         "cache_files_removed": cache_files_removed,
         "temp_files_removed": temp_files_removed,
     }

@@ -67,6 +67,25 @@ class GoldNewsCache(Base):
     news = relationship("News")
 
 
+class EconomicEvent(Base):
+    """Archived economic-calendar events (ForexFactory), accumulated over time
+    because the free feed only exposes ~this week + last week — long lookback
+    periods (15d/30d) rely on what this bot has stored itself."""
+    __tablename__ = "economic_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_date = Column(DateTime, index=True)  # UTC instant of the event
+    currency = Column(String(10), index=True)
+    country_ru = Column(String(100))
+    title = Column(Text)
+    importance = Column(String(20))  # "High" / "Medium"
+    forecast = Column(String(100), nullable=True)
+    previous = Column(String(100), nullable=True)
+    actual = Column(String(100), nullable=True)
+    fetched_at = Column(DateTime, default=_utc_now)
+    dedup_key = Column(String(255), unique=True, index=True)
+
+
 class Signal(Base):
     __tablename__ = "signals"
 

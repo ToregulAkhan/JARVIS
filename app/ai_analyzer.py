@@ -21,6 +21,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime
 from typing import Any
 
 from openai import OpenAI
@@ -44,6 +45,10 @@ _MODEL_NOT_FOUND_MARKERS = (
     "invalid model",
     "no endpoints found",
 )
+# NOTE: The three free models below (llama-3.1-8b, gemini-2.0-flash-exp, mistral-7b)
+# are currently returning 404 on OpenRouter. Before removing them, verify the
+# current list of available free models at https://openrouter.ai/models?max_price=0
+# and replace with working alternatives.
 _DEFAULT_FREE_MODELS = [
     "openai/gpt-4o-mini",
     "meta-llama/llama-3.1-8b-instruct:free",
@@ -106,7 +111,14 @@ def ai_unavailable_message() -> str | None:
     )
 
 
-def _call_completion(system_prompt: str, user_content: str, *, label: str) -> str | None:
+# NOTE: max_tokens is required here — do not remove, see history of 402 errors
+def _call_completion(
+    system_prompt: str,
+    user_content: str,
+    *,
+    label: str,
+    max_tokens: int | None = None,
+) -> str | None:
     """Single point of contact with the OpenRouter completion endpoint."""
     if not settings.OPENROUTER_API_KEY:
         logger.error("OPENROUTER_API_KEY is missing")
@@ -121,14 +133,17 @@ def _call_completion(system_prompt: str, user_content: str, *, label: str) -> st
         
         for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
             try:
-                response = client.chat.completions.create(
-                    model=model_name,
-                    temperature=0.2,
-                    messages=[
+                kwargs: dict[str, Any] = {
+                    "model": model_name,
+                    "temperature": 0.2,
+                    "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_content},
                     ],
-                )
+                }
+                if max_tokens is not None:
+                    kwargs["max_tokens"] = max_tokens
+                response = client.chat.completions.create(**kwargs)
 
                 content = response.choices[0].message.content
                 if not content:
@@ -246,6 +261,7 @@ def _ensure_russian_explanations(asset: str, payload: Any, *, label: str) -> Any
         _build_russian_regeneration_prompt(asset, payload),
         json.dumps(payload, ensure_ascii=False),
         label=f"russian-regeneration / {label}",
+        max_tokens=500,
     )
     if regenerated_text is None:
         return payload
@@ -285,6 +301,7 @@ def _ensure_russian_text_fields(payload: Any, fields: list[str], *, label: str) 
         _build_russian_text_fields_regeneration_prompt(fields, payload),
         json.dumps(payload, ensure_ascii=False),
         label=f"russian-regeneration / {label}",
+        max_tokens=500,
     )
     if regenerated_text is None:
         return payload
@@ -311,7 +328,7 @@ def _translate_text_to_russian_if_english(text: str, *, label: str) -> str:
         "Preserve numeric values, ticker symbols, and standard English trading keywords such as UP, DOWN, NEUTRAL, BUY, SELL, HOLD, HIGH, MEDIUM, LOW. "
         "Return only the translated text, with no markdown, no extra explanation."
     )
-    response = _call_completion(prompt, text, label=label)
+    response = _call_completion(prompt, text, label=label, max_tokens=300)
     if response is None:
         return text
     return response.strip()
@@ -382,7 +399,7 @@ def analyze_news(title: str, asset: str) -> list[dict] | None:
         return None
 
     system_prompt = _build_system_prompt(ticker)
-    text = _call_completion(system_prompt, title, label=f"'{title}' / {ticker}")
+    text = _call_completion(system_prompt, title, label=f"'{title}' / {ticker}", max_tokens=500)
 
     if text is None:
         return None
@@ -479,9 +496,13 @@ def synthesize_asset_report(
         "news_items": news_items,
         "technical": technical or {},
     }
-    user_content = json.dumps(payload, ensure_ascii=False)
+    user_content = json.dumps(
+        payload,
+        ensure_ascii=False,
+        default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
+    )
 
-    text = _call_completion(system_prompt, user_content, label=f"report synthesis / {ticker}")
+    text = _call_completion(system_prompt, user_content, label=f"report synthesis / {ticker}", max_tokens=1200)
     if text is None:
         return None
 
@@ -498,6 +519,171 @@ def synthesize_asset_report(
         return None
 
     return data
+
+
+def _build_period_report_prompt(asset: str) -> str:
+    """Build system prompt for period news report synthesis with calendar events."""
+    ticker = normalize_ticker(asset)
+    cfg = get_asset(ticker)
+    display = cfg["name"] if cfg else ticker
+
+    return f"""You are a professional financial analyst preparing a comprehensive
+market report for {display} ({ticker}) covering a specific time period.
+
+You will receive JSON with:
+- "news_items": a list of news headlines that have ALREADY been individually
+  analyzed, each with its own AI-assessed direction, confidence, and short
+  reasoning.
+- "calendar_events": an optional list of confirmed economic calendar events
+  (with actual/forecast/previous values) that occurred during the period.
+- "technical": an optional technical snapshot.
+
+Write ONE cohesive report that synthesizes ALL of this into the voice of a
+professional analyst. Weigh the news together, note where they agree or conflict,
+and factor in the technical picture and confirmed economic data if present.
+
+IMPORTANT: Calendar events are CONFIRMED FACTS (actual values), not interpretations.
+Use them as hard data points. News items are market interpretations. Distinguish
+between these when building your analysis.
+
+Return ONLY JSON, no ```json fences, no other text, in exactly this shape:
+
+{{
+  "main_reasons": ["reason 1", "reason 2", "..."],
+  "positive_factors": ["factor 1", "factor 2", "..."],
+  "negative_factors": ["factor 1", "factor 2", "..."],
+  "general_analysis": "2-5 sentence professional synthesis",
+  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL"
+}}
+
+Rules:
+- All explanatory text must be written in fluent Russian.
+- Keep all JSON field names, ticker symbols, and English keyword values exactly as shown.
+- Do not translate ticker symbols or JSON keys.
+- main_reasons: 3-5 bullet points summarizing the key drivers.
+- positive_factors: list of bullish factors from both news and calendar data.
+- negative_factors: list of bearish factors from both news and calendar data.
+- general_analysis: 2-5 sentences combining all evidence into a coherent narrative.
+- sentiment: overall market sentiment based on the weight of evidence.
+- If calendar_events is empty, base your analysis solely on news_items and technical."""
+
+
+def synthesize_news_period_report(
+    news_items: list[dict],
+    asset: str = "XAUUSD",
+    calendar_events: list[dict] | None = None,
+) -> dict:
+    """
+    Synthesize a period-based news report combining multiple analyzed news items
+    with optional calendar events.
+
+    Parameters
+    ----------
+    news_items : list[dict]
+        List of analyzed news items with keys like title, direction, confidence, reasoning.
+    asset : str
+        Asset ticker (default "XAUUSD").
+    calendar_events : list[dict] | None
+        Optional list of economic calendar events with keys like date, currency, event,
+        importance, forecast, previous, actual.
+
+    Returns
+    -------
+    dict
+        Report with keys: main_reasons, positive_factors, negative_factors,
+        general_analysis, sentiment. Falls back to non-AI aggregation if AI unavailable.
+    """
+    ticker = normalize_ticker(asset)
+    system_prompt = _build_period_report_prompt(ticker)
+
+    payload = {
+        "asset": ticker,
+        "news_items": news_items,
+        "calendar_events": calendar_events or [],
+    }
+    user_content = json.dumps(
+        payload,
+        ensure_ascii=False,
+        default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
+    )
+
+    text = _call_completion(system_prompt, user_content, label=f"period report synthesis / {ticker}", max_tokens=1200)
+    if text is None:
+        # Fallback to non-AI aggregation
+        return _aggregate_period_report_fallback(news_items)
+
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
+        return _aggregate_period_report_fallback(news_items)
+
+    if not isinstance(data, dict):
+        logger.warning(f"AI period synthesis returned non-dict for {ticker}: {data!r}")
+        return _aggregate_period_report_fallback(news_items)
+
+    # Ensure required fields exist
+    result = {
+        "main_reasons": data.get("main_reasons", []),
+        "positive_factors": data.get("positive_factors", []),
+        "negative_factors": data.get("negative_factors", []),
+        "general_analysis": data.get("general_analysis", ""),
+        "sentiment": data.get("sentiment", "NEUTRAL"),
+    }
+
+    # Validate sentiment
+    if result["sentiment"] not in {"BULLISH", "BEARISH", "NEUTRAL"}:
+        result["sentiment"] = "NEUTRAL"
+
+    return result
+
+
+def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
+    """Non-AI fallback for period report synthesis.
+
+    news_items only carries title/translated_title/source/link/severity/published_at
+    (see async_generate_news_period_report) — there is no per-item direction/confidence/
+    reasoning here, that only exists in the separate per-headline analyze_news() pipeline.
+    Without AI we cannot honestly determine bullish/bearish — this fallback just gives
+    a plain, severity-ordered list of what was found, and always reports NEUTRAL sentiment
+    rather than guessing.
+    """
+    if not news_items:
+        return {
+            "main_reasons": ["Нет данных для анализа"],
+            "positive_factors": [],
+            "negative_factors": [],
+            "general_analysis": "За указанный период не найдено значимых новостей.",
+            "sentiment": "NEUTRAL",
+        }
+
+    severity_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
+    ordered = sorted(
+        news_items,
+        key=lambda n: (severity_order.get(str(n.get("severity") or "HIGH").upper(), 3), n.get("published_at") or ""),
+    )
+
+    reasons = []
+    for item in ordered[:5]:
+        title = item.get("translated_title") or item.get("title", "")
+        if title:
+            reasons.append(title)
+
+    critical_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "CRITICAL")
+    high_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "HIGH")
+    medium_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "MEDIUM")
+
+    return {
+        "main_reasons": reasons,
+        "positive_factors": [],
+        "negative_factors": [],
+        "general_analysis": (
+            f"AI-синтез временно недоступен, показан базовый список без оценки влияния на курс. "
+            f"Всего новостей за период: {len(news_items)} "
+            f"(критичных: {critical_count}, важных: {high_count}, средних: {medium_count})."
+        ),
+        "sentiment": "NEUTRAL",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -652,7 +838,7 @@ def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
         "The summary must be written in fluent Russian. No extra fields, no markdown, no explanation."
     )
     user_content = json.dumps(payload, ensure_ascii=False)
-    text = _call_completion(system_prompt, user_content, label="market_history pattern signature")
+    text = _call_completion(system_prompt, user_content, label="market_history pattern signature", max_tokens=500)
     if text is None:
         return None
 
@@ -708,7 +894,7 @@ def rank_similar_market_situations(
     }
     user_content = json.dumps(user_payload, ensure_ascii=False)
 
-    text = _call_completion(system_prompt, user_content, label="market_history rank candidates")
+    text = _call_completion(system_prompt, user_content, label="market_history rank candidates", max_tokens=800)
     if text is None:
         return None
 
@@ -772,3 +958,114 @@ def analyze_chart_screenshot(image_bytes: bytes, mime_type: str = "image/jpeg") 
         return None
 
     return data
+
+
+# ---------------------------------------------------------------------------
+# Gold news classification (relevance + severity + translation)
+# ---------------------------------------------------------------------------
+# This function was originally in telegram_handlers.py but was moved here
+# to avoid circular imports (async_helpers needs it, telegram_handlers imports async_helpers).
+
+_GOLD_NEWS_ENGLISH_KEYWORDS = [
+    "Fed", "FOMC", "Federal Reserve", "Powell",
+    "CPI", "inflation", "NFP", "non-farm payrolls",
+    "ECB", "BOJ", "BOE", "SNB", "central bank",
+    "USD", "EUR", "GBP", "JPY", "CHF",
+    "gold", "XAUUSD", "bullion", "precious metals",
+    "rate decision", "interest rate", "monetary policy",
+    "Treasury", "bond yield", "10-year",
+    "GDP", "recession", "economic slowdown",
+    "safe haven", "geopolitical", "war", "conflict",
+    "sanctions", "trade war", "tariff",
+]
+
+_GOLD_NEWS_SOURCE_COUNTRY = {
+    "reuters": "🇺🇸",
+    "forexlive": "🇺🇸",
+    "cointelegraph": "🇺🇸",
+    "bloomberg": "🇺🇸",
+    "cnbc": "🇺🇸",
+    "marketwatch": "🇺🇸",
+    "financial times": "🇬🇧",
+    "ft": "🇬🇧",
+    "bbc": "🇬🇧",
+    "wsj": "🇺🇸",
+    "zero hedge": "🇺🇸",
+    "dailyfx": "🇺🇸",
+    "fxstreet": "🇪🇸",
+}
+
+_AI_COMBINED_PROMPT = (
+    "You are filtering financial news for a Gold (XAUUSD) trading terminal. "
+    "Given this headline: '{title}' — determine whether it has a DIRECT, "
+    "MATERIAL impact on Gold/XAUUSD price specifically (not just because it "
+    "mentions USD, EUR, GBP, or a generic macro topic — the news must actually "
+    "matter for Gold). If relevant_to_gold is true, also classify the severity "
+    "of this news for Gold trading as either \"CRITICAL\" (major, market-moving "
+    "event — e.g. central bank rate decisions, war/conflict escalation, major "
+    "CPI/NFP surprises, extreme volatility triggers) or \"HIGH\" (clearly "
+    "relevant and worth knowing, but not an extreme market mover — e.g. routine "
+    "data releases in line with expectations, minor central bank commentary, "
+    "moderate technical levels). Only these two values are allowed for severity "
+    "when relevant_to_gold is true. Then translate the headline into natural Russian. Keep "
+    "these terms unchanged in the translation: "
+    f"{', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}. "
+    "Respond with ONLY this JSON, no other text: "
+    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH", "translated_title": "..."}}. '
+    "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
+)
+
+
+def _process_gold_news_item(title: str) -> dict:
+    """
+    Send ONE request to the AI asking for relevance-to-gold, severity, and
+    translation in a single JSON response.  Reuses the existing
+    _call_completion helper from app/ai_analyzer.py.
+    
+    Returns {"relevant_to_gold": bool, "severity": str, "translated_title": str}
+    On failure / invalid JSON — returns relevance False, severity HIGH, and no title.
+    (fail closed — exclude the item from display entirely).
+    """
+    if not title:
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    prompt = _AI_COMBINED_PROMPT.format(title=title)
+    reply = _call_completion(prompt, title, label="gold_news_relevance_translate", max_tokens=500)
+
+    if reply is None:
+        logger.warning(f"AI call failed for Gold news item: {title[:60]!r} — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    try:
+        data = json.loads(reply)
+    except json.JSONDecodeError:
+        logger.warning(f"AI returned invalid JSON for Gold news: {reply[:120]!r} — attempt 1 failed, retrying")
+        reply2 = _call_completion(prompt, title, label="gold_news_relevance_translate", max_tokens=500)
+        if reply2 is None:
+            logger.warning(f"AI call failed for Gold news item on retry: {title[:60]!r} — excluding after 2 failed attempts")
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        try:
+            data = json.loads(reply2)
+        except json.JSONDecodeError:
+            logger.warning(f"AI returned invalid JSON for Gold news on retry: {reply2[:120]!r} — excluding after 2 failed attempts")
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        reply = reply2
+
+    relevant = data.get("relevant_to_gold", False)
+    severity = data.get("severity")
+    translated = data.get("translated_title")
+    if not isinstance(relevant, bool):
+        logger.warning(f"AI returned non-bool relevant_to_gold={relevant!r} — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if not translated or not isinstance(translated, str):
+        logger.warning(f"AI returned missing/invalid translated_title — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if severity not in {"CRITICAL", "HIGH"}:
+        logger.warning(f"AI returned missing/invalid severity={severity!r} — defaulting to HIGH")
+        severity = "HIGH"
+
+    return {
+        "relevant_to_gold": relevant,
+        "severity": severity,
+        "translated_title": translated.strip(),
+    }

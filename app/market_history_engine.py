@@ -157,3 +157,32 @@ def get_trading_pattern_stats(db: Session, tags: list[str]) -> dict:
         "losses": losses,
         "win_rate_pct": win_rate_pct,
     }
+
+
+def get_overall_pattern_stats_summary(db: Session, top_n: int = 5) -> list[dict]:
+    """Return win-rate stats for the most common pattern tags across all
+    ScreenshotAnalysis records — a lightweight, always-available summary
+    for AI JARVIS context (not tied to any specific query)."""
+    from collections import Counter
+
+    all_analyses = db.query(ScreenshotAnalysis).filter(ScreenshotAnalysis.pattern_tags.isnot(None)).all()
+    tag_counter: Counter[str] = Counter()
+    for analysis in all_analyses:
+        try:
+            tags = json.loads(analysis.pattern_tags or "[]")
+        except json.JSONDecodeError:
+            continue
+        if isinstance(tags, list):
+            tag_counter.update(t for t in tags if isinstance(t, str))
+
+    top_tags = [tag for tag, _ in tag_counter.most_common(top_n)]
+    summary: list[dict] = []
+    for tag in top_tags:
+        stats = get_trading_pattern_stats(db, [tag])
+        if stats.get("total", 0) > 0:
+            summary.append({
+                "tag": tag,
+                "total": stats["total"],
+                "win_rate": stats.get("win_rate_pct"),
+            })
+    return summary

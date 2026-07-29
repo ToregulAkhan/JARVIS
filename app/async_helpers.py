@@ -26,14 +26,19 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, TypeVar
 
 import feedparser
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.ai_analyzer import analyze_news, synthesize_asset_report
+from app.ai_analyzer import (
+    analyze_news,
+    synthesize_asset_report,
+    synthesize_news_period_report,
+)
+from app.telegram_handlers import _process_gold_news_item as classify_gold_news_item
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
 from app.config import settings
 from app.models import News, Signal
@@ -245,6 +250,68 @@ async def async_portfolio_summary(db, asset: str = "XAUUSD") -> dict:
 # report rather than an error.
 
 
+def select_news_for_period(items: list[dict], hours: int) -> list[dict]:
+    """Select the most relevant Gold news items for a given time window."""
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+
+    def _normalize_item(item):
+        published_at = getattr(item, "published_at", None)
+        if published_at is None and isinstance(item, dict):
+            published_at = item.get("published_at")
+        if published_at is None:
+            return None
+        if published_at.tzinfo is not None:
+            published_at = published_at.replace(tzinfo=None)
+
+        relevant_to_gold = getattr(item, "relevant_to_gold", True)
+        if relevant_to_gold is None and isinstance(item, dict):
+            relevant_to_gold = item.get("relevant_to_gold", True)
+        if not relevant_to_gold:
+            return None
+
+        severity = getattr(item, "severity", "HIGH")
+        if severity is None and isinstance(item, dict):
+            severity = item.get("severity", "HIGH")
+        severity = severity or "HIGH"
+        if severity not in {"CRITICAL", "HIGH", "MEDIUM"}:
+            severity = "HIGH"
+        if severity == "LOW":
+            return None
+        return published_at, severity, item
+
+    normalized = [entry for entry in (_normalize_item(item) for item in items) if entry is not None]
+    if not normalized:
+        return []
+
+    within_window = [
+        (published_at, severity, item)
+        for published_at, severity, item in normalized
+        if published_at >= cutoff
+    ]
+
+    if hours <= 24:
+        # 24 часа: HIGH + MEDIUM (CRITICAL тоже оставляем — они всегда важны)
+        pool = [entry for entry in within_window if entry[1] in {"HIGH", "MEDIUM", "CRITICAL"}]
+        if not pool:
+            pool = [entry for entry in normalized if entry[1] in {"HIGH", "MEDIUM", "CRITICAL"}]
+        pool.sort(key=lambda entry: entry[0], reverse=True)
+        return [item for _, _, item in pool]
+
+    critical = [entry for entry in within_window if entry[1] == "CRITICAL"]
+    if not critical:
+        critical = [entry for entry in normalized if entry[1] == "CRITICAL"]
+    if critical:
+        critical.sort(key=lambda entry: entry[0], reverse=True)
+        return [item for _, _, item in critical]
+
+    # Нет ни одной CRITICAL — fallback на HIGH, чтобы не возвращать пусто
+    high = [entry for entry in within_window if entry[1] == "HIGH"]
+    if not high:
+        high = [entry for entry in normalized if entry[1] == "HIGH"]
+    high.sort(key=lambda entry: entry[0], reverse=True)
+    return [item for _, _, item in high]
+
+
 def _aggregate_fallback(items: list[dict]) -> dict:
     """Used only if the AI synthesis call fails. Confidence-weighted vote
     across the individually-analyzed news items."""
@@ -334,6 +401,124 @@ def _finalize_report(
         "news_count": len(items),
         "generated_at": _utc_now(),
         "ai_synthesized": synthesis is not None,
+    }
+
+
+async def async_generate_news_period_report(db: Session, hours: int = 24) -> dict:
+    """Generate a single Gold-news summary for a selected period."""
+    try:
+        await async_fetch_all_feeds(db)
+    except Exception as exc:
+        logger.warning("async_generate_news_period_report feed fetch failed: %s", exc)
+
+    # Period-dependent query limit: longer periods need more candidates so that
+    # select_news_for_period (which filters by severity) doesn't degenerate into
+    # the same top-80 set regardless of window.  At ~60 news/day, 30 days would
+    # be ~1800 candidates; we cap at 900 to avoid overloading the AI classifier
+    # while still giving the severity filter enough material to work with.
+    _PERIOD_QUERY_LIMITS: dict[int, int] = {
+        24: 100,
+        120: 300,
+        360: 600,
+        720: 900,
+    }
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+    query = db.query(News).filter(News.published_at >= cutoff).order_by(News.published_at.desc())
+    limit = _PERIOD_QUERY_LIMITS.get(hours, 300)
+    if hasattr(query, "limit"):
+        query = query.limit(limit)
+    news_items = query.all()
+
+    if not news_items:
+        return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    # Local import to avoid a circular dependency: telegram_handlers imports async_helpers.
+    from app.telegram_handlers import _check_gold_cache, _save_gold_cache
+
+    classified: list[dict] = []
+    for item in news_items:
+        cached = _check_gold_cache(db, item.id)
+        if cached is not None:
+            if cached.relevant_to_gold and cached.translated_title:
+                logger.info("reused cached classification for news_id=%s", item.id)
+                classified.append(
+                    {
+                        "title": item.title,
+                        "translated_title": cached.translated_title,
+                        "source": item.source,
+                        "link": item.link,
+                        "severity": cached.severity or "HIGH",
+                        "published_at": item.published_at,
+                    }
+                )
+            continue
+
+        result = classify_gold_news_item(item.title or "")
+        if result.get("translated_title") is not None:
+            _save_gold_cache(
+                db,
+                item.id,
+                result.get("relevant_to_gold", False),
+                result.get("severity") or "HIGH",
+                result.get("translated_title"),
+            )
+        if not result.get("relevant_to_gold"):
+            continue
+        classified.append(
+            {
+                "title": item.title,
+                "translated_title": result.get("translated_title") or item.title,
+                "source": item.source,
+                "link": item.link,
+                "severity": result.get("severity") or "HIGH",
+                "published_at": item.published_at,
+            }
+        )
+
+    if not classified:
+        return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    selected = select_news_for_period(classified, hours)
+    if not selected:
+        return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    # For long periods (15d/30d), also fetch calendar events from the archive
+    calendar_events = None
+    if hours >= 360:  # 15 days or more
+        try:
+            from app.models import EconomicEvent
+            from datetime import datetime as dt_datetime
+            
+            # Fetch calendar events for the same period
+            calendar_query = db.query(EconomicEvent).filter(
+                EconomicEvent.event_date >= cutoff
+            ).order_by(EconomicEvent.event_date.desc())
+            
+            calendar_items = calendar_query.all()
+            
+            if calendar_items:
+                calendar_events = []
+                for event in calendar_items:
+                    calendar_events.append({
+                        "date": event.event_date.isoformat() if event.event_date else "",
+                        "currency": event.currency,
+                        "country": event.country_ru,
+                        "event": event.title,
+                        "importance": event.importance,
+                        "forecast": event.forecast or "",
+                        "previous": event.previous or "",
+                        "actual": event.actual or "",
+                    })
+                logger.info(f"Added {len(calendar_events)} calendar events to period report")
+        except Exception as exc:
+            logger.warning(f"Failed to fetch calendar events for period report: {exc}")
+
+    report = synthesize_news_period_report(selected, asset="XAUUSD", calendar_events=calendar_events)
+    return {
+        "empty": False,
+        "report": report,
+        "selected_count": len(selected),
+        "selected_news": selected,
     }
 
 

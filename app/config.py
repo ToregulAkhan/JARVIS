@@ -94,7 +94,10 @@ class Settings:
     CLEANUP_ENABLED: bool = os.getenv("CLEANUP_ENABLED", "true").lower() == "true"
     CLEANUP_INTERVAL_HOURS: int = int(os.getenv("CLEANUP_INTERVAL_HOURS", "24"))
     NEWS_RETENTION_DAYS: int = int(os.getenv("NEWS_RETENTION_DAYS", "30"))
+    NEWS_RETENTION_DAYS_CRITICAL: int = int(os.getenv("NEWS_RETENTION_DAYS_CRITICAL", "90"))
+    NEWS_RETENTION_DAYS_NON_CRITICAL: int = int(os.getenv("NEWS_RETENTION_DAYS_NON_CRITICAL", "3"))
     OUTCOME_RETENTION_DAYS: int = int(os.getenv("OUTCOME_RETENTION_DAYS", "90"))
+    ECONOMIC_EVENT_RETENTION_DAYS: int = int(os.getenv("ECONOMIC_EVENT_RETENTION_DAYS", "180"))
 
     # ---------------- File storage ----------------
 
@@ -111,6 +114,12 @@ class Settings:
 
     OUTCOME_TRACKING_ENABLED: bool = (
         os.getenv("OUTCOME_TRACKING_ENABLED", "true").lower() == "true"
+    )
+
+    # ---------------- Calendar Archive ----------------
+
+    CALENDAR_ARCHIVE_ENABLED: bool = (
+        os.getenv("CALENDAR_ARCHIVE_ENABLED", "true").lower() == "true"
     )
 
     # ---------------- User timezone ----------------
