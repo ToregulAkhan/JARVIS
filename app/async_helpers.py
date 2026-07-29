@@ -227,14 +227,15 @@ async def async_portfolio_summary(db, asset: str = "XAUUSD") -> dict:
 
     Returns
     -------
-    dict with keys "portfolio" and "mentor".
+    dict with keys "portfolio", "balance", and "mentor".
     """
-    from app.portfolio_engine import get_portfolio_stats
+    from app.portfolio_engine import get_balance_stats, get_portfolio_stats
     from app.mentor_engine import get_discipline_check
 
     portfolio = await run_blocking(get_portfolio_stats, db, asset, 30)
+    balance = await run_blocking(get_balance_stats, db, asset)
     mentor = await run_blocking(get_discipline_check, db, asset)
-    return {"portfolio": portfolio, "mentor": mentor}
+    return {"portfolio": portfolio, "balance": balance, "mentor": mentor}
 
 
 # ---------------------------------------------------------------------------

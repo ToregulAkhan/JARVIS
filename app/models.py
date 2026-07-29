@@ -173,6 +173,18 @@ class ScreenshotAnalysis(Base):
     trade = relationship("Trade", back_populates="screenshot_analysis", uselist=False)
 
 
+class BalanceTransaction(Base):
+    """Ручное пополнение или снятие средств с торгового счёта."""
+    __tablename__ = "balance_transactions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    asset = Column(String(50), index=True, nullable=True)  # "XAUUSD" — счёт привязан к активу, как и Trade
+    type = Column(String(10))          # "DEPOSIT" или "WITHDRAWAL"
+    amount = Column(Float)             # всегда положительное число, знак определяется полем type
+    note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
 # --- Engine и сессия ---
 engine = create_engine(
     settings.DATABASE_URL,
