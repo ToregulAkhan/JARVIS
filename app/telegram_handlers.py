@@ -203,8 +203,7 @@ def build_gold_dashboard_keyboard() -> ReplyKeyboardMarkup:
             [BTN_JARVIS_HOME],
             [BTN_AI_ANALYSIS, BTN_AI_JARVIS],
             [BTN_MARKET_ANALYSIS,BTN_ECONOMIC_CALENDAR],
-            [BTN_PORTFOLIO, BTN_TRADES],
-            [BTN_MARKET_OVERVIEW]
+            [BTN_PORTFOLIO, BTN_TRADES]
         ],
         resize_keyboard=True,
     )
@@ -1786,7 +1785,7 @@ async def show_news_placeholder(
 async def show_market_analysis_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
-    """Build and send the deep-dive Market Analysis for XAUUSD (text only)."""
+    """Build and send the deep-dive Market Analysis for XAUUSD."""
     status_msg = await update.message.reply_text("⏳ Провожу глубокий анализ рынка...")
 
     try:
@@ -1798,6 +1797,17 @@ async def show_market_analysis_handler(
         except Exception:
             await _safe_delete_message(status_msg)
             await update.message.reply_text(text, parse_mode="HTML")
+
+        image_bytes = await run_blocking(generate_overview_chart, asset)
+        caption = (
+            f"📈 <b>Market Analysis — {analysis['emoji']} {analysis['name']} ({analysis['asset']})</b>\n"
+            f"Price: <b>{analysis['price']:.2f}</b>"
+        )
+        await update.message.reply_photo(
+            photo=BytesIO(image_bytes),
+            caption=caption,
+            parse_mode="HTML",
+        )
 
     except asyncio.CancelledError:
         logger.info("show_market_analysis_handler cancelled")
