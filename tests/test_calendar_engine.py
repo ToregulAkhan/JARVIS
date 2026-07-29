@@ -9,7 +9,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from app.calendar_engine import get_today_events, _to_local_time, _CALENDAR_CACHE_TTL
+from app.calendar_engine import (
+    get_today_events,
+    _to_local_time,
+    _CALENDAR_CACHE_TTL,
+    explain_gold_impact,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -304,3 +309,132 @@ class TestTimezoneFiltering:
                 mock_get.return_value = _make_response(event_data)
                 results = get_today_events(offset_hours=5)
                 assert len(results) == 1, "Cross-midnight event should be included"
+
+
+# ---------------------------------------------------------------------------
+# Gold impact explanation tests (explain_gold_impact)
+# ---------------------------------------------------------------------------
+
+
+class TestExplainGoldImpact:
+    """Tests for the static, rule-based explain_gold_impact() function."""
+
+    def test_federal_funds_rate_usd_returns_explanation(self):
+        result = explain_gold_impact("Federal Funds Rate", "USD")
+        assert result is not None
+        assert "ставк" in result.lower()
+
+    def test_non_farm_payrolls_usd_returns_explanation(self):
+        result = explain_gold_impact("Non-Farm Payrolls", "USD")
+        assert result is not None
+        assert "занят" in result.lower()
+
+    def test_non_farm_payrolls_with_hyphen_variant(self):
+        """Both 'Non-Farm' and 'Non Farm' spellings should match."""
+        result1 = explain_gold_impact("Non-Farm Payrolls", "USD")
+        result2 = explain_gold_impact("Non Farm Payrolls", "USD")
+        assert result1 is not None
+        assert result2 is not None
+
+    def test_cpi_usd_returns_explanation(self):
+        result = explain_gold_impact("Core CPI m/m", "USD")
+        assert result is not None
+        assert "инфляц" in result.lower()
+
+    def test_fomc_usd_returns_explanation(self):
+        result = explain_gold_impact("FOMC Statement", "USD")
+        assert result is not None
+        assert "фрс" in result.lower()
+
+    def test_gdp_usd_returns_explanation(self):
+        result = explain_gold_impact("Advance GDP", "USD")
+        assert result is not None
+        assert "ввп" in result.lower()
+
+    def test_unemployment_claims_usd_returns_explanation(self):
+        result = explain_gold_impact("Unemployment Claims", "USD")
+        assert result is not None
+        assert "безработ" in result.lower()
+
+    def test_pce_price_index_usd_returns_explanation(self):
+        result = explain_gold_impact("Core PCE Price Index m/m", "USD")
+        assert result is not None
+        assert "инфляц" in result.lower()
+
+    def test_retail_sales_usd_returns_explanation(self):
+        result = explain_gold_impact("Core Retail Sales m/m", "USD")
+        assert result is not None
+        assert "розничн" in result.lower()
+
+    def test_ism_manufacturing_usd_returns_explanation(self):
+        result = explain_gold_impact("ISM Manufacturing PMI", "USD")
+        assert result is not None
+        assert "промышлен" in result.lower()
+
+    def test_ism_services_usd_returns_explanation(self):
+        result = explain_gold_impact("ISM Services PMI", "USD")
+        assert result is not None
+        assert "услуг" in result.lower()
+
+    def test_consumer_confidence_usd_returns_explanation(self):
+        result = explain_gold_impact("Consumer Confidence", "USD")
+        assert result is not None
+        assert "потребитель" in result.lower()
+
+    def test_ppi_usd_returns_explanation(self):
+        result = explain_gold_impact("Core PPI m/m", "USD")
+        assert result is not None
+        assert "производител" in result.lower()
+
+    def test_trimmed_mean_cpi_aud_returns_explanation(self):
+        result = explain_gold_impact("Trimmed Mean CPI q/q", "AUD")
+        assert result is not None
+        assert "австрали" in result.lower()
+
+    def test_irrelevant_event_returns_none(self):
+        """A small regional index not in the rules should return None."""
+        result = explain_gold_impact("ECB Economic Bulletin", "EUR")
+        assert result is None
+
+    def test_non_usd_currency_for_usd_rule_returns_none(self):
+        """CPI is USD-only — a CPI event tagged EUR should not match."""
+        result = explain_gold_impact("French Flash CPI m/m", "EUR")
+        assert result is None
+
+    def test_empty_title_returns_none(self):
+        assert explain_gold_impact("", "USD") is None
+
+    def test_none_title_returns_none(self):
+        assert explain_gold_impact(None, "USD") is None
+
+    def test_empty_currency_returns_none(self):
+        """No currency → no match even if keyword matches."""
+        assert explain_gold_impact("CPI", "") is None
+
+    def test_case_insensitive_matching(self):
+        """Keyword matching should be case-insensitive."""
+        result = explain_gold_impact("FEDERAL FUNDS RATE", "USD")
+        assert result is not None
+        result_lower = explain_gold_impact("federal funds rate", "usd")
+        assert result_lower is not None
+
+    def test_specific_pattern_before_general(self):
+        """'FOMC Statement' should match the specific rule, not the generic 'fomc' rule."""
+        result = explain_gold_impact("FOMC Statement", "USD")
+        assert result is not None
+        # The specific FOMC Statement rule mentions "Заявление"
+        assert "заявление" in result.lower()
+
+    def test_fomc_press_conference_specific(self):
+        """'FOMC Press Conference' should match its specific rule."""
+        result = explain_gold_impact("FOMC Press Conference", "USD")
+        assert result is not None
+        assert "пресс-конференц" in result.lower()
+
+    def test_generic_fomc_fallback(self):
+        """A title with 'FOMC' but not matching a more specific rule should
+        fall back to the generic 'fomc' rule."""
+        result = explain_gold_impact("FOMC Minutes", "USD")
+        assert result is not None
+        # The generic FOMC rule mentions "Решения и комментарии"
+        assert "решения" in result.lower()

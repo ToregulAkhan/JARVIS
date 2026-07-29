@@ -83,6 +83,119 @@ def _country_name_ru(currency: str, title: str) -> str:
     return CURRENCY_TO_COUNTRY_RU.get(currency, currency)
 
 
+# ---------------------------------------------------------------------------
+# Gold (XAUUSD) impact explanations
+# ---------------------------------------------------------------------------
+# Static, rule-based mapping from event-title keywords to a short Russian
+# explanation of how that macro event tends to affect gold. Purely keyword
+# driven — no AI call, no network. The first matching rule wins, so more
+# specific patterns must come before more general ones (e.g. "Non-Farm"
+# before "Employment"). Events that don't match any rule simply get no
+# explanation line (we never print "не влияет").
+_GOLD_IMPACT_RULES: list[tuple[str, set[str], str]] = [
+    (
+        "non-farm payrolls",
+        {"USD"},
+        "Сильные данные по занятости укрепляют доллар и снижают ожидания смягчения ФРС — обычно давит на золото; слабые данные — поддерживают золото.",
+    ),
+    (
+        "non farm payrolls",
+        {"USD"},
+        "Сильные данные по занятости укрепляют доллар и снижают ожидания смягчения ФРС — обычно давит на золото; слабые данные — поддерживают золото.",
+    ),
+    (
+        "unemployment claims",
+        {"USD"},
+        "Рост заявок на пособие по безработице сигнализирует об ослаблении экономики США и повышает ожидания снижения ставки — обычно поддерживает золото.",
+    ),
+    (
+        "unemployment rate",
+        {"USD"},
+        "Рост безработицы повышает ожидания смягчения политики ФРС — обычно поддерживает золото; снижение безработицы — давит на золото.",
+    ),
+    (
+        "cpi",
+        {"USD"},
+        "Инфляционные данные напрямую влияют на ожидания по ставке ФРС: высокая инфляция повышает шансы ужесточения (давит на золото), низкая — наоборот поддерживает золото как защиту от инфляции.",
+    ),
+    (
+        "pce price index",
+        {"USD"},
+        "Ключевой инфляционный индикатор для ФРС — так же, как CPI, сильно двигает ожидания по ставке и, соответственно, золото.",
+    ),
+    (
+        "ppi",
+        {"USD"},
+        "Индекс цен производителей — опережающий индикатор потребительской инфляции, влияет на ожидания по ставке ФРС и, соответственно, на золото.",
+    ),
+    (
+        "federal funds rate",
+        {"USD"},
+        "Решение по ставке — один из главных драйверов золота: повышение ставки укрепляет доллар и повышает доходность облигаций (давит на золото вниз), снижение — поддерживает золото.",
+    ),
+    (
+        "fomc statement",
+        {"USD"},
+        "Заявление ФРС задаёт тон по будущей денежно-кредитной политике — рынок золота реагирует на сигналы о будущих ставках сильнее, чем на само текущее решение.",
+    ),
+    (
+        "fomc press conference",
+        {"USD"},
+        "На пресс-конференции председатель ФРС даёт сигналы о будущей политике — часто вызывает резкую волатильность по золоту сильнее, чем сам релиз ставки.",
+    ),
+    (
+        "fomc",
+        {"USD"},
+        "Решения и комментарии ФРС — один из главных факторов для золота через ожидания по ставке и курс доллара.",
+    ),
+    (
+        "gdp",
+        {"USD"},
+        "Данные по ВВП отражают силу экономики США и влияют на ожидания по ставке ФРС — сильный ВВП обычно давит на золото, слабый — поддерживает.",
+    ),
+    (
+        "retail sales",
+        {"USD"},
+        "Розничные продажи — индикатор потребительской активности в США, влияет на ожидания по ставке ФРС и курс доллара, косвенно двигает золото.",
+    ),
+    (
+        "ism manufacturing",
+        {"USD"},
+        "Индекс деловой активности в промышленности — индикатор состояния экономики США, влияет на ожидания по ставке и доллар, косвенно двигает золото.",
+    ),
+    (
+        "ism services",
+        {"USD"},
+        "Индекс деловой активности в сфере услуг — аналогично промышленному PMI, влияет на ожидания по ставке ФРС и, соответственно, на золото.",
+    ),
+    (
+        "consumer confidence",
+        {"USD"},
+        "Индекс потребительской уверенности отражает настроения в экономике США и может сдвигать ожидания по ставке ФРС, что влияет на золото.",
+    ),
+    (
+        "trimmed mean cpi",
+        {"AUD"},
+        "Базовая инфляция Австралии влияет на ожидания по ставке RBA и курс AUD — на золото влияет слабее, чем аналогичные данные по США, но всё же значимо через общий аппетит к риску и доллар.",
+    ),
+]
+
+
+def explain_gold_impact(event_title: str, currency: str) -> str | None:
+    """Return a short Russian explanation of how this calendar event tends to
+    affect gold (XAUUSD), or None if this event is not meaningfully linked to
+    gold. Purely rule-based (keyword match) — no AI call, no network.
+    """
+    if not event_title:
+        return None
+    title_lower = event_title.lower()
+    currency_upper = (currency or "").upper()
+    for keyword, currencies, explanation in _GOLD_IMPACT_RULES:
+        if keyword in title_lower and currency_upper in currencies:
+            return explanation
+    return None
+
+
 def _to_local_time(iso_str: str, offset_hours: int) -> str:
     """Convert an ISO-8601 datetime string to local HH:MM.
 

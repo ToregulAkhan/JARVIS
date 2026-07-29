@@ -1993,7 +1993,7 @@ async def show_economic_calendar_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
     """Build and send today's economic events."""
-    from app.calendar_engine import get_today_events
+    from app.calendar_engine import get_today_events, explain_gold_impact
 
     status_msg = await update.message.reply_text("⏳ Загружаю экономический календарь...")
     offset = settings.USER_TIMEZONE_OFFSET_HOURS
@@ -2027,6 +2027,10 @@ async def show_economic_calendar_handler(
         lines.append(f"🕐 {time_local} ({tz_label})")
         lines.append(f"{flag} {event}")
         lines.append(importance_label)
+
+        impact = explain_gold_impact(event, currency)
+        if impact:
+            lines.append(f"💡 Влияет на золото: {html.escape(impact)}")
 
     try:
         await status_msg.edit_text(_truncate("\n".join(lines)), parse_mode="HTML")
