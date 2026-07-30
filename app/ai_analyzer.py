@@ -24,9 +24,12 @@ import time
 from datetime import datetime
 from typing import Any
 
+from pydantic import ValidationError
+
 from openai import OpenAI
 
 from app.assets import get_asset, normalize_ticker
+from app.ai_schemas import AssetReport, ChartAnalysis, NewsSignalList, PatternSignature, PeriodReport
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -405,12 +408,20 @@ def analyze_news(title: str, asset: str) -> list[dict] | None:
         return None
 
     try:
-        data = json.loads(text)
+        raw_data = json.loads(text)
     except json.JSONDecodeError as e:
         logger.error(f"Invalid JSON from AI for '{title}' / {ticker}: {e}")
         return []
 
-    data = _ensure_russian_explanations(ticker, data, label=f"'{title}' / {ticker}")
+    try:
+        data = NewsSignalList.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"AI response validation failed for '{title}' / {ticker}: {e}")
+        return []
+
+    data = _ensure_russian_explanations(
+        ticker, data.model_dump(), label=f"'{title}' / {ticker}"
+    )
 
     assets = data.get("assets", [])
     if not isinstance(assets, list):
@@ -507,12 +518,18 @@ def synthesize_asset_report(
         return None
 
     try:
-        data = json.loads(text)
+        raw_data = json.loads(text)
     except json.JSONDecodeError as e:
         logger.error(f"Invalid JSON from AI synthesis for {ticker}: {e}")
         return None
 
-    data = _ensure_russian_explanations(ticker, data, label=f"report synthesis / {ticker}")
+    try:
+        validated = AssetReport.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"AI synthesis validation failed for {ticker}: {e}")
+        return None
+
+    data = _ensure_russian_explanations(ticker, validated.model_dump(), label=f"report synthesis / {ticker}")
 
     if not isinstance(data, dict):
         logger.warning(f"AI synthesis returned non-dict for {ticker}: {data!r}")
@@ -613,29 +630,22 @@ def synthesize_news_period_report(
         return _aggregate_period_report_fallback(news_items)
 
     try:
-        data = json.loads(text)
+        raw_data = json.loads(text)
     except json.JSONDecodeError as e:
         logger.error(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
         return _aggregate_period_report_fallback(news_items)
 
-    if not isinstance(data, dict):
-        logger.warning(f"AI period synthesis returned non-dict for {ticker}: {data!r}")
+    if not isinstance(raw_data, dict):
+        logger.warning(f"AI period synthesis returned non-dict for {ticker}: {raw_data!r}")
         return _aggregate_period_report_fallback(news_items)
 
-    # Ensure required fields exist
-    result = {
-        "main_reasons": data.get("main_reasons", []),
-        "positive_factors": data.get("positive_factors", []),
-        "negative_factors": data.get("negative_factors", []),
-        "general_analysis": data.get("general_analysis", ""),
-        "sentiment": data.get("sentiment", "NEUTRAL"),
-    }
+    try:
+        validated = PeriodReport.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"AI period report validation failed for {ticker}: {e}")
+        return _aggregate_period_report_fallback(news_items)
 
-    # Validate sentiment
-    if result["sentiment"] not in {"BULLISH", "BEARISH", "NEUTRAL"}:
-        result["sentiment"] = "NEUTRAL"
-
-    return result
+    return validated.model_dump()
 
 
 def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
@@ -843,19 +853,19 @@ def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
         return None
 
     try:
-        result = json.loads(text)
+        raw_data = json.loads(text)
     except json.JSONDecodeError as e:
         logger.error(f"Invalid JSON from pattern signature AI: {e}")
         return None
 
-    if not isinstance(result, dict):
-        logger.warning(f"Pattern signature AI returned non-dict: {result!r}")
+    if not isinstance(raw_data, dict):
+        logger.warning(f"Pattern signature AI returned non-dict: {raw_data!r}")
         return None
 
-    result = _ensure_russian_text_fields(result, ["summary"], label="market_history pattern signature")
+    raw_data = _ensure_russian_text_fields(raw_data, ["summary"], label="market_history pattern signature")
 
-    tags = result.get("tags")
-    summary = result.get("summary")
+    tags = raw_data.get("tags")
+    summary = raw_data.get("summary")
     if isinstance(summary, str):
         summary = _translate_text_to_russian_if_english(summary, label="market_history summary translation")
     if not isinstance(summary, str):
@@ -863,7 +873,15 @@ def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
         return None
 
     validated_tags = _normalize_pattern_tags(tags) if isinstance(tags, list) else ["other"]
-    return {"tags": validated_tags, "summary": summary.strip()}
+    result = {"tags": validated_tags, "summary": summary.strip()}
+
+    try:
+        validated = PatternSignature.model_validate(result)
+    except ValidationError as e:
+        logger.error(f"Pattern signature validation failed: {e}")
+        return None
+
+    return validated.model_dump()
 
 
 def rank_similar_market_situations(
@@ -948,16 +966,22 @@ def analyze_chart_screenshot(image_bytes: bytes, mime_type: str = "image/jpeg") 
         return None
 
     try:
-        data = json.loads(text)
+        raw_data = json.loads(text)
     except json.JSONDecodeError as e:
         logger.error(f"Invalid JSON from vision AI for screenshot analysis: {e}")
         return None
 
-    if not isinstance(data, dict):
-        logger.warning(f"Vision AI returned non-dict for screenshot analysis: {data!r}")
+    if not isinstance(raw_data, dict):
+        logger.warning(f"Vision AI returned non-dict for screenshot analysis: {raw_data!r}")
         return None
 
-    return data
+    try:
+        validated = ChartAnalysis.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"Screenshot analysis validation failed: {e}")
+        return None
+
+    return validated.model_dump()
 
 
 # ---------------------------------------------------------------------------
