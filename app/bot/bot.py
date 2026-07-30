@@ -81,6 +81,7 @@ from app.bot.handlers.trades import (
 from app.bot.handlers.screenshots import (
     start_analyze_screenshot, handle_screenshot_message, route_photo_message,
     _handle_log_trade_photo, _save_screenshot_analysis_record,
+    show_chart_analysis_handler,
 )
 from app.bot.handlers.ai_chat import (
     start_ai_chat, handle_ai_chat_message, handle_ai_chat_screenshot,
@@ -169,13 +170,6 @@ _AI_COMBINED_PROMPT = (
 )
 
 
-async def show_chart_analysis_placeholder(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
-) -> None:
-    """Placeholder handler for Chart Analysis button."""
-    await show_placeholder(update, context, "Chart Analysis")
-
-
 async def show_market_history_placeholder(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
@@ -252,7 +246,7 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_AI_JARVIS: start_ai_chat,
     BTN_NEWS: show_gold_news_handler,
     BTN_MARKET_ANALYSIS: show_market_analysis_handler,
-    BTN_CHART_ANALYSIS: show_chart_analysis_placeholder,
+    BTN_CHART_ANALYSIS: show_chart_analysis_handler,
     BTN_CROWD_SENTIMENT: show_crowd_sentiment_handler,
     BTN_MARKET_HISTORY: show_market_history_placeholder,
 }

@@ -9,7 +9,7 @@ from telegram.ext import ContextTypes
 
 from app.bot.auth import _task_key, _is_authorized, _require_asset
 from app.bot.keyboards import BTN_BACK, pick_dashboard_keyboard
-from app.bot.formatters import _format_screenshot_analysis
+from app.bot.formatters import _format_screenshot_analysis, _truncate
 from app.ai_analyzer import analyze_chart_screenshot, extract_pattern_signature, rank_similar_market_situations
 from app.file_storage import save_screenshot_file
 from app.market_history_engine import (
@@ -18,7 +18,7 @@ from app.market_history_engine import (
     save_screenshot_analysis,
 )
 from app.config import settings
-from app.models import get_db, ScreenshotAnalysis
+from app.models import get_db, ScreenshotAnalysis, db_session
 from app.assets import normalize_ticker
 from app.task_manager import task_manager
 from app.bot.utils import _safe_delete_message
@@ -212,3 +212,63 @@ async def _save_screenshot_analysis_record(
         )
     except Exception:
         logger.exception("Failed to save screenshot analysis record")
+
+
+# ---------------------------------------------------------------------------
+# Chart Analysis history display
+# ---------------------------------------------------------------------------
+
+
+async def show_chart_analysis_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Display recent ScreenshotAnalysis history records."""
+    status_msg = await update.message.reply_text("⏳ Загружаю историю анализов...")
+
+    with db_session() as db:
+        try:
+            records = (
+                db.query(ScreenshotAnalysis)
+                .order_by(ScreenshotAnalysis.created_at.desc())
+                .limit(5)
+                .all()
+            )
+
+            if not records:
+                await status_msg.edit_text(
+                    "📷 <b>Chart Analysis</b>\n\n"
+                    "У вас пока нет сохранённых анализов графиков. "
+                    "Используйте <b>Analyze Screenshot</b> в меню Trades, "
+                    "чтобы проанализировать скриншот графика.",
+                    parse_mode="HTML",
+                )
+                return
+
+            lines = ["📷 <b>Chart Analysis History</b>\n"]
+            for r in records:
+                created = r.created_at.strftime("%d.%m %H:%M") if r.created_at else "—"
+                asset_str = r.asset or "—"
+                source_label = "📸 Analyze" if r.source == "analyze_screenshot" else "📊 Trade Journal"
+                summary = _truncate(r.pattern_summary or "", width=100)
+
+                lines.append(
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
+                    f"#{r.id} | <b>{asset_str}</b> | {created}\n"
+                    f"  {source_label}\n"
+                    f"  🏷 {summary}\n"
+                )
+
+            text = _truncate("\n".join(lines))
+            try:
+                await status_msg.edit_text(text, parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(text, parse_mode="HTML")
+
+        except Exception as e:
+            logger.exception("show_chart_analysis_handler failed")
+            try:
+                await status_msg.edit_text("⚠️ Не удалось загрузить историю анализов, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось загрузить историю анализов: {e}")
