@@ -1,0 +1,1 @@
+"""Bot package — telegram_handlers.py split into modules."""
