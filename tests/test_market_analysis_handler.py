@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.telegram_handlers import show_market_analysis_handler
+from app.bot.handlers.market import show_market_analysis_handler
 
 
 def _make_update(message_text: str = "📈 Market Analysis"):
@@ -46,10 +46,10 @@ async def test_show_market_analysis_handler_sends_photo():
     # Mock chart bytes (minimal valid PNG header)
     mock_chart_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 
-    with patch("app.telegram_handlers.build_market_analysis", return_value=mock_analysis), \
-         patch("app.telegram_handlers.format_market_analysis", return_value="Analysis text"), \
-         patch("app.telegram_handlers.generate_overview_chart", return_value=mock_chart_bytes), \
-         patch("app.telegram_handlers.run_blocking", side_effect=lambda f, *args: f(*args) if not args else f()):
+    with patch("app.market_analysis.build_market_analysis", return_value=mock_analysis), \
+         patch("app.market_analysis.format_market_analysis", return_value="Analysis text"), \
+         patch("app.market_overview.generate_overview_chart", return_value=mock_chart_bytes), \
+         patch("app.async_helpers.run_blocking", side_effect=lambda f, *args: f(*args) if not args else f()):
 
         await show_market_analysis_handler(update, context, asset="XAUUSD")
 
@@ -104,10 +104,10 @@ async def test_show_market_analysis_handler_uses_asset_parameter():
             return func(*args)
         return func()
 
-    with patch("app.telegram_handlers.build_market_analysis", return_value=mock_analysis), \
-         patch("app.telegram_handlers.format_market_analysis", return_value="Analysis"), \
-         patch("app.telegram_handlers.generate_overview_chart", side_effect=mock_generate_chart), \
-         patch("app.telegram_handlers.run_blocking", side_effect=mock_run_blocking):
+    with patch("app.market_analysis.build_market_analysis", return_value=mock_analysis), \
+         patch("app.market_analysis.format_market_analysis", return_value="Analysis"), \
+         patch("app.market_overview.generate_overview_chart", side_effect=mock_generate_chart), \
+         patch("app.async_helpers.run_blocking", side_effect=mock_run_blocking):
 
         await show_market_analysis_handler(update, context, asset="EURUSD")
 
@@ -127,10 +127,10 @@ async def test_show_market_analysis_handler_handles_chart_error_gracefully():
         "price": 50000.0,
     }
 
-    with patch("app.telegram_handlers.build_market_analysis", return_value=mock_analysis), \
-         patch("app.telegram_handlers.format_market_analysis", return_value="Analysis text"), \
-         patch("app.telegram_handlers.generate_overview_chart", side_effect=Exception("Chart error")), \
-         patch("app.telegram_handlers.run_blocking", side_effect=lambda f, *args: f(*args) if not args else f()):
+    with patch("app.market_analysis.build_market_analysis", return_value=mock_analysis), \
+         patch("app.market_analysis.format_market_analysis", return_value="Analysis text"), \
+         patch("app.market_overview.generate_overview_chart", side_effect=Exception("Chart error")), \
+         patch("app.async_helpers.run_blocking", side_effect=lambda f, *args: f(*args) if not args else f()):
 
         # Should not raise - error is handled internally
         await show_market_analysis_handler(update, context, asset="BTCUSD")

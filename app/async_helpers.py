@@ -38,7 +38,8 @@ from app.ai_analyzer import (
     synthesize_asset_report,
     synthesize_news_period_report,
 )
-from app.telegram_handlers import _process_gold_news_item as classify_gold_news_item
+# classify_gold_news_item imported locally inside async_generate_news_period_report
+# to avoid circular import (app.bot.handlers.news imports from app.async_helpers)
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
 from app.config import settings
 from app.models import News, Signal
@@ -434,7 +435,7 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
         return {"empty": True, "message": "Новостей за выбранный период не найдено."}
 
     # Local import to avoid a circular dependency: telegram_handlers imports async_helpers.
-    from app.telegram_handlers import _check_gold_cache, _save_gold_cache
+    from app.bot.handlers.news import _check_gold_cache, _save_gold_cache
 
     classified: list[dict] = []
     for item in news_items:

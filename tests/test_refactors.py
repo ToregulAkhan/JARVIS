@@ -13,7 +13,8 @@ from app.outcomes import evaluate_outcome, update_outcome_prices
 from app.task_manager import TaskManager
 from app.config import settings
 from app.morning_briefing import format_briefing_for_telegram
-from app.telegram_handlers import build_main_keyboard, get_main_menu_action
+from app.bot.keyboards import build_main_keyboard
+from app.bot.handlers.menu import get_main_menu_action
 
 
 def test_normalize_ticker_supports_aliases():
@@ -108,7 +109,7 @@ def test_main_keyboard_lists_jarvis_sections():
 # removed because the functions build_other_assets_keyboard and get_back_target are not present in telegram_handlers.py
 
 def test_morning_briefing_routes_to_dedicated_page():
-    from app.telegram_handlers import BTN_MORNING_BRIEFING
+    from app.bot.keyboards import BTN_MORNING_BRIEFING
 
     assert get_main_menu_action(BTN_MORNING_BRIEFING) == "morning_briefing"
 

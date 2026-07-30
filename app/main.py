@@ -30,7 +30,7 @@ from app.news_fetcher import fetch_all_feeds
 from app.outcomes import update_outcome_prices
 from app.signal_engine import process_unprocessed_news
 from app.telegram_bot import send_signals_to_telegram, send_news_digest, send_telegram_message
-from app.telegram_handlers import start_bot_in_background, stop_bot
+from app.bot.bot import start_bot_in_background, stop_bot
 from app.calendar_engine import archive_calendar_events, backfill_last_week_events
 
 configure_logging(settings)

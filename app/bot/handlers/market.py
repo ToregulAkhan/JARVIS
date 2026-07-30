@@ -1,0 +1,268 @@
+"""
+Market analysis and history handlers — overview, analysis, history, calendar.
+"""
+import logging
+from io import BytesIO
+
+from telegram import Update
+from telegram.ext import ContextTypes
+
+from app.bot.auth import _task_key, _is_authorized, _require_asset
+from app.bot.keyboards import BTN_BACK, pick_dashboard_keyboard
+from app.bot.formatters import _format_market_history_result, _asset_header
+from app.async_helpers import run_blocking
+from app.config import settings
+from app.models import get_db, GoldNewsCache
+from app.market_history_engine import (
+    build_candidate_payload, find_candidate_situations,
+    get_overall_pattern_stats_summary, get_trading_pattern_stats,
+)
+from app.assets import get_asset, normalize_ticker
+from app.task_manager import task_manager
+from app.telegram_bot import send_telegram_message
+from app.market_overview import build_market_overview, format_market_overview, generate_overview_chart
+from app.market_analysis import build_market_analysis, format_market_analysis
+from app.calendar_engine import explain_gold_impact
+from app.bot.utils import _open_db, _safe_delete_message
+
+logger = logging.getLogger(__name__)
+
+TELEGRAM_MESSAGE_LIMIT = 4000
+
+
+async def show_market_overview_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Build and send the Market Overview for XAUUSD."""
+    status_msg = await update.message.reply_text("⏳ Собираю Market Overview...")
+
+    try:
+        overview = await run_blocking(build_market_overview)
+        text = format_market_overview(overview)
+
+        try:
+            await status_msg.edit_text(text, parse_mode="HTML")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(text, parse_mode="HTML")
+
+        image_bytes = await run_blocking(generate_overview_chart, "XAUUSD")
+        caption = (
+            f"📊 <b>Market Overview — {overview['emoji']} {overview['name']} ({overview['asset']})</b>\n"
+            f"Price: <b>{overview['price']:.2f}</b>"
+        )
+        await update.message.reply_photo(
+            photo=BytesIO(image_bytes),
+            caption=caption,
+            parse_mode="HTML",
+        )
+    except asyncio.CancelledError:
+        logger.info("show_market_overview_handler cancelled")
+        raise
+    except Exception as e:
+        logger.exception("show_market_overview_handler failed")
+        try:
+            await status_msg.edit_text("⚠️ Не удалось получить Market Overview, попробуйте позже.")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(f"⚠️ Не удалось получить Market Overview: {e}")
+
+
+async def show_market_analysis_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Build and send the deep-dive Market Analysis for XAUUSD."""
+    status_msg = await update.message.reply_text("⏳ Провожу глубокий анализ рынка...")
+
+    try:
+        analysis = await run_blocking(build_market_analysis)
+        text = format_market_analysis(analysis)
+
+        try:
+            await status_msg.edit_text(text, parse_mode="HTML")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(text, parse_mode="HTML")
+
+        image_bytes = await run_blocking(generate_overview_chart, asset)
+        caption = (
+            f"📈 <b>Market Analysis — {analysis['emoji']} {analysis['name']} ({analysis['asset']})</b>\n"
+            f"Price: <b>{analysis['price']:.2f}</b>"
+        )
+        await update.message.reply_photo(
+            photo=BytesIO(image_bytes),
+            caption=caption,
+            parse_mode="HTML",
+        )
+
+    except asyncio.CancelledError:
+        logger.info("show_market_analysis_handler cancelled")
+        raise
+    except Exception as e:
+        logger.exception("show_market_analysis_handler failed")
+        try:
+            await status_msg.edit_text("⚠️ Не удалось получить Market Analysis, попробуйте позже.")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(f"⚠️ Не удалось получить Market Analysis: {e}")
+
+
+async def handle_market_history_query(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    image_bytes: bytes | None = None,
+    text: str | None = None,
+) -> None:
+    if not await _is_authorized(update):
+        return
+
+    status_msg = await update.message.reply_text("⏳ Ищу похожие ситуации в истории...")
+    try:
+        screenshot_analysis = None
+        if image_bytes is not None:
+            screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+            if screenshot_analysis is None:
+                try:
+                    await status_msg.edit_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+                return
+
+        signature_input = {}
+        if screenshot_analysis is not None:
+            signature_input["screenshot_analysis"] = screenshot_analysis
+        if text is not None:
+            signature_input["user_text"] = text
+
+        signature = await run_blocking(extract_pattern_signature, signature_input)
+        if signature is None or not signature.get("tags") or not signature.get("summary"):
+            try:
+                await status_msg.edit_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
+            return
+
+        db, gen = _open_db()
+        try:
+            candidates = find_candidate_situations(db, signature["tags"], limit=20)
+            payload = build_candidate_payload(candidates)
+            ranked = await run_blocking(
+                rank_similar_market_situations,
+                signature["summary"],
+                signature["tags"],
+                payload,
+            )
+
+            if not ranked:
+                text_result = _format_market_history_result([], None)
+                try:
+                    await status_msg.edit_text(text_result, parse_mode="HTML")
+                except Exception:
+                    try:
+                        await _safe_delete_message(status_msg)
+                    except Exception:
+                        pass
+                    await update.message.reply_text(text_result, parse_mode="HTML")
+                return
+
+            ranked_ids = {item["id"] for item in ranked}
+            selected_payload = [item for item in payload if item["id"] in ranked_ids]
+            merged_results = []
+            for item in ranked:
+                payload_item = next((p for p in selected_payload if p["id"] == item["id"]), None)
+                if payload_item:
+                    merged = {
+                        "id": item["id"],
+                        "similarity_reason": item["similarity_reason"],
+                        "summary": payload_item.get("summary"),
+                        "trade_context": payload_item.get("trade_context"),
+                        "tags": payload_item.get("tags", []),
+                    }
+                    merged_results.append(merged)
+
+            stats = None
+            if any(item.get("trade_context") for item in merged_results):
+                combined_tags = set()
+                for item in merged_results:
+                    combined_tags.update(item.get("tags", []))
+                stats = get_trading_pattern_stats(db, list(combined_tags))
+
+            text_result = _format_market_history_result(merged_results, stats)
+            try:
+                await status_msg.edit_text(text_result, parse_mode="HTML")
+            except Exception:
+                try:
+                    await _safe_delete_message(status_msg)
+                except Exception:
+                    pass
+                await update.message.reply_text(text_result, parse_mode="HTML")
+        finally:
+            db.close()
+            gen.close()
+    except Exception as e:
+        logger.exception("handle_market_history_query failed")
+        try:
+            await status_msg.edit_text(f"⚠️ Не удалось проанализировать ситуацию: {e}")
+        except Exception:
+            try:
+                await _safe_delete_message(status_msg)
+            except Exception:
+                pass
+            await update.message.reply_text(f"⚠️ Не удалось проанализировать ситуацию: {e}")
+
+
+async def show_economic_calendar_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Build and send today's economic events."""
+    from app.calendar_engine import get_today_events, explain_gold_impact
+
+    status_msg = await update.message.reply_text("⏳ Загружаю экономический календарь...")
+    offset = settings.USER_TIMEZONE_OFFSET_HOURS
+    events = await run_blocking(get_today_events, offset_hours=offset)
+    if not events:
+        try:
+            await status_msg.edit_text("📅 Сегодня важных экономических событий нет.")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text("📅 Сегодня важных экономических событий нет.")
+        return
+
+    tz_label = f"GMT{offset:+d}"
+
+    # Currency -> emoji flag map
+    _CURRENCY_FLAG = {
+        "USD": "🇺🇸", "EUR": "🇪🇺", "GBP": "🇬🇧", "JPY": "🇯🇵",
+        "CNY": "🇨🇳", "CAD": "🇨🇦", "AUD": "🇦🇺", "NZD": "🇳🇿",
+        "CHF": "🇨🇭", "RUB": "🇷🇺",
+    }
+
+    lines = ["📅 <b>Экономический календарь</b>"]
+    for e in events:
+        time_local = e.get("time", "")
+        currency = e.get("currency", "")
+        flag = _CURRENCY_FLAG.get(currency, "")
+        event = e.get("event", "")
+        importance = e.get("importance", "")
+        importance_label = "🔴 High" if importance == "High" else "🟡 Medium"
+        lines.append("")
+        lines.append(f"🕐 {time_local} ({tz_label})")
+        lines.append(f"{flag} {event}")
+        lines.append(importance_label)
+
+        impact = explain_gold_impact(event, currency)
+        if impact:
+            lines.append(f"💡 Влияет на золото: {html.escape(impact)}")
+
+    try:
+        await status_msg.edit_text(_truncate("\n".join(lines)), parse_mode="HTML")
+    except Exception:
+        await _safe_delete_message(status_msg)
+        await update.message.reply_text(_truncate("\n".join(lines)), parse_mode="HTML")
+
+
+# ---------------------------------------------------------------------------
+# JARVIS Home handler (for Gold dashboard)
+# ---------------------------------------------------------------------------

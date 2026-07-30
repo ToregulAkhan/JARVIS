@@ -1,0 +1,743 @@
+"""
+Bot setup and routing — build_bot_app, start_bot_in_background, stop_bot,
+and the main route_message dispatcher.
+"""
+import asyncio
+import logging
+import threading
+from typing import Any
+
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.request import HTTPXRequest
+
+from app.bot.auth import _is_authorized, _task_key
+from app.bot.keyboards import (
+    BTN_BACK, BTN_JARVIS, BTN_MORNING_BRIEFING, BTN_MARKET_OVERVIEW,
+    BTN_AI_JARVIS, BTN_NEWS, BTN_MARKET_ANALYSIS, BTN_ECONOMIC_CALENDAR,
+    BTN_TRADES, BTN_CHART_ANALYSIS, BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY,
+    BTN_SETTINGS, BTN_PORTFOLIO, BTN_ANALYZE_SCREENSHOT,
+    BTN_TRADE_STATS, BTN_LATEST_SIGNAL, BTN_LATEST_NEWS,
+    BTN_AI_ANALYSIS, BTN_RSI, BTN_TECHNICAL, BTN_SIGNAL_HISTORY, BTN_REFRESH,
+    BTN_ACCURACY, BTN_TRADE_HISTORY, BTN_JARVIS_HOME,
+    BTN_DEPOSIT, BTN_WITHDRAW, BTN_NEW_TRADE,
+    build_main_keyboard,
+)
+from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.formatters import _truncate
+from app.config import settings
+from app.models import get_db
+from app.task_manager import task_manager
+from app.assets import (
+    asset_from_button, get_asset, get_asset_button_label,
+    get_assets_by_category, get_category, is_relevant_to_asset, normalize_ticker,
+)
+from app.telegram_bot import send_telegram_message
+from app.signal_engine import get_latest_signal, get_signal_history
+from app.outcomes import get_outcome_stats
+from app.journal_engine import (
+    get_recent_trades as journal_get_recent_trades,
+    get_trades_count as journal_get_trades_count,
+    get_trades_page as journal_get_trades_page,
+    log_trade as journal_log_trade,
+    close_trade as journal_close_trade,
+    get_open_trades as journal_get_open_trades,
+    compute_trade_stats as journal_compute_trade_stats,
+)
+from app.portfolio_engine import get_portfolio_stats
+from app.ai_analyzer import analyze_chart_screenshot, _call_completion as _ai_completion
+from app.market_history_engine import (
+    build_candidate_payload, find_candidate_situations,
+    get_overall_pattern_stats_summary, get_trading_pattern_stats,
+    save_screenshot_analysis,
+)
+from app.file_storage import save_screenshot_file
+from app.models import ScreenshotAnalysis
+
+# Import handler modules
+from app.bot.handlers.menu import (
+    show_main_menu, show_dashboard, show_trades_menu, show_placeholder,
+    show_morning_briefing_handler, show_settings, handle_back, get_main_menu_action,
+)
+from app.bot.handlers.signals import (
+    show_latest_signal, analyze_asset, refresh_asset,
+    show_accuracy, show_signal_history, show_rsi, show_technical_analysis,
+)
+from app.bot.handlers.market import (
+    show_market_overview_handler, show_market_analysis_handler,
+    handle_market_history_query, show_economic_calendar_handler,
+)
+from app.bot.handlers.portfolio import (
+    show_portfolio_handler, handle_portfolio_actions_message, handle_balance_tx_message,
+)
+from app.bot.handlers.trades import (
+    start_log_trade, handle_log_trade_message, handle_open_trade_message,
+    start_close_trade, show_trade_history_handler, show_trade_statistics_handler,
+    handle_close_trade_message,
+)
+from app.bot.handlers.screenshots import (
+    start_analyze_screenshot, handle_screenshot_message, route_photo_message,
+    _handle_log_trade_photo, _save_screenshot_analysis_record,
+)
+from app.bot.handlers.ai_chat import (
+    start_ai_chat, handle_ai_chat_message, handle_ai_chat_screenshot,
+)
+from app.bot.handlers.news import (
+    show_latest_news, show_gold_news_handler, _check_gold_cache,
+    _save_gold_cache, _process_gold_news_item,
+    _show_gold_period_menu, _handle_gold_period_selection,
+)
+
+logger = logging.getLogger(__name__)
+
+TELEGRAM_MESSAGE_LIMIT = 4000
+TRADE_HISTORY_PAGE_SIZE = 5
+
+DIRECTION_LABEL = {
+    "UP": "🟢 Up",
+    "DOWN": "🔴 Down",
+    "NEUTRAL": "⚪️ Neutral",
+}
+
+
+
+
+# ---------------------------------------------------------------------------
+# Placeholder / JARVIS Home handler
+# ---------------------------------------------------------------------------
+
+
+async def show_jarvis_home_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Send a motivational quote (no keyboard flicker) then re-show the Gold dashboard."""
+    await update.message.reply_text(random.choice(_JARVIS_MOTIVATIONAL_QUOTES))
+    await show_dashboard(update, context, "XAUUSD")
+
+
+# ---------------------------------------------------------------------------
+# Gold News handler (for the Gold dashboard News button)
+# ---------------------------------------------------------------------------
+
+# Financial keywords that must remain in English during translation
+_GOLD_NEWS_ENGLISH_KEYWORDS = [
+    "Fed", "FOMC", "ECB", "BOJ", "BOE", "SNB",
+    "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD",
+    "CPI", "PPI", "NFP", "GDP", "PCE", "PMI",
+    "Gold", "XAUUSD", "XAU",
+    "ETF", "Treasury", "Treasuries",
+    "NYSE", "NASDAQ", "S&P 500", "SPX",
+    "OPEC", "WTO", "IMF",
+]
+
+# Map common source names to country flags
+_GOLD_NEWS_SOURCE_COUNTRY: dict[str, str] = {
+    "investing": "🇺🇸",
+    "reuters": "🇬🇧",
+    "forexlive": "🇺🇸",
+    "cointelegraph": "🇺🇸",
+    "bloomberg": "🇺🇸",
+    "cnbc": "🇺🇸",
+    "marketwatch": "🇺🇸",
+    "financial times": "🇬🇧",
+    "ft": "🇬🇧",
+    "bbc": "🇬🇧",
+    "wsj": "🇺🇸",
+    "zero hedge": "🇺🇸",
+    "dailyfx": "🇺🇸",
+    "fxstreet": "🇪🇸",
+}
+
+_AI_COMBINED_PROMPT = (
+    "You are filtering financial news for a Gold (XAUUSD) trading terminal. "
+    "Given this headline: '{title}' — determine whether it has a DIRECT, "
+    "MATERIAL impact on Gold/XAUUSD price specifically (not just because it "
+    "mentions USD, EUR, GBP, or a generic macro topic — the news must actually "
+    "matter for Gold). If relevant_to_gold is true, also classify the severity "
+    "of this news for Gold trading as either \"CRITICAL\" (major, market-moving "
+    "event — e.g. central bank rate decisions, war/conflict escalation, major "
+    "CPI/NFP surprises, extreme volatility triggers) or \"HIGH\" (clearly "
+    "relevant and worth knowing, but not an extreme market mover — e.g. routine "
+    "data releases in line with expectations, minor central bank commentary, "
+    "moderate technical levels). Only these two values are allowed for severity "
+    "when relevant_to_gold is true. Then translate the headline into natural Russian. Keep "
+    "these terms unchanged in the translation: "
+    f"{', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}. "
+    "Respond with ONLY this JSON, no other text: "
+    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH", "translated_title": "..."}}. '
+    "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
+)
+
+
+async def show_ai_jarvis_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for AI JARVIS button."""
+    await show_placeholder(update, context, "AI JARVIS")
+
+
+async def show_news_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for News button."""
+    await show_placeholder(update, context, "News")
+
+
+async def show_chart_analysis_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Chart Analysis button."""
+    await show_placeholder(update, context, "Chart Analysis")
+
+
+async def show_crowd_sentiment_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Placeholder handler for Crowd Sentiment button."""
+    await show_placeholder(update, context, "Crowd Sentiment")
+
+
+async def show_market_history_placeholder(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    context.user_data["nav"] = "market_history"
+    await update.message.reply_text(
+        "🧠 <b>Market History</b>\n\n"
+        "Что вы хотите узнать?\n\n"
+        "• Пришлите скриншот графика\n"
+        "• Или опишите ситуацию текстом\n"
+        "• Или пришлите и то, и другое вместе",
+        parse_mode="HTML",
+        reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
+    )
+
+
+# ---------------------------------------------------------------------------
+# /start command
+# ---------------------------------------------------------------------------
+
+
+async def start_analyze_screenshot(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Prompt the user to send a chart screenshot for AI analysis."""
+    context.user_data["nav"] = "analyze_screenshot"
+    await update.message.reply_text(
+        "📷 <b>Analyze Screenshot</b>\n\nSend a chart screenshot and I'll analyze it.",
+        parse_mode="HTML",
+        reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Main message router
+# ---------------------------------------------------------------------------
+
+
+async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _is_authorized(update):
+        return
+
+    text = (update.message.text or "").strip()
+    if not text:
+        return
+
+    if text == BTN_BACK:
+        await handle_back(update, context)
+        return
+
+    nav = context.user_data.get("nav", "main")
+
+    if nav == "gold_period_menu":
+        await task_manager.start(
+            _task_key(update),
+            lambda: _handle_gold_period_selection(update, context),
+            label=f"AI News Analysis [{text}]",
+        )
+        return
+
+    if nav == "main":
+        action = get_main_menu_action(text)
+        if action == "morning_briefing":
+            await show_morning_briefing_handler(update, context, "XAUUSD")
+            return
+        if action == "market_overview":
+            await show_market_overview_handler(update, context, "XAUUSD")
+            return
+        if action == "market_analysis":
+            await show_market_analysis_handler(update, context, "XAUUSD")
+            return
+        if action == "portfolio":
+            await show_portfolio_handler(update, context, "XAUUSD")
+            return
+        if action == "market_history":
+            await show_market_history_placeholder(update, context, "XAUUSD")
+            return
+        if action and action.startswith("placeholder:"):
+            await show_placeholder(update, context, action.split(":", 1)[1])
+            return
+        await show_main_menu(update, context, hint=True)
+        return
+
+    # nav == "category" is now unreachable since /start goes directly to XAUUSD dashboard
+
+    if nav == "dashboard":
+        asset = _require_asset(context)
+        if not asset:
+            await show_main_menu(update, context)
+            return
+
+        action = _DASHBOARD_ACTIONS.get(text)
+        if action:
+            key = _task_key(update)
+            if text in LONG_RUNNING_ACTIONS:
+                # Cancels whatever was previously running for this chat
+                # (long or otherwise) and starts this one in the
+                # background — the handler returns immediately, so the
+                # bot stays responsive to the very next button press.
+                await task_manager.start(
+                    key,
+                    lambda: action(update, context, asset),
+                    label=f"{text} [{asset}]",
+                )
+            else:
+                # Quick, DB-only action: still cancel any long task that
+                # might be running (per the requirement that switching
+                # screens always interrupts prior work), then just run it.
+                await task_manager.cancel(key, reason=f"switched to {text}")
+                await action(update, context, asset)
+            return
+
+        await show_dashboard(update, context, asset, hint=True)
+        return
+
+    # nav == "other_assets" is now unreachable since /start goes directly to XAUUSD dashboard
+
+    if nav == "trades_menu":
+        asset = _require_asset(context) or "XAUUSD"
+        key = _task_key(update)
+
+        if text == BTN_NEW_TRADE:
+            await task_manager.cancel(key, reason="switched to New Trade")
+            await start_log_trade(update, context, asset)
+            return
+        if text == BTN_TRADE_HISTORY:
+            await task_manager.cancel(key, reason="switched to Trade History")
+            await show_trade_history_handler(update, context, asset, page=0)
+            return
+        if text == BTN_TRADE_STATS:
+            await task_manager.cancel(key, reason="switched to Statistics")
+            await show_trade_statistics_handler(update, context, asset)
+            return
+        if text == BTN_ANALYZE_SCREENSHOT:
+            await task_manager.cancel(key, reason="switched to Analyze Screenshot")
+            await start_analyze_screenshot(update, context, asset)
+            return
+
+        await show_trades_menu(update, context, asset, hint=True)
+        return
+
+    if nav == "trade_history":
+        asset = _require_asset(context) or "XAUUSD"
+        page = context.user_data.get("trade_history_page", 0)
+
+        if text == BTN_HISTORY_NEXT:
+            await show_trade_history_handler(update, context, asset, page=page + 1)
+            try:
+                await _safe_delete_message(update.message)
+            except Exception:
+                pass
+            return
+        if text == BTN_HISTORY_PREV:
+            await show_trade_history_handler(update, context, asset, page=max(0, page - 1))
+            try:
+                await _safe_delete_message(update.message)
+            except Exception:
+                pass
+            return
+
+        await show_trades_menu(update, context, asset, hint=True)
+        return
+
+    if nav == "analyze_screenshot":
+        # Only BTN_BACK is meaningful here as text; it's handled above.
+        # Any other text while waiting for a photo gets a gentle nudge.
+        await update.message.reply_text(
+            "📷 Пришлите скриншот графика (фото), чтобы получить анализ.",
+            reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
+        )
+        return
+
+    if nav == "market_history":
+        await handle_market_history_query(update, context, text=text)
+        return
+
+    if nav == "log_trade":
+        await handle_log_trade_message(update, context)
+        return
+
+    if nav == "portfolio_actions":
+        await handle_portfolio_actions_message(update, context)
+        return
+
+    if nav == "balance_tx":
+        await handle_balance_tx_message(update, context)
+        return
+
+    if nav == "ai_chat":
+        await handle_ai_chat_message(update, context)
+        return
+
+    if nav == "settings":
+        await show_settings(update, context)
+        return
+
+    await show_main_menu(update, context, hint=True)
+
+
+# ---------------------------------------------------------------------------
+# Trade journal slash commands
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# /logtrade command
+# ---------------------------------------------------------------------------
+
+
+async def cmd_logtrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Usage: /logtrade <asset> <BUY|SELL> <entry_price> [stop_loss] [take_profit]"""
+    if not await _is_authorized(update):
+        return
+
+    args = context.args
+    if len(args) < 3:
+        await update.message.reply_text(
+            "Usage:\n"
+            "<code>/logtrade <asset> <BUY|SELL> <entry_price> "
+            "[stop_loss] [take_profit]</code>\n\n"
+            "Example:\n"
+            "<code>/logtrade XAUUSD BUY 4010 3990 4050</code>",
+            parse_mode="HTML",
+        )
+        return
+
+    asset = args[0].upper()
+    direction = args[1].upper()
+    if direction not in ("BUY", "SELL"):
+        await update.message.reply_text(
+            "❌ Direction must be <b>BUY</b> or <b>SELL</b>.", parse_mode="HTML"
+        )
+        return
+
+    try:
+        entry_price = float(args[2])
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Invalid entry price. Must be a number.", parse_mode="HTML"
+        )
+        return
+
+    stop_loss: float | None = None
+    take_profit: float | None = None
+    if len(args) >= 4:
+        try:
+            stop_loss = float(args[3])
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid stop loss. Must be a number.", parse_mode="HTML"
+            )
+            return
+    if len(args) >= 5:
+        try:
+            take_profit = float(args[4])
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid take profit. Must be a number.", parse_mode="HTML"
+            )
+            return
+
+    status_msg = await update.message.reply_text("⏳ Создаю сделку...")
+
+    db, gen = _open_db()
+    try:
+        trade = journal_log_trade(
+            db,
+            asset=asset,
+            direction=direction,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+        )
+        lines = [
+            "✅ <b>Trade Logged</b>",
+            "━━━━━━━━━━━━━━",
+            f"🆔 Trade ID: <b>{trade.id}</b>",
+            f"📊 Asset: {trade.asset}",
+            f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+            f"💰 Entry Price: <b>{trade.entry_price}</b>",
+        ]
+        if trade.stop_loss is not None:
+            lines.append(f"🛑 Stop Loss: {trade.stop_loss}")
+        if trade.take_profit is not None:
+            lines.append(f"🎯 Take Profit: {trade.take_profit}")
+        lines.append(f"📌 Status: <b>{trade.status}</b>")
+        try:
+            await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    except Exception as e:
+        logger.exception("cmd_logtrade failed")
+        try:
+            await status_msg.edit_text(f"⚠️ Не удалось создать сделку: {e}")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(f"⚠️ Не удалось создать сделку: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+# ---------------------------------------------------------------------------
+# /closetrade command
+# ---------------------------------------------------------------------------
+
+
+async def cmd_closetrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Usage: /closetrade <trade_id> <exit_price>"""
+    if not await _is_authorized(update):
+        return
+
+    args = context.args
+    if len(args) < 2:
+        await update.message.reply_text(
+            "Usage:\n"
+            "<code>/closetrade <trade_id> <exit_price></code>\n\n"
+            "Example:\n"
+            "<code>/closetrade 15 4025</code>",
+            parse_mode="HTML",
+        )
+        return
+
+    try:
+        trade_id = int(args[0])
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Invalid trade ID. Must be a number.", parse_mode="HTML"
+        )
+        return
+
+    try:
+        exit_price = float(args[1])
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Invalid exit price. Must be a number.", parse_mode="HTML"
+        )
+        return
+
+    notes = " ".join(args[2:]) if len(args) > 2 else None
+
+    status_msg = await update.message.reply_text("⏳ Закрываю сделку...")
+
+    db, gen = _open_db()
+    try:
+        trade = journal_close_trade(db, trade_id=trade_id, exit_price=exit_price, notes=notes)
+        if trade is None:
+            try:
+                await status_msg.edit_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
+            return
+
+        win = trade.result_pct is not None and trade.result_pct > 0
+        emoji = "✅" if win else "❌"
+        lines = [
+            f"{emoji} <b>Trade Closed</b>",
+            "━━━━━━━━━━━━━━",
+            f"🆔 Trade ID: <b>{trade.id}</b>",
+            f"📊 Asset: {trade.asset}",
+            f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+            f"💰 Entry Price: {trade.entry_price}",
+            f"💵 Exit Price: <b>{trade.exit_price}</b>",
+            f"📊 Result: <b>{trade.result_pct:.2f}%</b>",
+            f"📌 Status: <b>{trade.status}</b>",
+        ]
+        try:
+            await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    except Exception as e:
+        logger.exception("cmd_closetrade failed")
+        try:
+            await status_msg.edit_text(f"⚠️ Не удалось закрыть сделку: {e}")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(f"⚠️ Не удалось закрыть сделку: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+# ---------------------------------------------------------------------------
+# /trades command
+# ---------------------------------------------------------------------------
+
+
+async def cmd_trades(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Usage: /trades"""
+    if not await _is_authorized(update):
+        return
+
+    status_msg = await update.message.reply_text("⏳ Загружаю историю сделок...")
+
+    db, gen = _open_db()
+    try:
+        trades = journal_get_recent_trades(db, limit=10)
+        if not trades:
+            try:
+                await status_msg.edit_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
+            return
+
+        lines = ["📋 <b>Recent Trades</b>", "━━━━━━━━━━━━━━"]
+        for t in trades:
+            direction_emoji = "🟢" if t.direction == "BUY" else "🔴"
+            status_emoji = "🟢" if t.status == "OPEN" else "🔵"
+            result_str = ""
+            if t.result_pct is not None:
+                sign = "+" if t.result_pct >= 0 else ""
+                result_str = f" | {sign}{t.result_pct:.2f}%"
+            lines.append(
+                f"#{t.id} {t.asset} {direction_emoji} {t.direction} "
+                f"{status_emoji} {t.status}{result_str}"
+            )
+
+        try:
+            await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    except Exception as e:
+        logger.exception("cmd_trades failed")
+        try:
+            await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
+    finally:
+        db.close()
+        gen.close()
+
+
+# ---------------------------------------------------------------------------
+# Error handler
+# ---------------------------------------------------------------------------
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    logger.error(f"Unhandled bot error: {context.error}", exc_info=context.error)
+
+
+# ---------------------------------------------------------------------------
+# Application builder
+# ---------------------------------------------------------------------------
+
+
+def build_bot_app() -> Application:
+    if not settings.TELEGRAM_BOT_TOKEN:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN not set in .env")
+
+    request = HTTPXRequest(
+        connect_timeout=30,
+        read_timeout=60,
+        write_timeout=60,
+        pool_timeout=60,
+    )
+    application = (
+        Application.builder()
+        .request(request)
+        .token(settings.TELEGRAM_BOT_TOKEN)
+        .build()
+    )
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("logtrade", cmd_logtrade))
+    application.add_handler(CommandHandler("closetrade", cmd_closetrade))
+    application.add_handler(CommandHandler("trades", cmd_trades))
+    application.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, route_message)
+    )
+    application.add_handler(
+        MessageHandler(filters.PHOTO, route_photo_message)
+    )
+    application.add_error_handler(on_error)
+    return application
+
+
+_bot_thread: threading.Thread | None = None
+_bot_loop: asyncio.AbstractEventLoop | None = None
+_bot_app: Application | None = None
+
+
+# ---------------------------------------------------------------------------
+# Background bot lifecycle
+# ---------------------------------------------------------------------------
+
+
+def start_bot_in_background() -> None:
+    global _bot_thread
+
+    def _run():
+        global _bot_loop, _bot_app
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        _bot_loop = loop
+
+        _bot_app = build_bot_app()
+        loop.run_until_complete(_bot_app.initialize())
+        loop.run_until_complete(_bot_app.start())
+        loop.run_until_complete(_bot_app.updater.start_polling())
+
+        logger.info("Multi-asset bot started")
+        loop.run_forever()
+
+    _bot_thread = threading.Thread(target=_run, daemon=True, name="telegram-bot")
+    _bot_thread.start()
+
+
+def stop_bot() -> None:
+    global _bot_loop, _bot_app
+
+    if _bot_loop is None or _bot_app is None:
+        return
+
+    async def _shutdown():
+        await task_manager.cancel_all()
+        try:
+            await _bot_app.updater.stop()
+        except Exception:
+            pass
+        try:
+            await _bot_app.stop()
+        except Exception:
+            pass
+        try:
+            await _bot_app.shutdown()
+        except Exception:
+            pass
+        _bot_loop.stop()
+
+    future = asyncio.run_coroutine_threadsafe(_shutdown(), _bot_loop)
+    try:
+        future.result(timeout=10)
+    except Exception as e:
+        logger.warning(f"Bot shutdown error: {e}")
+        try:
+            _bot_loop.call_soon_threadsafe(_bot_loop.stop)
+        except Exception:
+            pass
