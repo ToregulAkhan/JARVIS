@@ -256,6 +256,6 @@ def get_main_menu_action(button_text: str) -> str | None:
         BTN_MARKET_HISTORY: "market_history",
         BTN_PORTFOLIO: "portfolio",
         BTN_CHART_ANALYSIS: "placeholder:Chart Analysis",
-        BTN_CROWD_SENTIMENT: "placeholder:Crowd Sentiment",
+        BTN_CROWD_SENTIMENT: "crowd_sentiment",
         BTN_SETTINGS: "placeholder:Settings",
     }.get(button_text)

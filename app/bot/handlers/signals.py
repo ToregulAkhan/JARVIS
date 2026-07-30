@@ -18,13 +18,14 @@ from app.async_helpers import (
     async_get_technical_summary, run_blocking,
 )
 from app.config import settings
-from app.models import get_db, GoldNewsCache
+from app.models import get_db, GoldNewsCache, db_session
 from app.signal_engine import get_latest_signal, get_signal_history, filter_news_for_asset
 from app.outcomes import get_outcome_stats
 from app.assets import get_asset, normalize_ticker
 from app.technical_analysis import get_technical_summary
 from app.task_manager import task_manager
 from app.bot.utils import _safe_delete_message
+from app.sentiment_engine import get_sentiment_summary
 
 logger = logging.getLogger(__name__)
 
@@ -310,6 +311,62 @@ async def refresh_asset(
             except Exception:
                 await _safe_delete_message(status_msg)
                 await update.message.reply_text(f"⚠️ Не удалось обновить данные: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Crowd Sentiment handler
+# ---------------------------------------------------------------------------
+
+
+async def show_crowd_sentiment_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+) -> None:
+    """Compute and display weighted crowd sentiment based on recent signals."""
+    ticker = normalize_ticker(asset)
+    status_msg = await update.message.reply_text("⏳ Считаю сентимент...")
+
+    with db_session() as db:
+        try:
+            sentiment = get_sentiment_summary(db, ticker, hours=24)
+
+            if sentiment["based_on_signals"] == 0:
+                await status_msg.edit_text(
+                    f"📊 <b>Crowd Sentiment — {_asset_header(ticker)}</b>\n\n"
+                    f"Недостаточно сигналов для расчёта сентимента за последние 24 часа.",
+                    parse_mode="HTML",
+                )
+                return
+
+            sent = sentiment["sentiment"]
+            if sent == "Bullish":
+                emoji = "🟢"
+            elif sent == "Bearish":
+                emoji = "🔴"
+            else:
+                emoji = "⚪️"
+
+            text = (
+                f"📊 <b>Crowd Sentiment — {_asset_header(ticker)}</b>\n\n"
+                f"{emoji} Sentiment: <b>{sent}</b>\n\n"
+                f"🟢 Bullish: <b>{sentiment['bullish_pct']}%</b>\n"
+                f"🔴 Bearish: <b>{sentiment['bearish_pct']}%</b>\n"
+                f"⚪️ Neutral: <b>{sentiment['neutral_pct']}%</b>\n\n"
+                f"📡 Based on <b>{sentiment['based_on_signals']}</b> signals (24h)"
+            )
+
+            try:
+                await status_msg.edit_text(text, parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(text, parse_mode="HTML")
+
+        except Exception as e:
+            logger.exception(f"show_crowd_sentiment_handler failed for {ticker}")
+            try:
+                await status_msg.edit_text("⚠️ Не удалось получить сентимент, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось получить сентимент: {e}")
 
 
 # ---------------------------------------------------------------------------

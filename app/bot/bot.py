@@ -64,6 +64,7 @@ from app.bot.handlers.menu import (
 from app.bot.handlers.signals import (
     show_latest_signal, analyze_asset, refresh_asset,
     show_accuracy, show_signal_history, show_rsi, show_technical_analysis,
+    show_crowd_sentiment_handler,
 )
 from app.bot.handlers.market import (
     show_market_overview_handler, show_market_analysis_handler,
@@ -175,13 +176,6 @@ async def show_chart_analysis_placeholder(
     await show_placeholder(update, context, "Chart Analysis")
 
 
-async def show_crowd_sentiment_placeholder(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
-) -> None:
-    """Placeholder handler for Crowd Sentiment button."""
-    await show_placeholder(update, context, "Crowd Sentiment")
-
-
 async def show_market_history_placeholder(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
@@ -259,7 +253,7 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_NEWS: show_gold_news_handler,
     BTN_MARKET_ANALYSIS: show_market_analysis_handler,
     BTN_CHART_ANALYSIS: show_chart_analysis_placeholder,
-    BTN_CROWD_SENTIMENT: show_crowd_sentiment_placeholder,
+    BTN_CROWD_SENTIMENT: show_crowd_sentiment_handler,
     BTN_MARKET_HISTORY: show_market_history_placeholder,
 }
 
