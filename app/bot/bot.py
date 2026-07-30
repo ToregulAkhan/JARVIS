@@ -17,7 +17,7 @@ from app.bot.keyboards import (
     BTN_BACK, BTN_JARVIS, BTN_MORNING_BRIEFING, BTN_MARKET_OVERVIEW,
     BTN_AI_JARVIS, BTN_NEWS, BTN_MARKET_ANALYSIS, BTN_ECONOMIC_CALENDAR,
     BTN_TRADES, BTN_CHART_ANALYSIS, BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY,
-    BTN_SETTINGS, BTN_PORTFOLIO, BTN_ANALYZE_SCREENSHOT,
+    BTN_PORTFOLIO, BTN_ANALYZE_SCREENSHOT,
     BTN_TRADE_STATS, BTN_LATEST_SIGNAL, BTN_LATEST_NEWS,
     BTN_AI_ANALYSIS, BTN_RSI, BTN_TECHNICAL, BTN_SIGNAL_HISTORY, BTN_REFRESH,
     BTN_ACCURACY, BTN_TRADE_HISTORY, BTN_JARVIS_HOME,
@@ -58,7 +58,7 @@ from app.models import ScreenshotAnalysis
 # Import handler modules
 from app.bot.handlers.menu import (
     show_main_menu, show_dashboard, show_trades_menu, show_placeholder,
-    show_morning_briefing_handler, show_settings, handle_back, get_main_menu_action,
+    show_morning_briefing_handler, handle_back, get_main_menu_action,
     _JARVIS_MOTIVATIONAL_QUOTES,
 )
 from app.bot.handlers.signals import (
@@ -410,10 +410,6 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if nav == "ai_chat":
         await handle_ai_chat_message(update, context)
-        return
-
-    if nav == "settings":
-        await show_settings(update, context)
         return
 
     await show_main_menu(update, context, hint=True)

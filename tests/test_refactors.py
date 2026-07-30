@@ -102,7 +102,6 @@ def test_main_keyboard_lists_jarvis_sections():
     labels = [button.text for row in keyboard.keyboard for button in row]
 
     assert "🤖 JARVIS" in labels
-    assert "⚙ Settings" in labels
 
 
 # Note: test_other_assets_keyboard_lists_supported_assets and test_back_target_from_other_assets_returns_to_other_assets

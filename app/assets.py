@@ -385,7 +385,6 @@ ASSETS: dict[str, AssetConfig] = {
 # ---------------------------------------------------------------------------
 
 BTN_BACK = "⬅️ Back"
-BTN_SETTINGS = "⚙ Settings"
 BTN_LATEST_SIGNAL = "📊 Latest Signal"
 BTN_LATEST_NEWS = "📰 Latest News"
 BTN_AI_ANALYSIS = "📰 AI News Analysis"

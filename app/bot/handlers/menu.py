@@ -11,10 +11,10 @@ from app.bot.keyboards import (
     BTN_BACK, BTN_JARVIS, BTN_MORNING_BRIEFING, BTN_MARKET_OVERVIEW,
     BTN_AI_JARVIS, BTN_NEWS, BTN_MARKET_ANALYSIS, BTN_ECONOMIC_CALENDAR,
     BTN_TRADES, BTN_CHART_ANALYSIS, BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY,
-    BTN_SETTINGS, BTN_PORTFOLIO, BTN_JARVIS_HOME, BTN_AI_ANALYSIS, BTN_RSI,
+    BTN_PORTFOLIO, BTN_JARVIS_HOME, BTN_AI_ANALYSIS, BTN_RSI,
     BTN_TECHNICAL, BTN_SIGNAL_HISTORY, BTN_REFRESH, BTN_LATEST_SIGNAL, BTN_LATEST_NEWS,
     build_main_keyboard, build_dashboard_keyboard, build_gold_dashboard_keyboard,
-    pick_dashboard_keyboard, build_trades_menu_keyboard, build_settings_keyboard,
+    pick_dashboard_keyboard, build_trades_menu_keyboard,
     build_placeholder_keyboard,
 )
 from app.bot.formatters import format_portfolio_for_telegram
@@ -174,20 +174,6 @@ async def show_morning_briefing_handler(
                 await update.message.reply_text(f"⚠️ Не удалось загрузить брифинг: {e}")
 
 
-async def show_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["nav"] = "placeholder"
-    context.user_data["return_nav"] = "main"
-    text = (
-        "⚙ <b>Settings</b>\n\n"
-        "This feature will be implemented in a future version of JARVIS."
-    )
-    await update.message.reply_text(
-        text,
-        parse_mode="HTML",
-        reply_markup=build_placeholder_keyboard(),
-    )
-
-
 async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await task_manager.cancel(_task_key(update), reason="navigated back")
 
@@ -219,7 +205,7 @@ async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await show_trades_menu(update, context, "XAUUSD")
     elif nav == "analyze_screenshot":
         await show_trades_menu(update, context, "XAUUSD")
-    elif nav in ("settings", "placeholder", "log_trade", "ai_chat"):
+    elif nav in ("placeholder", "log_trade", "ai_chat"):
         # For log_trade, clear state and return to the Trades submenu
         if nav == "log_trade":
             asset = context.user_data.pop("log_trade_asset", None)
@@ -257,5 +243,4 @@ def get_main_menu_action(button_text: str) -> str | None:
         BTN_PORTFOLIO: "portfolio",
         BTN_CHART_ANALYSIS: "chart_analysis",
         BTN_CROWD_SENTIMENT: "crowd_sentiment",
-        BTN_SETTINGS: "placeholder:Settings",
     }.get(button_text)

@@ -16,7 +16,6 @@ from app.assets import (
     BTN_PORTFOLIO,
     BTN_REFRESH,
     BTN_RSI,
-    BTN_SETTINGS,
     BTN_SIGNAL_HISTORY,
     BTN_TECHNICAL,
     BTN_TRADE_HISTORY,
@@ -75,7 +74,6 @@ def build_main_keyboard() -> ReplyKeyboardMarkup:
             [BTN_CHART_ANALYSIS],
             [BTN_CROWD_SENTIMENT],
             [BTN_MARKET_HISTORY],
-            [BTN_SETTINGS],
         ],
         resize_keyboard=True,
     )
@@ -124,10 +122,6 @@ def build_trades_menu_keyboard() -> ReplyKeyboardMarkup:
         ],
         resize_keyboard=True,
     )
-
-
-def build_settings_keyboard() -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True)
 
 
 def build_portfolio_actions_keyboard() -> ReplyKeyboardMarkup:
