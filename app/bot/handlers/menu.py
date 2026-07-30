@@ -247,17 +247,15 @@ async def handle_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 def get_main_menu_action(button_text: str) -> str | None:
     return {
-        BTN_JARVIS: "placeholder:JARVIS",
+        BTN_JARVIS: "jarvis",
         BTN_MORNING_BRIEFING: "morning_briefing",
         BTN_MARKET_OVERVIEW: "market_overview",
-        BTN_AI_JARVIS: "placeholder:AI JARVIS",
-        BTN_NEWS: "placeholder:News",
+        BTN_AI_JARVIS: "ai_jarvis",
+        BTN_NEWS: "news",
         BTN_MARKET_ANALYSIS: "market_analysis",
-        BTN_ECONOMIC_CALENDAR: "placeholder:Economic Calendar",
-        BTN_TRADES: "placeholder:Trades",
-        BTN_CHART_ANALYSIS: "placeholder:Chart Analysis",
-        BTN_CROWD_SENTIMENT: "placeholder:Crowd Sentiment",
         BTN_MARKET_HISTORY: "market_history",
         BTN_PORTFOLIO: "portfolio",
+        BTN_CHART_ANALYSIS: "placeholder:Chart Analysis",
+        BTN_CROWD_SENTIMENT: "placeholder:Crowd Sentiment",
         BTN_SETTINGS: "placeholder:Settings",
     }.get(button_text)

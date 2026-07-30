@@ -168,20 +168,6 @@ _AI_COMBINED_PROMPT = (
 )
 
 
-async def show_ai_jarvis_placeholder(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
-) -> None:
-    """Placeholder handler for AI JARVIS button."""
-    await show_placeholder(update, context, "AI JARVIS")
-
-
-async def show_news_placeholder(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
-) -> None:
-    """Placeholder handler for News button."""
-    await show_placeholder(update, context, "News")
-
-
 async def show_chart_analysis_placeholder(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
