@@ -17,7 +17,7 @@ from app.config import settings
 from app.models import get_db, GoldNewsCache
 from app.assets import normalize_ticker
 from app.task_manager import task_manager
-from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.utils import _safe_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -31,36 +31,33 @@ async def show_portfolio_handler(
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Считаю статистику портфеля...")
 
-    db, gen = _open_db()
-    try:
-        data = await async_portfolio_summary(db, ticker)
-        text = format_portfolio_for_telegram(data)
+    with db_session() as db:
         try:
-            await status_msg.edit_text(_truncate(text), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(_truncate(text), parse_mode="HTML")
-        
-        # Show portfolio actions keyboard
-        context.user_data["nav"] = "portfolio_actions"
-        context.user_data["portfolio_asset"] = ticker
-        await update.message.reply_text(
-            "Выберите действие:",
-            reply_markup=build_portfolio_actions_keyboard(),
-        )
-    except asyncio.CancelledError:
-        logger.info(f"show_portfolio_handler cancelled for {ticker}")
-        raise
-    except Exception as e:
-        logger.exception("show_portfolio_handler failed")
-        try:
-            await status_msg.edit_text("⚠️ Не удалось получить статистику портфеля, попробуйте позже.")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось получить статистику портфеля: {e}")
-    finally:
-        db.close()
-        gen.close()
+            data = await async_portfolio_summary(db, ticker)
+            text = format_portfolio_for_telegram(data)
+            try:
+                await status_msg.edit_text(_truncate(text), parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(_truncate(text), parse_mode="HTML")
+
+            # Show portfolio actions keyboard
+            context.user_data["nav"] = "portfolio_actions"
+            context.user_data["portfolio_asset"] = ticker
+            await update.message.reply_text(
+                "Выберите действие:",
+                reply_markup=build_portfolio_actions_keyboard(),
+            )
+        except asyncio.CancelledError:
+            logger.info(f"show_portfolio_handler cancelled for {ticker}")
+            raise
+        except Exception as e:
+            logger.exception("show_portfolio_handler failed")
+            try:
+                await status_msg.edit_text("⚠️ Не удалось получить статистику портфеля, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось получить статистику портфеля: {e}")
 
 
 async def handle_portfolio_actions_message(
@@ -135,8 +132,7 @@ async def handle_balance_tx_message(
     tx_type = context.user_data.get("balance_tx_type", "DEPOSIT")
     asset = context.user_data.get("portfolio_asset", "XAUUSD")
 
-    db, gen = _open_db()
-    try:
+    with db_session() as db:
         from app.portfolio_engine import record_balance_transaction, get_balance_stats
         from app.async_helpers import async_portfolio_summary
 
@@ -173,9 +169,12 @@ async def handle_balance_tx_message(
             f"⚠️ Ошибка выполнения операции: {e}",
             reply_markup=build_portfolio_actions_keyboard(),
         )
-    finally:
-        db.close()
-        gen.close()
+    except Exception as e:
+        logger.exception("handle_balance_tx_message failed")
+        await update.message.reply_text(
+            f"⚠️ Ошибка выполнения операции: {e}",
+            reply_markup=build_portfolio_actions_keyboard(),
+        )
 
 
 # ---------------------------------------------------------------------------

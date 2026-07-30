@@ -21,7 +21,7 @@ from app.config import settings
 from app.models import get_db, ScreenshotAnalysis
 from app.assets import normalize_ticker
 from app.task_manager import task_manager
-from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.utils import _safe_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +71,7 @@ async def handle_screenshot_message(
         pattern_tags = signature["tags"] if signature else None
         pattern_summary = signature["summary"] if signature else None
 
-        db, gen = _open_db()
-        try:
+        with db_session() as db:
             await _save_screenshot_analysis_record(
                 db,
                 image_bytes,
@@ -81,9 +80,6 @@ async def handle_screenshot_message(
                 pattern_tags=pattern_tags,
                 pattern_summary=pattern_summary,
             )
-        finally:
-            db.close()
-            gen.close()
 
         text = _format_screenshot_analysis(data)
         try:
@@ -160,11 +156,10 @@ async def _handle_log_trade_photo(update: Update, context: ContextTypes.DEFAULT_
                 await update.message.reply_text("⚠️ Не удалось проанализировать скриншот, пожалуйста, попробуйте снова или нажмите Skip.")
             return
 
-        db, gen = _open_db()
-        signature = await run_blocking(extract_pattern_signature, {"screenshot_analysis": analysis})
-        pattern_tags = signature["tags"] if signature else None
-        pattern_summary = signature["summary"] if signature else None
-        try:
+        with db_session() as db:
+            signature = await run_blocking(extract_pattern_signature, {"screenshot_analysis": analysis})
+            pattern_tags = signature["tags"] if signature else None
+            pattern_summary = signature["summary"] if signature else None
             screenshot = save_screenshot_analysis(
                 db,
                 image_path=save_screenshot_file(image_bytes, "image/jpeg"),
@@ -175,9 +170,6 @@ async def _handle_log_trade_photo(update: Update, context: ContextTypes.DEFAULT_
             )
             trade_data["screenshot_analysis_id"] = screenshot.id
             context.user_data["log_trade_data"] = trade_data
-        finally:
-            db.close()
-            gen.close()
 
         context.user_data["log_trade_step"] = "result"
         await status_msg.edit_text(

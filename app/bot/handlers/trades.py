@@ -32,7 +32,7 @@ from app.journal_engine import (
 from app.portfolio_engine import get_portfolio_stats
 from app.assets import get_asset, normalize_ticker
 from app.task_manager import task_manager
-from app.bot.utils import _open_db, _safe_delete_message, _safe_delete_message_by_id
+from app.bot.utils import _safe_delete_message, _safe_delete_message_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -238,78 +238,75 @@ async def handle_log_trade_message(
         if text == BTN_CONFIRM:
             # Save the trade
             asset_ticker = context.user_data.get("log_trade_asset", "XAUUSD")
-            db, gen = _open_db()
-            try:
-                trade = journal_log_trade(
-                    db,
-                    asset=asset_ticker,
-                    direction=trade_data["direction"],
-                    entry_price=trade_data["entry_price"],
-                    exit_price=trade_data.get("exit_price"),
-                    stop_loss=trade_data.get("stop_loss"),
-                    take_profit=trade_data.get("take_profit"),
-                    strategy_tag=trade_data.get("strategy_tag"),
-                    notes=trade_data.get("notes"),
-                    reason=trade_data.get("reason"),
-                    result_amount=trade_data.get("result_amount"),
-                    is_profit=trade_data.get("is_profit"),
-                    status="CLOSED",
-                    lot_size=trade_data.get("lot_size"),
-                )
-                if trade_data.get("screenshot_analysis_id"):
-                    screenshot = db.query(ScreenshotAnalysis).filter(
-                        ScreenshotAnalysis.id == trade_data["screenshot_analysis_id"]
-                    ).first()
-                    if screenshot:
-                        screenshot.trade_id = trade.id
-                        db.commit()
+            with db_session() as db:
+                try:
+                    trade = journal_log_trade(
+                        db,
+                        asset=asset_ticker,
+                        direction=trade_data["direction"],
+                        entry_price=trade_data["entry_price"],
+                        exit_price=trade_data.get("exit_price"),
+                        stop_loss=trade_data.get("stop_loss"),
+                        take_profit=trade_data.get("take_profit"),
+                        strategy_tag=trade_data.get("strategy_tag"),
+                        notes=trade_data.get("notes"),
+                        reason=trade_data.get("reason"),
+                        result_amount=trade_data.get("result_amount"),
+                        is_profit=trade_data.get("is_profit"),
+                        status="CLOSED",
+                        lot_size=trade_data.get("lot_size"),
+                    )
+                    if trade_data.get("screenshot_analysis_id"):
+                        screenshot = db.query(ScreenshotAnalysis).filter(
+                            ScreenshotAnalysis.id == trade_data["screenshot_analysis_id"]
+                        ).first()
+                        if screenshot:
+                            screenshot.trade_id = trade.id
+                            db.commit()
 
-                # Clear state
-                context.user_data.pop("log_trade_asset", None)
-                context.user_data.pop("log_trade_step", None)
-                context.user_data.pop("log_trade_data", None)
+                    # Clear state
+                    context.user_data.pop("log_trade_asset", None)
+                    context.user_data.pop("log_trade_step", None)
+                    context.user_data.pop("log_trade_data", None)
 
-                result_emoji = "🟢" if trade.is_profit else "🔴"
-                result_text = "Profit" if trade.is_profit else "Loss"
+                    result_emoji = "🟢" if trade.is_profit else "🔴"
+                    result_text = "Profit" if trade.is_profit else "Loss"
 
-                lines = [
-                    "✅ <b>Trade Added to History</b>",
-                    "━━━━━━━━━━━━━━",
-                    f"🆔 Trade ID: <b>{trade.id}</b>",
-                    f"📊 Asset: {trade.asset}",
-                    f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
-                    f"💰 Entry Price: <b>{trade.entry_price}</b>",
-                    f"💵 Exit Price: <b>{trade.exit_price}</b>",
-                    f"📏 Lot Size: <b>{trade_data.get('lot_size', 'N/A')}</b>",
-                ]
-                if trade.reason:
-                    lines.append(f"💡 Reason: {html.escape(trade.reason)}")
-                lines.append(f"{result_emoji} Result: {result_text}")
-                lines.append(f"💵 Amount: <b>{trade.result_amount}</b>")
-                lines.append(f"📊 Return: <b>{trade.result_pct:.2f}%</b>")
-                lines.append("━━━━━━━━━━━━━━")
+                    lines = [
+                        "✅ <b>Trade Added to History</b>",
+                        "━━━━━━━━━━━━━━",
+                        f"🆔 Trade ID: <b>{trade.id}</b>",
+                        f"📊 Asset: {trade.asset}",
+                        f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+                        f"💰 Entry Price: <b>{trade.entry_price}</b>",
+                        f"💵 Exit Price: <b>{trade.exit_price}</b>",
+                        f"📏 Lot Size: <b>{trade_data.get('lot_size', 'N/A')}</b>",
+                    ]
+                    if trade.reason:
+                        lines.append(f"💡 Reason: {html.escape(trade.reason)}")
+                    lines.append(f"{result_emoji} Result: {result_text}")
+                    lines.append(f"💵 Amount: <b>{trade.result_amount}</b>")
+                    lines.append(f"📊 Return: <b>{trade.result_pct:.2f}%</b>")
+                    lines.append("━━━━━━━━━━━━━━")
 
-                await update.message.reply_text(
-                    "\n".join(lines),
-                    parse_mode="HTML",
-                )
+                    await update.message.reply_text(
+                        "\n".join(lines),
+                        parse_mode="HTML",
+                    )
 
-                # Return to the Trades submenu instead of intermediate buttons
-                asset_ticker = context.user_data.get("log_trade_asset", "XAUUSD")
-                await show_trades_menu(update, context, asset_ticker)
-            except Exception as e:
-                logger.exception("log_trade failed")
-                context.user_data.pop("log_trade_asset", None)
-                context.user_data.pop("log_trade_step", None)
-                context.user_data.pop("log_trade_data", None)
-                await update.message.reply_text(
-                    f"⚠️ Error saving trade: {e}",
-                )
-                asset = context.user_data.get("log_trade_asset", "XAUUSD")
-                await show_trades_menu(update, context, asset)
-            finally:
-                db.close()
-                gen.close()
+                    # Return to the Trades submenu instead of intermediate buttons
+                    asset_ticker = context.user_data.get("log_trade_asset", "XAUUSD")
+                    await show_trades_menu(update, context, asset_ticker)
+                except Exception as e:
+                    logger.exception("log_trade failed")
+                    context.user_data.pop("log_trade_asset", None)
+                    context.user_data.pop("log_trade_step", None)
+                    context.user_data.pop("log_trade_data", None)
+                    await update.message.reply_text(
+                        f"⚠️ Error saving trade: {e}",
+                    )
+                    asset = context.user_data.get("log_trade_asset", "XAUUSD")
+                    await show_trades_menu(update, context, asset)
             return
         else:
             await update.message.reply_text(
@@ -435,59 +432,56 @@ async def handle_open_trade_message(
 
         # All data collected, create the trade
         asset = context.user_data.get("open_trade_asset", "XAUUSD")
-        db, gen = _open_db()
-        try:
-            trade = journal_log_trade(
-                db,
-                asset=asset,
-                direction=trade_data["direction"],
-                entry_price=trade_data["entry_price"],
-                stop_loss=trade_data.get("stop_loss"),
-                take_profit=trade_data.get("take_profit"),
-                strategy_tag=trade_data.get("strategy_tag"),
-                notes=trade_data.get("notes"),
-            )
-            # Clear state after successful creation
-            context.user_data.pop("open_trade_asset", None)
-            context.user_data.pop("open_trade_step", None)
-            context.user_data.pop("open_trade_data", None)
+        with db_session() as db:
+            try:
+                trade = journal_log_trade(
+                    db,
+                    asset=asset,
+                    direction=trade_data["direction"],
+                    entry_price=trade_data["entry_price"],
+                    stop_loss=trade_data.get("stop_loss"),
+                    take_profit=trade_data.get("take_profit"),
+                    strategy_tag=trade_data.get("strategy_tag"),
+                    notes=trade_data.get("notes"),
+                )
+                # Clear state after successful creation
+                context.user_data.pop("open_trade_asset", None)
+                context.user_data.pop("open_trade_step", None)
+                context.user_data.pop("open_trade_data", None)
 
-            lines = [
-                "✅ Trade successfully created",
-                "━━━━━━━━━━━━━━",
-                f"🆔 Trade ID: <b>{trade.id}</b>",
-                f"📊 Asset: {trade.asset}",
-                f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
-                f"💰 Entry Price: <b>{trade.entry_price}</b>",
-            ]
-            if trade.stop_loss is not None:
-                lines.append(f"🛑 Stop Loss: {trade.stop_loss}")
-            if trade.take_profit is not None:
-                lines.append(f"🎯 Take Profit: {trade.take_profit}")
-            if trade.strategy_tag is not None:
-                lines.append(f"🏷 Strategy Tag: {trade.strategy_tag}")
-            lines.append(f"📌 Status: <b>{trade.status}</b>")
-            if trade.notes is not None:
-                lines.append(f"📝 Notes: {trade.notes}")
+                lines = [
+                    "✅ Trade successfully created",
+                    "━━━━━━━━━━━━━━",
+                    f"🆔 Trade ID: <b>{trade.id}</b>",
+                    f"📊 Asset: {trade.asset}",
+                    f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+                    f"💰 Entry Price: <b>{trade.entry_price}</b>",
+                ]
+                if trade.stop_loss is not None:
+                    lines.append(f"🛑 Stop Loss: {trade.stop_loss}")
+                if trade.take_profit is not None:
+                    lines.append(f"🎯 Take Profit: {trade.take_profit}")
+                if trade.strategy_tag is not None:
+                    lines.append(f"🏷 Strategy Tag: {trade.strategy_tag}")
+                lines.append(f"📌 Status: <b>{trade.status}</b>")
+                if trade.notes is not None:
+                    lines.append(f"📝 Notes: {trade.notes}")
 
-            await update.message.reply_text(
-                "\n".join(lines),
-                parse_mode="HTML",
-            )
-            await show_dashboard(update, context, asset)
-        except Exception as e:
-            logger.exception("open_trade failed")
-            # Clear state on failure
-            context.user_data.pop("open_trade_asset", None)
-            context.user_data.pop("open_trade_step", None)
-            context.user_data.pop("open_trade_data", None)
-            await update.message.reply_text(
-                f"⚠️ Error creating trade: {e}",
-            )
-            await show_dashboard(update, context, asset)
-        finally:
-            db.close()
-            gen.close()
+                await update.message.reply_text(
+                    "\n".join(lines),
+                    parse_mode="HTML",
+                )
+                await show_dashboard(update, context, asset)
+            except Exception as e:
+                logger.exception("open_trade failed")
+                # Clear state on failure
+                context.user_data.pop("open_trade_asset", None)
+                context.user_data.pop("open_trade_step", None)
+                context.user_data.pop("open_trade_data", None)
+                await update.message.reply_text(
+                    f"⚠️ Error creating trade: {e}",
+                )
+                await show_dashboard(update, context, asset)
         return
 
 
@@ -504,12 +498,8 @@ async def start_close_trade(
     context.user_data["close_trade_asset"] = asset
     context.user_data["close_trade_step"] = "select_trade"
 
-    db, gen = _open_db()
-    try:
+    with db_session() as db:
         open_trades = journal_get_open_trades(db, asset=asset)
-    finally:
-        db.close()
-        gen.close()
 
     if not open_trades:
         context.user_data.pop("close_trade_asset", None)
@@ -547,75 +537,72 @@ async def show_trade_history_handler(
             pass
 
     status_msg = await update.message.reply_text("⏳ Загружаю историю сделок...")
-    db, gen = _open_db()
-    try:
-        total = journal_get_trades_count(db, asset="XAUUSD")
-        trades = journal_get_trades_page(
-            db, asset="XAUUSD", offset=page * TRADE_HISTORY_PAGE_SIZE, limit=TRADE_HISTORY_PAGE_SIZE
-        )
+    with db_session() as db:
+        try:
+            total = journal_get_trades_count(db, asset="XAUUSD")
+            trades = journal_get_trades_page(
+                db, asset="XAUUSD", offset=page * TRADE_HISTORY_PAGE_SIZE, limit=TRADE_HISTORY_PAGE_SIZE
+            )
 
-        if not trades:
-            text = "ℹ️ Пока нет сделок." if page == 0 else "ℹ️ Больше сделок нет."
+            if not trades:
+                text = "ℹ️ Пока нет сделок." if page == 0 else "ℹ️ Больше сделок нет."
+                has_prev = page > 0
+                try:
+                    await _safe_delete_message(status_msg)
+                except Exception:
+                    pass
+                sent = await update.message.reply_text(
+                    text, reply_markup=build_trade_history_keyboard(has_prev, False)
+                )
+                context.user_data["trade_history_msg_id"] = sent.message_id
+                return
+
+            lines = ["<b>📜 Trade History</b>"]
+            for t in trades:
+                date_str = (t.closed_at or t.opened_at).strftime("%d.%m.%Y")
+                lot_str = f"{t.lot_size}" if t.lot_size is not None else "—"
+                if t.status == "OPEN":
+                    lines.append(f"🟡 {t.direction} (OPEN)")
+                    lines.append(f"Entry: {t.entry_price}  •  Exit: —  •  Lot: {lot_str}")
+                    lines.append(f"P/L: —  •  {date_str}")
+                else:
+                    if t.result_pct is not None and t.result_pct > 0:
+                        emoji, sign = "🟢", "+"
+                    else:
+                        emoji, sign = "🔴", ""
+                    pnl = f"{sign}{t.result_pct:.2f}%" if t.result_pct is not None else "—"
+                    if t.result_amount is not None:
+                        pnl += f" ({sign}{t.result_amount})"
+                    lines.append(f"{emoji} {t.direction}")
+                    lines.append(f"Entry: {t.entry_price}  •  Exit: {t.exit_price}  •  Lot: {lot_str}")
+                    lines.append(f"P/L: {pnl}  •  {date_str}")
+                lines.append("")  # spacer between trades
+
+            if lines and lines[-1] == "":
+                lines = lines[:-1]
+
             has_prev = page > 0
+            has_next = (page + 1) * TRADE_HISTORY_PAGE_SIZE < total
+            lines.append("")
+            lines.append(f"Page {page + 1} / {max(1, -(-total // TRADE_HISTORY_PAGE_SIZE))}")
+
             try:
                 await _safe_delete_message(status_msg)
             except Exception:
                 pass
             sent = await update.message.reply_text(
-                text, reply_markup=build_trade_history_keyboard(has_prev, False)
+                _truncate("\n".join(lines)),
+                parse_mode="HTML",
+                reply_markup=build_trade_history_keyboard(has_prev, has_next),
             )
             context.user_data["trade_history_msg_id"] = sent.message_id
-            return
-
-        lines = ["<b>📜 Trade History</b>"]
-        for t in trades:
-            date_str = (t.closed_at or t.opened_at).strftime("%d.%m.%Y")
-            lot_str = f"{t.lot_size}" if t.lot_size is not None else "—"
-            if t.status == "OPEN":
-                lines.append(f"🟡 {t.direction} (OPEN)")
-                lines.append(f"Entry: {t.entry_price}  •  Exit: —  •  Lot: {lot_str}")
-                lines.append(f"P/L: —  •  {date_str}")
-            else:
-                if t.result_pct is not None and t.result_pct > 0:
-                    emoji, sign = "🟢", "+"
-                else:
-                    emoji, sign = "🔴", ""
-                pnl = f"{sign}{t.result_pct:.2f}%" if t.result_pct is not None else "—"
-                if t.result_amount is not None:
-                    pnl += f" ({sign}{t.result_amount})"
-                lines.append(f"{emoji} {t.direction}")
-                lines.append(f"Entry: {t.entry_price}  •  Exit: {t.exit_price}  •  Lot: {lot_str}")
-                lines.append(f"P/L: {pnl}  •  {date_str}")
-            lines.append("")  # spacer between trades
-
-        if lines and lines[-1] == "":
-            lines = lines[:-1]
-
-        has_prev = page > 0
-        has_next = (page + 1) * TRADE_HISTORY_PAGE_SIZE < total
-        lines.append("")
-        lines.append(f"Page {page + 1} / {max(1, -(-total // TRADE_HISTORY_PAGE_SIZE))}")
-
-        try:
-            await _safe_delete_message(status_msg)
-        except Exception:
-            pass
-        sent = await update.message.reply_text(
-            _truncate("\n".join(lines)),
-            parse_mode="HTML",
-            reply_markup=build_trade_history_keyboard(has_prev, has_next),
-        )
-        context.user_data["trade_history_msg_id"] = sent.message_id
-    except Exception as e:
-        logger.exception("show_trade_history_handler failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
-    finally:
-        db.close()
-        gen.close()
+        except Exception as e:
+            logger.exception("show_trade_history_handler failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
 
 
 async def show_trade_statistics_handler(
@@ -623,9 +610,9 @@ async def show_trade_statistics_handler(
 ) -> None:
     """Build and send journal statistics computed from existing trade history."""
     status_msg = await update.message.reply_text("⏳ Считаю статистику...")
-    db, gen = _open_db()
-    try:
-        stats = journal_compute_trade_stats(db, asset="XAUUSD")
+    with db_session() as db:
+        try:
+            stats = journal_compute_trade_stats(db, asset="XAUUSD")
 
         def _pct(v):
             return "—" if v is None else f"{v:+.2f}%" if v != 0 else "0.00%"
@@ -656,16 +643,13 @@ async def show_trade_statistics_handler(
         except Exception:
             await _safe_delete_message(status_msg)
             await update.message.reply_text("\n".join(lines), parse_mode="HTML")
-    except Exception as e:
-        logger.exception("show_trade_statistics_handler failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось посчитать статистику: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось посчитать статистику: {e}")
-    finally:
-        db.close()
-        gen.close()
+        except Exception as e:
+            logger.exception("show_trade_statistics_handler failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось посчитать статистику: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось посчитать статистику: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -697,12 +681,8 @@ async def handle_close_trade_message(
         # Parse the selected trade from button text like "BUY @4010" or "SELL @4045"
         # Extract entry price from the button text
         if "@" not in text:
-            db, gen = _open_db()
-            try:
+            with db_session() as db:
                 open_trades = journal_get_open_trades(db, asset=context.user_data.get("close_trade_asset"))
-            finally:
-                db.close()
-                gen.close()
             await update.message.reply_text(
                 "❌ Invalid selection. Please select a trade from the list.",
                 reply_markup=build_close_trade_keyboard(open_trades),
@@ -713,12 +693,8 @@ async def handle_close_trade_message(
             entry_price_str = text.split("@")[1].strip()
             entry_price = float(entry_price_str)
         except (IndexError, ValueError):
-            db, gen = _open_db()
-            try:
+            with db_session() as db:
                 open_trades = journal_get_open_trades(db, asset=context.user_data.get("close_trade_asset"))
-            finally:
-                db.close()
-                gen.close()
             await update.message.reply_text(
                 "❌ Invalid selection. Please select a trade from the list.",
                 reply_markup=build_close_trade_keyboard(open_trades),
@@ -726,8 +702,7 @@ async def handle_close_trade_message(
             return
 
         asset = context.user_data.get("close_trade_asset", "XAUUSD")
-        db, gen = _open_db()
-        try:
+        with db_session() as db:
             open_trades = journal_get_open_trades(db, asset=asset)
             # Find the trade with matching entry price
             selected_trade = None
@@ -753,9 +728,6 @@ async def handle_close_trade_message(
                 "Exit price?",
                 reply_markup=ReplyKeyboardMarkup([["Cancel"]], resize_keyboard=True),
             )
-        finally:
-            db.close()
-            gen.close()
         return
 
     if step == "exit_price":
@@ -791,53 +763,50 @@ async def handle_close_trade_message(
         # other step in this flow already reads it from.
         asset = context.user_data.get("close_trade_asset", "XAUUSD")
 
-        db, gen = _open_db()
-        try:
-            trade = journal_close_trade(db, trade_id=trade_id, exit_price=exit_price, notes=notes)
-            if trade is None:
+        with db_session() as db:
+            try:
+                trade = journal_close_trade(db, trade_id=trade_id, exit_price=exit_price, notes=notes)
+                if trade is None:
+                    context.user_data.pop("close_trade_asset", None)
+                    context.user_data.pop("close_trade_step", None)
+                    context.user_data.pop("close_trade_data", None)
+                    await update.message.reply_text(
+                        "Trade not found or already closed.",
+                    )
+                    await show_dashboard(update, context, asset)
+                    return
+
+                # Clear state after successful close
+                context.user_data.pop("close_trade_asset", None)
+                context.user_data.pop("close_trade_step", None)
+                context.user_data.pop("close_trade_data", None)
+
+                result_emoji = "🟢 Profit" if trade.result_pct > 0 else "🔴 Loss"
+                lines = [
+                    "✅ Trade Closed",
+                    "━━━━━━━━━━━━━━",
+                    f"🆔 Trade ID: <b>{trade.id}</b>",
+                    f"📊 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+                    f"💰 Entry Price: <b>{trade.entry_price}</b>",
+                    f"💵 Exit Price: <b>{trade.exit_price}</b>",
+                    f"📊 Result: <b>{trade.result_pct:.2f}%</b>",
+                    f"📌 Status: <b>{trade.status}</b>",
+                    f"{result_emoji}",
+                ]
+                await update.message.reply_text(
+                    "\n".join(lines),
+                    parse_mode="HTML",
+                )
+                await show_dashboard(update, context, asset)
+            except Exception as e:
+                logger.exception("close_trade failed")
                 context.user_data.pop("close_trade_asset", None)
                 context.user_data.pop("close_trade_step", None)
                 context.user_data.pop("close_trade_data", None)
                 await update.message.reply_text(
-                    "Trade not found or already closed.",
+                    f"⚠️ Error closing trade: {e}",
                 )
                 await show_dashboard(update, context, asset)
-                return
-
-            # Clear state after successful close
-            context.user_data.pop("close_trade_asset", None)
-            context.user_data.pop("close_trade_step", None)
-            context.user_data.pop("close_trade_data", None)
-
-            result_emoji = "🟢 Profit" if trade.result_pct > 0 else "🔴 Loss"
-            lines = [
-                "✅ Trade Closed",
-                "━━━━━━━━━━━━━━",
-                f"🆔 Trade ID: <b>{trade.id}</b>",
-                f"📊 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
-                f"💰 Entry Price: <b>{trade.entry_price}</b>",
-                f"💵 Exit Price: <b>{trade.exit_price}</b>",
-                f"📊 Result: <b>{trade.result_pct:.2f}%</b>",
-                f"📌 Status: <b>{trade.status}</b>",
-                f"{result_emoji}",
-            ]
-            await update.message.reply_text(
-                "\n".join(lines),
-                parse_mode="HTML",
-            )
-            await show_dashboard(update, context, asset)
-        except Exception as e:
-            logger.exception("close_trade failed")
-            context.user_data.pop("close_trade_asset", None)
-            context.user_data.pop("close_trade_step", None)
-            context.user_data.pop("close_trade_data", None)
-            await update.message.reply_text(
-                f"⚠️ Error closing trade: {e}",
-            )
-            await show_dashboard(update, context, asset)
-        finally:
-            db.close()
-            gen.close()
         return
 
 

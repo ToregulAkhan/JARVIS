@@ -31,7 +31,7 @@ from app.telegram_bot import send_telegram_message
 from app.morning_briefing import format_briefing_for_telegram
 from app.market_overview import build_market_overview, format_market_overview, generate_overview_chart
 from app.market_analysis import build_market_analysis, format_market_analysis
-from app.bot.utils import _open_db, _safe_delete_message, _safe_delete_message_by_id
+from app.bot.utils import _safe_delete_message, _safe_delete_message_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -153,28 +153,25 @@ async def show_morning_briefing_handler(
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Собираю утренний брифинг...")
 
-    db, gen = _open_db()
-    try:
-        briefing = await async_build_morning_briefing(db, ticker)
-        text = format_briefing_for_telegram(briefing)
+    with db_session() as db:
         try:
-            await status_msg.edit_text(_truncate(text), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(_truncate(text), parse_mode="HTML")
-    except asyncio.CancelledError:
-        logger.info(f"show_morning_briefing_handler cancelled for {ticker}")
-        raise
-    except Exception as e:
-        logger.exception("show_morning_briefing_handler failed")
-        try:
-            await status_msg.edit_text("⚠️ Не удалось загрузить брифинг, попробуйте позже.")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось загрузить брифинг: {e}")
-    finally:
-        db.close()
-        gen.close()
+            briefing = await async_build_morning_briefing(db, ticker)
+            text = format_briefing_for_telegram(briefing)
+            try:
+                await status_msg.edit_text(_truncate(text), parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(_truncate(text), parse_mode="HTML")
+        except asyncio.CancelledError:
+            logger.info(f"show_morning_briefing_handler cancelled for {ticker}")
+            raise
+        except Exception as e:
+            logger.exception("show_morning_briefing_handler failed")
+            try:
+                await status_msg.edit_text("⚠️ Не удалось загрузить брифинг, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось загрузить брифинг: {e}")
 
 
 async def show_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

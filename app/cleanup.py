@@ -146,19 +146,17 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
 
 
 def run_cleanup_loop(stop_event: threading.Event | None = None) -> None:
-    from app.models import get_db
+    from app.models import db_session
 
     while stop_event is None or not stop_event.is_set():
-        db_gen = get_db()
-        db = next(db_gen)
         try:
-            try:
-                cleanup_expired_data(db)
-            except Exception:
-                logger.exception("Error during cleanup_expired_data")
-        finally:
-            db.close()
-            db_gen.close()
+            with db_session() as db:
+                try:
+                    cleanup_expired_data(db)
+                except Exception:
+                    logger.exception("Error during cleanup_expired_data")
+        except Exception:
+            logger.exception("Error in cleanup loop iteration")
         if stop_event is not None:
             stop_event.wait(settings.CLEANUP_INTERVAL_HOURS * 3600)
             continue

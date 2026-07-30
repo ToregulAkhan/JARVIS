@@ -23,7 +23,7 @@ from app.bot.keyboards import (
     BTN_DEPOSIT, BTN_WITHDRAW, BTN_NEW_TRADE,
     build_main_keyboard,
 )
-from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.utils import _safe_delete_message
 from app.bot.formatters import _truncate
 from app.config import settings
 from app.models import get_db
@@ -459,44 +459,41 @@ async def cmd_logtrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     status_msg = await update.message.reply_text("⏳ Создаю сделку...")
 
-    db, gen = _open_db()
-    try:
-        trade = journal_log_trade(
-            db,
-            asset=asset,
-            direction=direction,
-            entry_price=entry_price,
-            stop_loss=stop_loss,
-            take_profit=take_profit,
-        )
-        lines = [
-            "✅ <b>Trade Logged</b>",
-            "━━━━━━━━━━━━━━",
-            f"🆔 Trade ID: <b>{trade.id}</b>",
-            f"📊 Asset: {trade.asset}",
-            f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
-            f"💰 Entry Price: <b>{trade.entry_price}</b>",
-        ]
-        if trade.stop_loss is not None:
-            lines.append(f"🛑 Stop Loss: {trade.stop_loss}")
-        if trade.take_profit is not None:
-            lines.append(f"🎯 Take Profit: {trade.take_profit}")
-        lines.append(f"📌 Status: <b>{trade.status}</b>")
+    with db_session() as db:
         try:
-            await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
-    except Exception as e:
-        logger.exception("cmd_logtrade failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось создать сделку: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось создать сделку: {e}")
-    finally:
-        db.close()
-        gen.close()
+            trade = journal_log_trade(
+                db,
+                asset=asset,
+                direction=direction,
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+            )
+            lines = [
+                "✅ <b>Trade Logged</b>",
+                "━━━━━━━━━━━━━━",
+                f"🆔 Trade ID: <b>{trade.id}</b>",
+                f"📊 Asset: {trade.asset}",
+                f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+                f"💰 Entry Price: <b>{trade.entry_price}</b>",
+            ]
+            if trade.stop_loss is not None:
+                lines.append(f"🛑 Stop Loss: {trade.stop_loss}")
+            if trade.take_profit is not None:
+                lines.append(f"🎯 Take Profit: {trade.take_profit}")
+            lines.append(f"📌 Status: <b>{trade.status}</b>")
+            try:
+                await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+        except Exception as e:
+            logger.exception("cmd_logtrade failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось создать сделку: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось создать сделку: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -540,45 +537,42 @@ async def cmd_closetrade(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     status_msg = await update.message.reply_text("⏳ Закрываю сделку...")
 
-    db, gen = _open_db()
-    try:
-        trade = journal_close_trade(db, trade_id=trade_id, exit_price=exit_price, notes=notes)
-        if trade is None:
+    with db_session() as db:
+        try:
+            trade = journal_close_trade(db, trade_id=trade_id, exit_price=exit_price, notes=notes)
+            if trade is None:
+                try:
+                    await status_msg.edit_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
+                return
+
+            win = trade.result_pct is not None and trade.result_pct > 0
+            emoji = "✅" if win else "❌"
+            lines = [
+                f"{emoji} <b>Trade Closed</b>",
+                "━━━━━━━━━━━━━━",
+                f"🆔 Trade ID: <b>{trade.id}</b>",
+                f"📊 Asset: {trade.asset}",
+                f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
+                f"💰 Entry Price: {trade.entry_price}",
+                f"💵 Exit Price: <b>{trade.exit_price}</b>",
+                f"📊 Result: <b>{trade.result_pct:.2f}%</b>",
+                f"📌 Status: <b>{trade.status}</b>",
+            ]
             try:
-                await status_msg.edit_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
+                await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
             except Exception:
                 await _safe_delete_message(status_msg)
-                await update.message.reply_text("❌ Сделка не найдена или уже закрыта.", parse_mode="HTML")
-            return
-
-        win = trade.result_pct is not None and trade.result_pct > 0
-        emoji = "✅" if win else "❌"
-        lines = [
-            f"{emoji} <b>Trade Closed</b>",
-            "━━━━━━━━━━━━━━",
-            f"🆔 Trade ID: <b>{trade.id}</b>",
-            f"📊 Asset: {trade.asset}",
-            f"📈 Direction: {'🟢 BUY' if trade.direction == 'BUY' else '🔴 SELL'}",
-            f"💰 Entry Price: {trade.entry_price}",
-            f"💵 Exit Price: <b>{trade.exit_price}</b>",
-            f"📊 Result: <b>{trade.result_pct:.2f}%</b>",
-            f"📌 Status: <b>{trade.status}</b>",
-        ]
-        try:
-            await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
-    except Exception as e:
-        logger.exception("cmd_closetrade failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось закрыть сделку: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось закрыть сделку: {e}")
-    finally:
-        db.close()
-        gen.close()
+                await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+        except Exception as e:
+            logger.exception("cmd_closetrade failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось закрыть сделку: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось закрыть сделку: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -593,45 +587,42 @@ async def cmd_trades(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
     status_msg = await update.message.reply_text("⏳ Загружаю историю сделок...")
 
-    db, gen = _open_db()
-    try:
-        trades = journal_get_recent_trades(db, limit=10)
-        if not trades:
+    with db_session() as db:
+        try:
+            trades = journal_get_recent_trades(db, limit=10)
+            if not trades:
+                try:
+                    await status_msg.edit_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
+                return
+
+            lines = ["📋 <b>Recent Trades</b>", "━━━━━━━━━━━━━━"]
+            for t in trades:
+                direction_emoji = "🟢" if t.direction == "BUY" else "🔴"
+                status_emoji = "🟢" if t.status == "OPEN" else "🔵"
+                result_str = ""
+                if t.result_pct is not None:
+                    sign = "+" if t.result_pct >= 0 else ""
+                    result_str = f" | {sign}{t.result_pct:.2f}%"
+                lines.append(
+                    f"#{t.id} {t.asset} {direction_emoji} {t.direction} "
+                    f"{status_emoji} {t.status}{result_str}"
+                )
+
             try:
-                await status_msg.edit_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
+                await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
             except Exception:
                 await _safe_delete_message(status_msg)
-                await update.message.reply_text("📭 В журнале пока нет сделок.", parse_mode="HTML")
-            return
-
-        lines = ["📋 <b>Recent Trades</b>", "━━━━━━━━━━━━━━"]
-        for t in trades:
-            direction_emoji = "🟢" if t.direction == "BUY" else "🔴"
-            status_emoji = "🟢" if t.status == "OPEN" else "🔵"
-            result_str = ""
-            if t.result_pct is not None:
-                sign = "+" if t.result_pct >= 0 else ""
-                result_str = f" | {sign}{t.result_pct:.2f}%"
-            lines.append(
-                f"#{t.id} {t.asset} {direction_emoji} {t.direction} "
-                f"{status_emoji} {t.status}{result_str}"
-            )
-
-        try:
-            await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
-    except Exception as e:
-        logger.exception("cmd_trades failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
-    finally:
-        db.close()
-        gen.close()
+                await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+        except Exception as e:
+            logger.exception("cmd_trades failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
 
 
 # ---------------------------------------------------------------------------

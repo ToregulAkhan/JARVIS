@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.cleanup import run_cleanup_loop
 from app.config import settings
 from app.logging_utils import configure_logging
-from app.models import init_db, get_db, Signal, News
+from app.models import init_db, get_db, db_session, Signal, News
 from app.assets import normalize_ticker
 from app.morning_briefing import build_morning_briefing, format_briefing_for_telegram
 from app.news_fetcher import fetch_all_feeds
@@ -57,10 +57,7 @@ def run_pipeline():
     """Один полный цикл: сбор → анализ → рассылка."""
     started = time.time()
     logger.info("Ручной запуск пайплайна")
-    db_gen = get_db()
-    db: Session = next(db_gen)
-
-    try:
+    with db_session() as db:
         new_news = fetch_all_feeds(db)
 
         if settings.SEND_RAW_NEWS_DIGEST and new_news:
@@ -68,9 +65,6 @@ def run_pipeline():
 
         new_signals = process_unprocessed_news(db)
         send_signals_to_telegram(new_signals, db)
-    finally:
-        db.close()
-        db_gen.close()
 
     logger.info("Pipeline completed", extra={"execution_time": f"{time.time() - started:.2f}s"})
 
@@ -84,34 +78,24 @@ def _require_admin_key(x_api_key: str | None) -> None:
 
 def _send_scheduled_morning_briefing() -> None:
     logger.info("Запуск автоматического morning briefing")
-    db_gen = get_db()
-    db: Session = next(db_gen)
-
     try:
-        briefing = build_morning_briefing(db, "XAUUSD")
-        message = format_briefing_for_telegram(briefing)
-        send_telegram_message(message)
+        with db_session() as db:
+            briefing = build_morning_briefing(db, "XAUUSD")
+            message = format_briefing_for_telegram(briefing)
+            send_telegram_message(message)
     except Exception as exc:
         logger.exception("Не удалось отправить автоматический morning briefing: %s", exc)
-    finally:
-        db.close()
-        db_gen.close()
 
 
 def _update_outcome_prices_job() -> None:
     """Background job to update outcome prices with current market data."""
     logger.info("Обновление цен для оценки сигналов")
-    db_gen = get_db()
-    db: Session = next(db_gen)
-
     try:
-        updated = update_outcome_prices(db)
-        logger.info(f"Обновлено {updated} outcome записей")
+        with db_session() as db:
+            updated = update_outcome_prices(db)
+            logger.info(f"Обновлено {updated} outcome записей")
     except Exception as exc:
         logger.exception("Не удалось обновить цены для outcomes: %s", exc)
-    finally:
-        db.close()
-        db_gen.close()
 
 
 @asynccontextmanager
@@ -127,20 +111,13 @@ async def lifespan(app: FastAPI):
     # One-time backfill of last week's calendar events to populate ~2 weeks of history
     if settings.CALENDAR_ARCHIVE_ENABLED:
         try:
-            db_gen = get_db()
-            db: Session = next(db_gen)
-            try:
+            with db_session() as db:
                 from app.calendar_engine import backfill_last_week_events
                 backfilled = backfill_last_week_events(db, min_importance="high")
                 if backfilled > 0:
                     logger.info(f"Initial calendar backfill completed: {backfilled} events from last week")
                 else:
                     logger.info("Initial calendar backfill: no new events to add (already up to date)")
-            except Exception as exc:
-                logger.warning(f"Initial calendar backfill failed: {exc}")
-            finally:
-                db.close()
-                db_gen.close()
         except Exception as exc:
             logger.warning(f"Failed to initialize calendar backfill: {exc}")
 
@@ -203,17 +180,13 @@ async def lifespan(app: FastAPI):
     if settings.CALENDAR_ARCHIVE_ENABLED:
         def _archive_calendar_job():
             """Archive calendar events to EconomicEvent table."""
-            db_gen = get_db()
-            db: Session = next(db_gen)
             try:
-                from app.calendar_engine import archive_calendar_events
-                updated = archive_calendar_events(db, min_importance="high")
-                logger.info(f"Calendar archive job completed: {updated} events archived")
+                with db_session() as db:
+                    from app.calendar_engine import archive_calendar_events
+                    updated = archive_calendar_events(db, min_importance="high")
+                    logger.info(f"Calendar archive job completed: {updated} events archived")
             except Exception as exc:
                 logger.exception("Calendar archive job failed: %s", exc)
-            finally:
-                db.close()
-                db_gen.close()
 
         calendar_scheduler = BackgroundScheduler()
         calendar_scheduler.add_job(

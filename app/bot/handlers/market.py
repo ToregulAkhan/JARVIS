@@ -23,7 +23,7 @@ from app.telegram_bot import send_telegram_message
 from app.market_overview import build_market_overview, format_market_overview, generate_overview_chart
 from app.market_analysis import build_market_analysis, format_market_analysis
 from app.calendar_engine import explain_gold_impact
-from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.utils import _safe_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -144,8 +144,7 @@ async def handle_market_history_query(
                 await update.message.reply_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
             return
 
-        db, gen = _open_db()
-        try:
+        with db_session() as db:
             candidates = find_candidate_situations(db, signature["tags"], limit=20)
             payload = build_candidate_payload(candidates)
             ranked = await run_blocking(
@@ -198,9 +197,6 @@ async def handle_market_history_query(
                 except Exception:
                     pass
                 await update.message.reply_text(text_result, parse_mode="HTML")
-        finally:
-            db.close()
-            gen.close()
     except Exception as e:
         logger.exception("handle_market_history_query failed")
         try:

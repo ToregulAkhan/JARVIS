@@ -24,7 +24,7 @@ from app.outcomes import get_outcome_stats
 from app.assets import get_asset, normalize_ticker
 from app.technical_analysis import get_technical_summary
 from app.task_manager import task_manager
-from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.utils import _safe_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -36,41 +36,38 @@ async def show_latest_signal(
 ) -> None:
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Загружаю последний сигнал...")
-    db, gen = _open_db()
-    try:
-        signal = get_latest_signal(db, ticker)
-        if not signal:
+    with db_session() as db:
+        try:
+            signal = get_latest_signal(db, ticker)
+            if not signal:
+                try:
+                    await status_msg.edit_text(f"ℹ️ Пока нет сигналов по {_asset_header(ticker)}.")
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text(f"ℹ️ Пока нет сигналов по {_asset_header(ticker)}.")
+                return
+
+            reasoning = html.escape(signal.reasoning or "")
+            text = (
+                f"📊 <b>Latest Signal — {_asset_header(ticker)}</b>\n\n"
+                f"Direction: {DIRECTION_LABEL.get(signal.direction, signal.direction)}\n"
+                f"AI confidence: {signal.confidence}/100\n"
+                f"Signal strength: {signal.signal_strength}/100\n"
+                f"Time: {signal.created_at.strftime('%d.%m.%Y %H:%M')}\n\n"
+                f"💡 {reasoning}"
+            )
             try:
-                await status_msg.edit_text(f"ℹ️ Пока нет сигналов по {_asset_header(ticker)}.")
+                await status_msg.edit_text(_truncate(text), parse_mode="HTML")
             except Exception:
                 await _safe_delete_message(status_msg)
-                await update.message.reply_text(f"ℹ️ Пока нет сигналов по {_asset_header(ticker)}.")
-            return
-
-        reasoning = html.escape(signal.reasoning or "")
-        text = (
-            f"📊 <b>Latest Signal — {_asset_header(ticker)}</b>\n\n"
-            f"Direction: {DIRECTION_LABEL.get(signal.direction, signal.direction)}\n"
-            f"AI confidence: {signal.confidence}/100\n"
-            f"Signal strength: {signal.signal_strength}/100\n"
-            f"Time: {signal.created_at.strftime('%d.%m.%Y %H:%M')}\n\n"
-            f"💡 {reasoning}"
-        )
-        try:
-            await status_msg.edit_text(_truncate(text), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(_truncate(text), parse_mode="HTML")
-    except Exception as e:
-        logger.exception("show_latest_signal failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось загрузить сигнал: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось загрузить сигнал: {e}")
-    finally:
-        db.close()
-        gen.close()
+                await update.message.reply_text(_truncate(text), parse_mode="HTML")
+        except Exception as e:
+            logger.exception("show_latest_signal failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось загрузить сигнал: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось загрузить сигнал: {e}")
 
 
 async def analyze_asset(
@@ -89,41 +86,38 @@ async def analyze_asset(
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Генерирую AI-анализ...")
 
-    db, gen = _open_db()
-    try:
-        report = await async_generate_asset_report(db, ticker)
+    with db_session() as db:
+        try:
+            report = await async_generate_asset_report(db, ticker)
 
-        if report is None:
+            if report is None:
+                try:
+                    await status_msg.edit_text(
+                        f"ℹ️ Пока нет важных новостей по {_asset_header(ticker)} для анализа."
+                    )
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text(
+                        f"ℹ️ Пока нет важных новостей по {_asset_header(ticker)} для анализа."
+                    )
+                return
+
             try:
-                await status_msg.edit_text(
-                    f"ℹ️ Пока нет важных новостей по {_asset_header(ticker)} для анализа."
-                )
+                await status_msg.edit_text(format_asset_report(report), parse_mode="HTML")
             except Exception:
                 await _safe_delete_message(status_msg)
-                await update.message.reply_text(
-                    f"ℹ️ Пока нет важных новостей по {_asset_header(ticker)} для анализа."
-                )
-            return
-
-        try:
-            await status_msg.edit_text(format_asset_report(report), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(format_asset_report(report), parse_mode="HTML")
-        await show_rsi(update, context, ticker)
-    except asyncio.CancelledError:
-        logger.info(f"analyze_asset cancelled for {ticker}")
-        raise
-    except Exception as e:
-        logger.exception("analyze_asset failed")
-        try:
-            await status_msg.edit_text("⚠️ Не удалось получить данные, попробуйте позже.")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось получить данные: {e}")
-    finally:
-        db.close()
-        gen.close()
+                await update.message.reply_text(format_asset_report(report), parse_mode="HTML")
+            await show_rsi(update, context, ticker)
+        except asyncio.CancelledError:
+            logger.info(f"analyze_asset cancelled for {ticker}")
+            raise
+        except Exception as e:
+            logger.exception("analyze_asset failed")
+            try:
+                await status_msg.edit_text("⚠️ Не удалось получить данные, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось получить данные: {e}")
 
 
 async def show_rsi(
@@ -210,8 +204,7 @@ async def show_accuracy(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
     status_msg = await update.message.reply_text("⏳ Загружаю статистику точности...")
-    db, gen = _open_db()
-    try:
+    with db_session() as db:
         stats = get_outcome_stats(db)
         text = (
             "📈 <b>Accuracy Overview</b>\n\n"
@@ -237,9 +230,6 @@ async def show_accuracy(
         except Exception:
             await _safe_delete_message(status_msg)
             await update.message.reply_text(f"⚠️ Не удалось загрузить статистику: {e}")
-    finally:
-        db.close()
-        gen.close()
 
 
 async def show_signal_history(
@@ -247,42 +237,39 @@ async def show_signal_history(
 ) -> None:
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Загружаю историю сигналов...")
-    db, gen = _open_db()
-    try:
-        signals = get_signal_history(db, ticker, limit=10)
-        if not signals:
+    with db_session() as db:
+        try:
+            signals = get_signal_history(db, ticker, limit=10)
+            if not signals:
+                try:
+                    await status_msg.edit_text(f"ℹ️ Пока нет истории сигналов по {_asset_header(ticker)}.")
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text(f"ℹ️ Пока нет истории сигналов по {_asset_header(ticker)}.")
+                return
+
+            lines = [f"📜 <b>Signal History — {_asset_header(ticker)}</b>\n"]
+            for s in signals:
+                emoji = {"UP": "🟢", "DOWN": "🔴", "NEUTRAL": "⚪️"}.get(
+                    s.direction, "⚪️"
+                )
+                lines.append(
+                    f"{emoji} {s.created_at.strftime('%d.%m %H:%M')} — "
+                    f"{s.direction}, strength {s.signal_strength}/100"
+                )
+
             try:
-                await status_msg.edit_text(f"ℹ️ Пока нет истории сигналов по {_asset_header(ticker)}.")
+                await status_msg.edit_text(_truncate("\n".join(lines)), parse_mode="HTML")
             except Exception:
                 await _safe_delete_message(status_msg)
-                await update.message.reply_text(f"ℹ️ Пока нет истории сигналов по {_asset_header(ticker)}.")
-            return
-
-        lines = [f"📜 <b>Signal History — {_asset_header(ticker)}</b>\n"]
-        for s in signals:
-            emoji = {"UP": "🟢", "DOWN": "🔴", "NEUTRAL": "⚪️"}.get(
-                s.direction, "⚪️"
-            )
-            lines.append(
-                f"{emoji} {s.created_at.strftime('%d.%m %H:%M')} — "
-                f"{s.direction}, strength {s.signal_strength}/100"
-            )
-
-        try:
-            await status_msg.edit_text(_truncate("\n".join(lines)), parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(_truncate("\n".join(lines)), parse_mode="HTML")
-    except Exception as e:
-        logger.exception("show_signal_history failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сигналов: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось загрузить историю сигналов: {e}")
-    finally:
-        db.close()
-        gen.close()
+                await update.message.reply_text(_truncate("\n".join(lines)), parse_mode="HTML")
+        except Exception as e:
+            logger.exception("show_signal_history failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось загрузить историю сигналов: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось загрузить историю сигналов: {e}")
 
 
 async def refresh_asset(
@@ -291,48 +278,45 @@ async def refresh_asset(
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Обновляю данные...")
 
-    db, gen = _open_db()
-    try:
-        new_news = await async_fetch_all_feeds(db)
-        relevant_new = [
-            n for n in new_news
-            if is_relevant_to_asset(n.title or "", ticker)
-        ]
-
-        new_signals = await async_process_unprocessed_news(db, ticker)
-        await async_send_signals_to_telegram(new_signals, db, asset=ticker)
-
-        strong = [
-            s for s in new_signals
-            if (s.signal_strength or 0) >= settings.SIGNAL_THRESHOLD
-        ]
-
-        text = (
-            f"✅ <b>{html.escape(_asset_header(ticker))}</b>\n\n"
-            f"New articles (all feeds): {len(new_news)}\n"
-            f"Relevant to {ticker}: {len(relevant_new)}\n"
-            f"New signals: {len(new_signals)}\n"
-            f"Strong signals sent (≥{settings.SIGNAL_THRESHOLD}): {len(strong)}"
-        )
+    with db_session() as db:
         try:
-            await status_msg.edit_text(text, parse_mode="HTML")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(text, parse_mode="HTML")
-        await show_rsi(update, context, ticker)
-    except asyncio.CancelledError:
-        logger.info(f"refresh_asset cancelled for {ticker}")
-        raise
-    except Exception as e:
-        logger.exception("refresh_asset failed")
-        try:
-            await status_msg.edit_text("⚠️ Не удалось обновить данные, попробуйте позже.")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось обновить данные: {e}")
-    finally:
-        db.close()
-        gen.close()
+            new_news = await async_fetch_all_feeds(db)
+            relevant_new = [
+                n for n in new_news
+                if is_relevant_to_asset(n.title or "", ticker)
+            ]
+
+            new_signals = await async_process_unprocessed_news(db, ticker)
+            await async_send_signals_to_telegram(new_signals, db, asset=ticker)
+
+            strong = [
+                s for s in new_signals
+                if (s.signal_strength or 0) >= settings.SIGNAL_THRESHOLD
+            ]
+
+            text = (
+                f"✅ <b>{html.escape(_asset_header(ticker))}</b>\n\n"
+                f"New articles (all feeds): {len(new_news)}\n"
+                f"Relevant to {ticker}: {len(relevant_new)}\n"
+                f"New signals: {len(new_signals)}\n"
+                f"Strong signals sent (≥{settings.SIGNAL_THRESHOLD}): {len(strong)}"
+            )
+            try:
+                await status_msg.edit_text(text, parse_mode="HTML")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(text, parse_mode="HTML")
+            await show_rsi(update, context, ticker)
+        except asyncio.CancelledError:
+            logger.info(f"refresh_asset cancelled for {ticker}")
+            raise
+        except Exception as e:
+            logger.exception("refresh_asset failed")
+            try:
+                await status_msg.edit_text("⚠️ Не удалось обновить данные, попробуйте позже.")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось обновить данные: {e}")
 
 
 # ---------------------------------------------------------------------------

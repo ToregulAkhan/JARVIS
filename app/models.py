@@ -7,12 +7,14 @@
 - Outcome: что реально произошло с ценой актива после сигнала (для проверки точности)
 - GoldNewsCache: кэш AI-результатов (релевантность + перевод) для Gold News
 """
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import Generator
 
 from sqlalchemy import (
     create_engine, Column, Integer, String, Text, DateTime, Float, Boolean, ForeignKey
 )
-from sqlalchemy.orm import declarative_base, relationship, sessionmaker
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker, Session
 from sqlalchemy import event, inspect, text
 from app.config import settings
 
@@ -262,3 +264,31 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+@contextmanager
+def db_session() -> Generator[Session, None, None]:
+    """Context manager wrapping get_db() for use in non-FastAPI code.
+
+    Replaces the repeated try/finally pattern:
+
+        db_gen = get_db()
+        db = next(db_gen)
+        try:
+            ...
+        finally:
+            db.close()
+            db_gen.close()
+
+    with:
+
+        with db_session() as db:
+            ...
+    """
+    db_gen = get_db()
+    db = next(db_gen)
+    try:
+        yield db
+    finally:
+        db.close()
+        db_gen.close()

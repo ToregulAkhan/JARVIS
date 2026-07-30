@@ -27,7 +27,7 @@ from app.journal_engine import (
 from app.portfolio_engine import get_portfolio_stats
 from app.assets import normalize_ticker
 from app.task_manager import task_manager
-from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.utils import _safe_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +89,10 @@ async def handle_ai_chat_message(
         messages.append({"role": msg["role"], "content": msg["content"]})
 
     # --- Build user context block from DB ---
-    db, gen = _open_db()
-    try:
+    with db_session() as db:
         recent_trades = journal_get_recent_trades(db, asset="XAUUSD", limit=10)
         trade_stats = journal_compute_trade_stats(db, asset="XAUUSD")
         portfolio_stats = get_portfolio_stats(db, asset="XAUUSD", days=30)
-    finally:
-        db.close()
-        gen.close()
 
     context_lines: list[str] = []
 
@@ -145,8 +141,7 @@ async def handle_ai_chat_message(
         # User is asking about similar past situations - search market history
         signature = await run_blocking(extract_pattern_signature, text)
         if signature and signature.get("tags") and signature.get("summary"):
-            db, gen = _open_db()
-            try:
+            with db_session() as db:
                 candidates = find_candidate_situations(db, signature["tags"], limit=20)
                 payload = build_candidate_payload(candidates)
                 ranked = await run_blocking(
@@ -168,10 +163,6 @@ async def handle_ai_chat_message(
                                 trade_note = f" (результат сделки: {tc.get('result_pct', '—')}%)"
                             history_lines.append(f"- {match.get('summary', '')}{trade_note} — {item['similarity_reason']}")
                     context_lines.append("\n".join(history_lines))
-            finally:
-                db.close()
-                gen.close()
-
     if recent_trades:
         trade_lines = ["Recent trades:"]
         for t in recent_trades:
@@ -256,8 +247,7 @@ async def handle_ai_chat_screenshot(
             return
 
         # Search for similar situations in market history
-        db, gen = _open_db()
-        try:
+        with db_session() as db:
             candidates = find_candidate_situations(db, signature["tags"], limit=20)
             payload = build_candidate_payload(candidates)
             ranked = await run_blocking(
@@ -290,10 +280,6 @@ async def handle_ai_chat_screenshot(
             trade_stats = journal_compute_trade_stats(db, asset="XAUUSD")
             portfolio_stats = get_portfolio_stats(db, asset="XAUUSD", days=30)
             pattern_stats_summary = get_overall_pattern_stats_summary(db, top_n=5)
-
-        finally:
-            db.close()
-            gen.close()
 
         # Build context for AI
         ai_context_lines: list[str] = []

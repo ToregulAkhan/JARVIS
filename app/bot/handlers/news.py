@@ -24,7 +24,7 @@ from app.assets import get_asset, normalize_ticker
 from app.news_fetcher import fetch_all_feeds
 from app.signal_engine import get_latest_signal, filter_news_for_asset
 from app.task_manager import task_manager
-from app.bot.utils import _open_db, _safe_delete_message
+from app.bot.utils import _safe_delete_message
 
 logger = logging.getLogger(__name__)
 
@@ -36,47 +36,44 @@ async def show_latest_news(
 ) -> None:
     ticker = normalize_ticker(asset)
     status_msg = await update.message.reply_text("⏳ Загружаю последние новости...")
-    db, gen = _open_db()
-    try:
-        news_items = filter_news_for_asset(db, ticker, limit=10)
-        if not news_items:
+    with db_session() as db:
+        try:
+            news_items = filter_news_for_asset(db, ticker, limit=10)
+            if not news_items:
+                try:
+                    await status_msg.edit_text(f"ℹ️ Пока нет новостей по {_asset_header(ticker)}.")
+                except Exception:
+                    await _safe_delete_message(status_msg)
+                    await update.message.reply_text(f"ℹ️ Пока нет новостей по {_asset_header(ticker)}.")
+                return
+
+            lines = [f"📰 <b>Latest News — {_asset_header(ticker)}</b>\n"]
+            for n in news_items:
+                title = html.escape(n.title or "")
+                link = html.escape(n.link or "", quote=True)
+                source = html.escape(n.source or "")
+                lines.append(f'• <a href="{link}">{title}</a>\n  <i>{source}</i>')
+
             try:
-                await status_msg.edit_text(f"ℹ️ Пока нет новостей по {_asset_header(ticker)}.")
+                await status_msg.edit_text(
+                    _truncate("\n\n".join(lines)),
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
             except Exception:
                 await _safe_delete_message(status_msg)
-                await update.message.reply_text(f"ℹ️ Пока нет новостей по {_asset_header(ticker)}.")
-            return
-
-        lines = [f"📰 <b>Latest News — {_asset_header(ticker)}</b>\n"]
-        for n in news_items:
-            title = html.escape(n.title or "")
-            link = html.escape(n.link or "", quote=True)
-            source = html.escape(n.source or "")
-            lines.append(f'• <a href="{link}">{title}</a>\n  <i>{source}</i>')
-
-        try:
-            await status_msg.edit_text(
-                _truncate("\n\n".join(lines)),
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-            )
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(
-                _truncate("\n\n".join(lines)),
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-            )
-    except Exception as e:
-        logger.exception("show_latest_news failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось загрузить новости: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось загрузить новости: {e}")
-    finally:
-        db.close()
-        gen.close()
+                await update.message.reply_text(
+                    _truncate("\n\n".join(lines)),
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
+        except Exception as e:
+            logger.exception("show_latest_news failed")
+            try:
+                await status_msg.edit_text(f"⚠️ Не удалось загрузить новости: {e}")
+            except Exception:
+                await _safe_delete_message(status_msg)
+                await update.message.reply_text(f"⚠️ Не удалось загрузить новости: {e}")
 
 
 async def show_gold_news_handler(
@@ -97,28 +94,25 @@ async def show_gold_news_handler(
     CACHE_LABEL = "gold_news_cache"
 
     # First, fetch fresh news from all RSS sources
-    db, gen = _open_db()
-    try:
-        await async_fetch_all_feeds(db)
-    except Exception as e:
-        logger.warning(f"show_gold_news_handler: feed fetch error (continuing): {e}")
+    with db_session() as db:
+        try:
+            await async_fetch_all_feeds(db)
+        except Exception as e:
+            logger.warning(f"show_gold_news_handler: feed fetch error (continuing): {e}")
 
-    # Get the most recent news from the database (use broader fetch, we'll
-    # filter by AI relevance instead of loose keyword match)
-    try:
-        news_items = (
-            db.query(News)
-            .order_by(News.fetched_at.desc())
-            .limit(150)
-            .all()
-        )
-    except Exception as e:
-        logger.exception("show_gold_news_handler: fetch news failed")
-        await update.message.reply_text("⚠️ Error fetching news.")
-        return
-    finally:
-        db.close()
-        gen.close()
+        # Get the most recent news from the database (use broader fetch, we'll
+        # filter by AI relevance instead of loose keyword match)
+        try:
+            news_items = (
+                db.query(News)
+                .order_by(News.fetched_at.desc())
+                .limit(150)
+                .all()
+            )
+        except Exception as e:
+            logger.exception("show_gold_news_handler: fetch news failed")
+            await update.message.reply_text("⚠️ Error fetching news.")
+            return
 
     if not news_items:
         try:
@@ -144,8 +138,7 @@ async def show_gold_news_handler(
     processed_items: list[tuple[int, _GoldEntrySnapshot, News]] = []  # (score, cache_entry_snapshot, news_item)
     uncached: list[tuple[int, News]] = []
 
-    db2, gen2 = _open_db()
-    try:
+    with db_session() as db2:
         for n in new_items:
             cached = _check_gold_cache(db2, n.id)
             if cached is not None:
@@ -190,9 +183,14 @@ async def show_gold_news_handler(
             await _safe_delete_message(status_msg)
             await update.message.reply_text("⚠️ Не удалось обработать новости, попробуйте позже.")
         return
-    finally:
-        db2.close()
-        gen2.close()
+    except Exception:
+        logger.exception("show_gold_news_handler: AI processing failed")
+        try:
+            await status_msg.edit_text("⚠️ Не удалось обработать новости, попробуйте позже.")
+        except Exception:
+            await _safe_delete_message(status_msg)
+            await update.message.reply_text("⚠️ Не удалось обработать новости, попробуйте позже.")
+        return
 
     if not processed_items:
         try:
@@ -397,9 +395,9 @@ async def _handle_gold_period_selection(update: Update, context: ContextTypes.DE
 
     context.user_data["gold_period_hours"] = hours
     status_msg = await update.message.reply_text("⏳ Генерирую AI-анализ по новостям Gold...")
-    db, gen = _open_db()
-    try:
-        result = await async_generate_news_period_report(db, hours)
+    with db_session() as db:
+        try:
+            result = await async_generate_news_period_report(db, hours)
         if result.get("empty"):
             await status_msg.edit_text(result.get("message", "Новостей за выбранный период не найдено."))
             await update.message.reply_text(
@@ -434,6 +432,11 @@ async def _handle_gold_period_selection(update: Update, context: ContextTypes.DE
             reply_markup=build_gold_dashboard_keyboard(),
         )
         context.user_data["nav"] = "dashboard"
-    finally:
-        db.close()
-        gen.close()
+    except Exception as exc:
+        logger.exception("gold period AI analysis failed")
+        await status_msg.edit_text(f"⚠️ Не удалось получить данные: {exc}")
+        await update.message.reply_text(
+            "Выберите действие:",
+            reply_markup=build_gold_dashboard_keyboard(),
+        )
+        context.user_data["nav"] = "dashboard"
