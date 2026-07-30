@@ -223,13 +223,6 @@ async def show_accuracy(
         except Exception:
             await _safe_delete_message(status_msg)
             await update.message.reply_text(_truncate(text), parse_mode="HTML")
-    except Exception as e:
-        logger.exception("show_accuracy failed")
-        try:
-            await status_msg.edit_text(f"⚠️ Не удалось загрузить статистику: {e}")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось загрузить статистику: {e}")
 
 
 async def show_signal_history(

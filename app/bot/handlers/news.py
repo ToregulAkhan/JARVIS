@@ -175,22 +175,7 @@ async def show_gold_news_handler(
                         result["translated_title"],
                     ), n))
 
-    except Exception as e:
-        logger.exception("show_gold_news_handler: AI processing failed")
-        try:
-            await status_msg.edit_text("⚠️ Не удалось обработать новости, попробуйте позже.")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text("⚠️ Не удалось обработать новости, попробуйте позже.")
-        return
-    except Exception:
-        logger.exception("show_gold_news_handler: AI processing failed")
-        try:
-            await status_msg.edit_text("⚠️ Не удалось обработать новости, попробуйте позже.")
-        except Exception:
-            await _safe_delete_message(status_msg)
-            await update.message.reply_text("⚠️ Не удалось обработать новости, попробуйте позже.")
-        return
+
 
     if not processed_items:
         try:
@@ -395,48 +380,32 @@ async def _handle_gold_period_selection(update: Update, context: ContextTypes.DE
 
     context.user_data["gold_period_hours"] = hours
     status_msg = await update.message.reply_text("⏳ Генерирую AI-анализ по новостям Gold...")
-    with db_session() as db:
-        try:
+    try:
+        with db_session() as db:
             result = await async_generate_news_period_report(db, hours)
-        if result.get("empty"):
-            await status_msg.edit_text(result.get("message", "Новостей за выбранный период не найдено."))
+            if result.get("empty"):
+                await status_msg.edit_text(result.get("message", "Новостей за выбранный период не найдено."))
+                await update.message.reply_text(
+                    "Выберите действие:",
+                    reply_markup=build_gold_dashboard_keyboard(),
+                )
+                context.user_data["nav"] = "dashboard"
+                return
+
+            await status_msg.edit_text(
+                format_news_period_report(
+                    result["report"],
+                    period_labels.get(hours, f"Последние {hours} часов"),
+                    result.get("selected_count", 0),
+                    selected=result.get("selected_news"),
+                    hours=hours,
+                    ),
+                parse_mode="HTML",
+                )
             await update.message.reply_text(
-                "Выберите действие:",
-                reply_markup=build_gold_dashboard_keyboard(),
+            "Выберите действие:",
+            reply_markup=build_gold_dashboard_keyboard(),
             )
             context.user_data["nav"] = "dashboard"
-            return
-
-        await status_msg.edit_text(
-            format_news_period_report(
-                result["report"],
-                period_labels.get(hours, f"Последние {hours} часов"),
-                result.get("selected_count", 0),
-                selected=result.get("selected_news"),
-                hours=hours,
-            ),
-            parse_mode="HTML",
-        )
-        await update.message.reply_text(
-            "Выберите действие:",
-            reply_markup=build_gold_dashboard_keyboard(),
-        )
-        context.user_data["nav"] = "dashboard"
     except asyncio.CancelledError:
         raise
-    except Exception as exc:
-        logger.exception("gold period AI analysis failed")
-        await status_msg.edit_text(f"⚠️ Не удалось получить данные: {exc}")
-        await update.message.reply_text(
-            "Выберите действие:",
-            reply_markup=build_gold_dashboard_keyboard(),
-        )
-        context.user_data["nav"] = "dashboard"
-    except Exception as exc:
-        logger.exception("gold period AI analysis failed")
-        await status_msg.edit_text(f"⚠️ Не удалось получить данные: {exc}")
-        await update.message.reply_text(
-            "Выберите действие:",
-            reply_markup=build_gold_dashboard_keyboard(),
-        )
-        context.user_data["nav"] = "dashboard"

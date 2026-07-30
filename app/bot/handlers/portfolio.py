@@ -132,43 +132,38 @@ async def handle_balance_tx_message(
     tx_type = context.user_data.get("balance_tx_type", "DEPOSIT")
     asset = context.user_data.get("portfolio_asset", "XAUUSD")
 
-    with db_session() as db:
-        from app.portfolio_engine import record_balance_transaction, get_balance_stats
-        from app.async_helpers import async_portfolio_summary
+    try:
+        with db_session() as db:
+            from app.portfolio_engine import record_balance_transaction, get_balance_stats
+            from app.async_helpers import async_portfolio_summary
 
-        # Record the transaction
-        tx = await run_blocking(record_balance_transaction, db, asset, tx_type, amount)
-        
-        # Get updated stats
-        data = await async_portfolio_summary(db, asset)
-        text = format_portfolio_for_telegram(data)
-        
-        # Show success message and updated portfolio
-        action_label = "Пополнение" if tx_type == "DEPOSIT" else "Снятие"
-        await update.message.reply_text(
-            f"✅ {action_label} выполнено: {amount:.2f}$",
-            parse_mode="HTML",
-        )
-        
-        # Send updated portfolio stats
-        await update.message.reply_text(
-            _truncate(text),
-            parse_mode="HTML",
-        )
-        
-        # Return to portfolio actions state
-        context.user_data["nav"] = "portfolio_actions"
-        context.user_data["portfolio_asset"] = asset
-        await update.message.reply_text(
-            "Выберите действие:",
-            reply_markup=build_portfolio_actions_keyboard(),
-        )
-    except Exception as e:
-        logger.exception("handle_balance_tx_message failed")
-        await update.message.reply_text(
-            f"⚠️ Ошибка выполнения операции: {e}",
-            reply_markup=build_portfolio_actions_keyboard(),
-        )
+            # Record the transaction
+            tx = await run_blocking(record_balance_transaction, db, asset, tx_type, amount)
+
+            # Get updated stats
+            data = await async_portfolio_summary(db, asset)
+            text = format_portfolio_for_telegram(data)
+
+            # Show success message and updated portfolio
+            action_label = "Пополнение" if tx_type == "DEPOSIT" else "Снятие"
+            await update.message.reply_text(
+                f"✅ {action_label} выполнено: {amount:.2f}$",
+                parse_mode="HTML",
+            )
+
+            # Send updated portfolio stats
+            await update.message.reply_text(
+                _truncate(text),
+                parse_mode="HTML",
+            )
+
+            # Return to portfolio actions state
+            context.user_data["nav"] = "portfolio_actions"
+            context.user_data["portfolio_asset"] = asset
+            await update.message.reply_text(
+                "Выберите действие:",
+                reply_markup=build_portfolio_actions_keyboard(),
+            )
     except Exception as e:
         logger.exception("handle_balance_tx_message failed")
         await update.message.reply_text(

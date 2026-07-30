@@ -7,6 +7,7 @@ Handlers import BTN_* from this module when they need to check user input.
 from telegram import ReplyKeyboardMarkup
 
 from app.assets import (
+    BTN_ACCURACY,
     BTN_AI_ANALYSIS,
     BTN_BACK,
     BTN_JARVIS_HOME,

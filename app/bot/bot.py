@@ -4,10 +4,11 @@ and the main route_message dispatcher.
 """
 import asyncio
 import logging
+import random
 import threading
 from typing import Any
 
-from telegram import Update
+from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 from telegram.request import HTTPXRequest
 
@@ -58,6 +59,7 @@ from app.models import ScreenshotAnalysis
 from app.bot.handlers.menu import (
     show_main_menu, show_dashboard, show_trades_menu, show_placeholder,
     show_morning_briefing_handler, show_settings, handle_back, get_main_menu_action,
+    _JARVIS_MOTIVATIONAL_QUOTES,
 )
 from app.bot.handlers.signals import (
     show_latest_signal, analyze_asset, refresh_asset,
@@ -94,13 +96,10 @@ TELEGRAM_MESSAGE_LIMIT = 4000
 TRADE_HISTORY_PAGE_SIZE = 5
 
 DIRECTION_LABEL = {
-    "UP": "🟢 Up",
+    "UP": "🟠 Up",
     "DOWN": "🔴 Down",
     "NEUTRAL": "⚪️ Neutral",
 }
-
-
-
 
 # ---------------------------------------------------------------------------
 # Placeholder / JARVIS Home handler
@@ -217,6 +216,18 @@ async def show_market_history_placeholder(
 # ---------------------------------------------------------------------------
 
 
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _is_authorized(update):
+        return
+    await update.message.reply_text(
+        "🤖 Welcome to <b>JARVIS</b>.\n"
+        "Your AI-powered market command center.",
+        parse_mode="HTML",
+    )
+    # Go directly to XAUUSD (Gold) dashboard
+    await show_dashboard(update, context, "XAUUSD")
+
+
 async def start_analyze_screenshot(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
@@ -227,6 +238,45 @@ async def start_analyze_screenshot(
         parse_mode="HTML",
         reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
     )
+
+
+# Long-running dashboard actions that run via task_manager (background)
+# so the bot stays responsive. Quick DB-only actions run inline.
+LONG_RUNNING_ACTIONS: set[str] = {
+    BTN_MORNING_BRIEFING,
+    BTN_AI_ANALYSIS,
+    BTN_REFRESH,
+    BTN_MARKET_OVERVIEW,
+    BTN_MARKET_ANALYSIS,
+    BTN_AI_JARVIS,
+    BTN_NEWS,
+    BTN_PORTFOLIO,
+}
+
+# Dashboard action router: maps button text -> handler(update, context, asset)
+_DASHBOARD_ACTIONS: dict[str, object] = {
+    BTN_JARVIS_HOME: show_jarvis_home_handler,
+    BTN_MORNING_BRIEFING: show_morning_briefing_handler,
+    BTN_LATEST_SIGNAL: show_latest_signal,
+    BTN_LATEST_NEWS: show_latest_news,
+    BTN_AI_ANALYSIS: analyze_asset,
+    BTN_RSI: show_rsi,
+    BTN_TECHNICAL: show_technical_analysis,
+    BTN_SIGNAL_HISTORY: show_signal_history,
+    BTN_REFRESH: refresh_asset,
+    BTN_ACCURACY: show_accuracy,
+    BTN_PORTFOLIO: show_portfolio_handler,
+    BTN_ECONOMIC_CALENDAR: show_economic_calendar_handler,
+    BTN_TRADES: show_trades_menu,
+    BTN_MARKET_OVERVIEW: show_market_overview_handler,
+    BTN_AI_JARVIS: start_ai_chat,
+    BTN_NEWS: show_gold_news_handler,
+    BTN_MARKET_ANALYSIS: show_market_analysis_handler,
+    BTN_CHART_ANALYSIS: show_chart_analysis_placeholder,
+    BTN_CROWD_SENTIMENT: show_crowd_sentiment_placeholder,
+    BTN_MARKET_HISTORY: show_market_history_placeholder,
+}
+
 
 
 # ---------------------------------------------------------------------------

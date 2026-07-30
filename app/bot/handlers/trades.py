@@ -611,8 +611,7 @@ async def show_trade_statistics_handler(
     """Build and send journal statistics computed from existing trade history."""
     status_msg = await update.message.reply_text("⏳ Считаю статистику...")
     with db_session() as db:
-        try:
-            stats = journal_compute_trade_stats(db, asset="XAUUSD")
+        stats = journal_compute_trade_stats(db, asset="XAUUSD")
 
         def _pct(v):
             return "—" if v is None else f"{v:+.2f}%" if v != 0 else "0.00%"
@@ -643,13 +642,6 @@ async def show_trade_statistics_handler(
         except Exception:
             await _safe_delete_message(status_msg)
             await update.message.reply_text("\n".join(lines), parse_mode="HTML")
-        except Exception as e:
-            logger.exception("show_trade_statistics_handler failed")
-            try:
-                await status_msg.edit_text(f"⚠️ Не удалось посчитать статистику: {e}")
-            except Exception:
-                await _safe_delete_message(status_msg)
-                await update.message.reply_text(f"⚠️ Не удалось посчитать статистику: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -811,28 +803,3 @@ async def handle_close_trade_message(
 
 
 # ---------------------------------------------------------------------------
-# Message router (single entry point — no duplicated handlers)
-# ---------------------------------------------------------------------------
-
-_DASHBOARD_ACTIONS: dict[str, object] = {
-    BTN_JARVIS_HOME: show_jarvis_home_handler,
-    BTN_MORNING_BRIEFING: show_morning_briefing_handler,
-    BTN_LATEST_SIGNAL: show_latest_signal,
-    BTN_LATEST_NEWS: show_latest_news,
-    BTN_AI_ANALYSIS: analyze_asset,
-    BTN_RSI: show_rsi,
-    BTN_TECHNICAL: show_technical_analysis,
-    BTN_SIGNAL_HISTORY: show_signal_history,
-    BTN_REFRESH: refresh_asset,
-    BTN_ACCURACY: show_accuracy,
-    BTN_PORTFOLIO: show_portfolio_handler,
-    BTN_ECONOMIC_CALENDAR: show_economic_calendar_handler,
-    BTN_TRADES: show_trades_menu,
-    BTN_MARKET_OVERVIEW: show_market_overview_handler,
-    BTN_AI_JARVIS: start_ai_chat,
-    BTN_NEWS: show_gold_news_handler,  # replaced placeholder with live Gold news feed
-    BTN_MARKET_ANALYSIS: show_market_analysis_handler,
-    BTN_CHART_ANALYSIS: show_chart_analysis_placeholder,
-    BTN_CROWD_SENTIMENT: show_crowd_sentiment_placeholder,
-    BTN_MARKET_HISTORY: show_market_history_placeholder,
-}
