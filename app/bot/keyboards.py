@@ -40,6 +40,10 @@ BTN_NEW_TRADE = "➕ New Trade"
 BTN_TRADE_STATS = "📊 Statistics"
 BTN_ANALYZE_SCREENSHOT = "📷 Analyze Screenshot"
 
+BTN_STATS_OVERVIEW = "📊 Общее"
+BTN_STATS_BY_STRATEGY = "🏷 По стратегиям"
+BTN_STATS_BY_TIME = "🕒 По времени"
+
 BTN_NEWS = "📰 News"
 
 BTN_HISTORY_PREV = "⬅️ Prev"
@@ -111,6 +115,19 @@ def pick_dashboard_keyboard(asset: str) -> ReplyKeyboardMarkup:
     if asset == "XAUUSD":
         return build_gold_dashboard_keyboard()
     return build_dashboard_keyboard()
+
+
+def build_statistics_keyboard() -> ReplyKeyboardMarkup:
+    """Keyboard for the statistics views: switch between the overview and the
+    per-strategy / per-open-time breakdowns."""
+    return ReplyKeyboardMarkup(
+        [
+            [BTN_STATS_OVERVIEW, BTN_STATS_BY_STRATEGY],
+            [BTN_STATS_BY_TIME],
+            [BTN_BACK],
+        ],
+        resize_keyboard=True,
+    )
 
 
 def build_trades_menu_keyboard() -> ReplyKeyboardMarkup:

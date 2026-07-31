@@ -456,3 +456,119 @@ def _format_similar_situations_result(results: list[dict]) -> str:
         lines.append("━━━━━━━━━━━━━━")
 
     return _truncate("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# Trade statistics formatting ("Общее" + breakdowns by strategy / open time)
+# ---------------------------------------------------------------------------
+
+_WEEKDAY_SHORT = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+
+def format_trade_statistics_overview(stats: dict) -> str:
+    """The general trade-statistics block. ``stats`` is the dict from
+    journal_engine.compute_trade_stats() optionally extended with a
+    "max_drawdown" dict from get_max_drawdown_by_balance()."""
+    def _pct(v):
+        return "—" if v is None else (f"{v:+.2f}%" if v != 0 else "0.00%")
+
+    def _val(v):
+        return "—" if v is None else str(v)
+
+    lines = [
+        "📊 <b>Trade Statistics</b>",
+        "━━━━━━━━━━━━━━",
+        f"• Total Trades: <b>{stats['total_trades']}</b>",
+        f"• Win Rate: <b>{_val(stats['win_rate_pct'])}{'%' if stats['win_rate_pct'] is not None else ''}</b>",
+        f"• Wins: <b>{stats['wins']}</b>",
+        f"• Losses: <b>{stats['losses']}</b>",
+        f"• Total Profit: <b>{_pct(stats['total_profit_pct'])}</b>",
+        f"• Total Loss: <b>{_pct(stats['total_loss_pct'])}</b>",
+        f"• Net Profit: <b>{_pct(stats['net_profit_pct'])}</b>",
+        f"• Average RR: <b>{_val(stats['avg_rr'])}</b>",
+        f"• Average Trade: <b>{_pct(stats['avg_trade_pct'])}</b>",
+        f"• Best Trade: <b>{_pct(stats['best_trade_pct'])}</b>",
+        f"• Worst Trade: <b>{_pct(stats['worst_trade_pct'])}</b>",
+        f"• Current Streak: <b>{stats['current_streak']}</b>",
+    ]
+    dd = stats.get("max_drawdown")
+    if dd:
+        if dd.get("max_drawdown_pct") is not None:
+            dd_str = f"{dd['max_drawdown_amount']:.2f}$ ({dd['max_drawdown_pct']:.2f}%)"
+        else:
+            dd_str = f"{dd['max_drawdown_amount']:.2f}$"
+        lines.append(f"📉 Max Drawdown: <b>{dd_str}</b>")
+    lines.append("━━━━━━━━━━━━━━")
+    return _truncate("\n".join(lines))
+
+
+def format_statistics_by_strategy(rows: list[dict]) -> str:
+    """Per-strategy breakdown: win-rate + average realized R:R per tag.
+
+    Each row comes from journal_engine.get_win_rate_by_strategy() merged with
+    get_avg_rr_by_strategy() (optional keys: avg_profit, avg_loss, avg_rr,
+    rr_trades).
+    """
+    if not rows:
+        return (
+            "🏷 <b>По стратегиям</b>\n"
+            "━━━━━━━━━━━━━━\n"
+            "ℹ️ Нет закрытых сделок с тегом стратегии."
+        )
+
+    lines = ["🏷 <b>По стратегиям</b>", "━━━━━━━━━━━━━━"]
+    for row in rows:
+        tag = html.escape(str(row["strategy_tag"]))
+        wr = row.get("win_rate_pct")
+        wr_str = f"{wr}%" if wr is not None else "—"
+        lines.append(f"🏷 <b>{tag}</b>")
+        lines.append(f"  • Сделок: {row['trades']}  • Win Rate: {wr_str}")
+
+        avg_rr = row.get("avg_rr")
+        if avg_rr is not None:
+            rr_line = f"  • Средний R:R: <b>{avg_rr}</b>"
+            avg_profit = row.get("avg_profit")
+            avg_loss = row.get("avg_loss")
+            if avg_profit is not None and avg_loss is not None:
+                rr_line += f"  (прибыль {avg_profit:.2f}$ / убыток {avg_loss:.2f}$)"
+            rr_trades = row.get("rr_trades")
+            if rr_trades is not None and rr_trades < row["trades"]:
+                rr_line += f"  · по {rr_trades}/{row['trades']} сделкам с суммой"
+            lines.append(rr_line)
+        elif row.get("avg_profit") is not None or row.get("avg_loss") is not None:
+            lines.append("  • Средний R:R: — (нет убыточных сделок с суммой)")
+        lines.append("")
+
+    lines = lines[:-1]  # drop the trailing blank line
+    lines.append("━━━━━━━━━━━━━━")
+    return _truncate("\n".join(lines))
+
+
+def format_statistics_by_time(by_weekday: list[dict], by_hour: list[dict]) -> str:
+    """Win-rate broken down by day-of-week and by the UTC hour of opened_at."""
+    lines = ["🕒 <b>По времени открытия</b>", "━━━━━━━━━━━━━━"]
+
+    lines.append("<b>День недели</b>")
+    if by_weekday:
+        for row in by_weekday:
+            wd = row["weekday"]
+            label = _WEEKDAY_SHORT[wd] if 0 <= wd < len(_WEEKDAY_SHORT) else str(wd)
+            lines.append(
+                f"• {label}: {row['trades']} сд. — win rate {row['win_rate_pct']}% "
+                f"({row['wins']}✅ / {row['losses']}❌)"
+            )
+    else:
+        lines.append("• —")
+    lines.append("")
+
+    lines.append("<b>Час (UTC)</b>")
+    if by_hour:
+        for row in by_hour:
+            lines.append(
+                f"• {row['hour']}:00 — {row['trades']} сд. — win rate {row['win_rate_pct']}% "
+                f"({row['wins']}✅ / {row['losses']}❌)"
+            )
+    else:
+        lines.append("• —")
+    lines.append("━━━━━━━━━━━━━━")
+    return _truncate("\n".join(lines))

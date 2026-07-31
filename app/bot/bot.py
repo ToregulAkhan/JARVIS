@@ -23,6 +23,7 @@ from app.bot.keyboards import (
     BTN_TRADE_HISTORY, BTN_JARVIS_HOME,
     BTN_HISTORY_NEXT, BTN_HISTORY_PREV,
     BTN_ANALYZE_SCREENSHOT, BTN_TRADE_STATS, BTN_NEW_TRADE,
+    BTN_STATS_OVERVIEW, BTN_STATS_BY_STRATEGY, BTN_STATS_BY_TIME,
     BTN_SIMILAR_SITUATIONS,
 )
 from app.bot.utils import _safe_delete_message
@@ -314,7 +315,19 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             return
         if text == BTN_TRADE_STATS:
             await task_manager.cancel(key, reason="switched to Statistics")
-            await show_trade_statistics_handler(update, context, asset)
+            await show_trade_statistics_handler(update, context, asset, view="overview")
+            return
+        if text == BTN_STATS_OVERVIEW:
+            await task_manager.cancel(key, reason="switched to Statistics overview")
+            await show_trade_statistics_handler(update, context, asset, view="overview")
+            return
+        if text == BTN_STATS_BY_STRATEGY:
+            await task_manager.cancel(key, reason="switched to Statistics by strategy")
+            await show_trade_statistics_handler(update, context, asset, view="by_strategy")
+            return
+        if text == BTN_STATS_BY_TIME:
+            await task_manager.cancel(key, reason="switched to Statistics by time")
+            await show_trade_statistics_handler(update, context, asset, view="by_time")
             return
         if text == BTN_ANALYZE_SCREENSHOT:
             await task_manager.cancel(key, reason="switched to Analyze Screenshot")

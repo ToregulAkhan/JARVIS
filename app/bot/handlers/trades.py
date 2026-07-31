@@ -10,19 +10,28 @@ from telegram.ext import ContextTypes
 from app.bot.keyboards import (
     BTN_BACK, BTN_CANCEL, BTN_CONFIRM, BTN_PROFIT, BTN_LOSS,
     BTN_BUY, BTN_SELL, BTN_SKIP,
-    build_trade_history_keyboard, build_trade_direction_keyboard,
-    build_trade_result_keyboard, build_trade_confirm_keyboard,
-    build_close_trade_keyboard, build_skip_keyboard,
+    build_statistics_keyboard, build_trade_history_keyboard,
+    build_trade_direction_keyboard, build_trade_result_keyboard,
+    build_trade_confirm_keyboard, build_close_trade_keyboard, build_skip_keyboard,
 )
 from app.bot.handlers.menu import show_dashboard, show_trades_menu
-from app.bot.formatters import _truncate
+from app.bot.formatters import (
+    _truncate,
+    format_statistics_by_strategy,
+    format_statistics_by_time,
+    format_trade_statistics_overview,
+)
 from app.models import db_session, ScreenshotAnalysis
 from app.journal_engine import (
     close_trade as journal_close_trade,
     compute_trade_stats as journal_compute_trade_stats,
+    get_avg_rr_by_strategy as journal_get_avg_rr_by_strategy,
+    get_max_drawdown_by_balance as journal_get_max_drawdown_by_balance,
     get_open_trades as journal_get_open_trades,
     get_trades_count as journal_get_trades_count,
     get_trades_page as journal_get_trades_page,
+    get_win_rate_by_opened_time as journal_get_win_rate_by_opened_time,
+    get_win_rate_by_strategy as journal_get_win_rate_by_strategy,
     log_trade as journal_log_trade,
 )
 from app.bot.utils import _safe_delete_message, _safe_delete_message_by_id
@@ -598,43 +607,60 @@ async def show_trade_history_handler(
                 await update.message.reply_text(f"⚠️ Не удалось загрузить историю сделок: {e}")
 
 
+def _merge_strategy_rows(
+    win_rows: list[dict], rr_rows: list[dict]
+) -> list[dict]:
+    """Attach the realized R:R info (avg_profit/avg_loss/avg_rr) of each
+    strategy tag onto its win-rate row. The R:R trades count is kept separate
+    (rr_trades) because it only covers trades that recorded a result_amount."""
+    rr_by_tag = {r["strategy_tag"]: r for r in rr_rows}
+    merged = []
+    for row in win_rows:
+        item = dict(row)
+        rr = rr_by_tag.get(row["strategy_tag"])
+        if rr:
+            item["rr_trades"] = rr["trades"]
+            item["avg_profit"] = rr["avg_profit"]
+            item["avg_loss"] = rr["avg_loss"]
+            item["avg_rr"] = rr["avg_rr"]
+        merged.append(item)
+    return merged
+
+
 async def show_trade_statistics_handler(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    asset: str,
+    view: str = "overview",
 ) -> None:
-    """Build and send journal statistics computed from existing trade history."""
+    """Build and send journal statistics. ``view`` switches between the
+    general "Общее" block and the two breakdowns behind the statistics
+    keyboard: "by_strategy" and "by_time"."""
     status_msg = await update.message.reply_text("⏳ Считаю статистику...")
     with db_session() as db:
-        stats = journal_compute_trade_stats(db, asset="XAUUSD")
-
-        def _pct(v):
-            return "—" if v is None else f"{v:+.2f}%" if v != 0 else "0.00%"
-
-        def _val(v):
-            return "—" if v is None else str(v)
-
-        lines = [
-            "<b>📊 Trade Statistics</b>",
-            "━━━━━━━━━━━━━━",
-            f"• Total Trades: <b>{stats['total_trades']}</b>",
-            f"• Win Rate: <b>{_val(stats['win_rate_pct'])}{'%' if stats['win_rate_pct'] is not None else ''}</b>",
-            f"• Wins: <b>{stats['wins']}</b>",
-            f"• Losses: <b>{stats['losses']}</b>",
-            f"• Total Profit: <b>{_pct(stats['total_profit_pct'])}</b>",
-            f"• Total Loss: <b>{_pct(stats['total_loss_pct'])}</b>",
-            f"• Net Profit: <b>{_pct(stats['net_profit_pct'])}</b>",
-            f"• Average RR: <b>{_val(stats['avg_rr'])}</b>",
-            f"• Average Trade: <b>{_pct(stats['avg_trade_pct'])}</b>",
-            f"• Best Trade: <b>{_pct(stats['best_trade_pct'])}</b>",
-            f"• Worst Trade: <b>{_pct(stats['worst_trade_pct'])}</b>",
-            f"• Current Streak: <b>{stats['current_streak']}</b>",
-            "━━━━━━━━━━━━━━",
-        ]
+        if view == "by_strategy":
+            rows = _merge_strategy_rows(
+                journal_get_win_rate_by_strategy(db, asset=asset),
+                journal_get_avg_rr_by_strategy(db, asset=asset),
+            )
+            text = format_statistics_by_strategy(rows)
+        elif view == "by_time":
+            time_data = journal_get_win_rate_by_opened_time(db, asset=asset)
+            text = format_statistics_by_time(time_data["by_weekday"], time_data["by_hour"])
+        else:
+            stats = journal_compute_trade_stats(db, asset=asset)
+            stats["max_drawdown"] = journal_get_max_drawdown_by_balance(db, asset=asset)
+            text = format_trade_statistics_overview(stats)
 
         try:
-            await status_msg.edit_text("\n".join(lines), parse_mode="HTML")
+            await status_msg.edit_text(
+                text, parse_mode="HTML", reply_markup=build_statistics_keyboard()
+            )
         except Exception:
             await _safe_delete_message(status_msg)
-            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+            await update.message.reply_text(
+                text, parse_mode="HTML", reply_markup=build_statistics_keyboard()
+            )
 
 
 # ---------------------------------------------------------------------------
