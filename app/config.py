@@ -99,6 +99,14 @@ class Settings:
     OPENROUTER_MAX_RETRIES: int = int(os.getenv("OPENROUTER_MAX_RETRIES", "3"))
     OPENROUTER_TIMEOUT_SECONDS: int = int(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "30"))
 
+    # Модель для транскрипции голосовых сообщений (STT). Дефолт — Whisper
+    # Large V3 (проверено: есть в /api/v1/models?output_modalities=transcription).
+    # Запросы идут на https://openrouter.ai/api/v1/audio/transcriptions с телом
+    # {model, input_audio: {data: base64, format: "ogg"}, language: "ru"}.
+    OPENROUTER_TRANSCRIBE_MODEL: str = os.getenv(
+        "OPENROUTER_TRANSCRIBE_MODEL", "openai/whisper-large-v3"
+    )
+
     # ---------------- Telegram ----------------
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")

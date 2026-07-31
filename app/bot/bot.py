@@ -72,6 +72,7 @@ from app.bot.handlers.news import (
     show_latest_news, show_gold_news_handler,
     _handle_gold_period_selection,
 )
+from app.voice_helpers import transcribe_voice_message
 
 logger = logging.getLogger(__name__)
 
@@ -396,6 +397,66 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 # ---------------------------------------------------------------------------
+# Voice messages — transcription as an alternate text input
+# ---------------------------------------------------------------------------
+
+
+# Nav flows where a voice message is meaningful. Everywhere else a voice
+# message is silently ignored, matching the existing behaviour for photos
+# sent outside recognized flows.
+_VOICE_ENABLED_NAVS = ("ai_chat", "similar_situations", "log_trade")
+
+_VOICE_STATUS_TEXT = "🎙 Распознаю голосовое..."
+_VOICE_FAIL_TEXT = (
+    "⚠️ Не удалось распознать голосовое сообщение, "
+    "попробуйте ещё раз или напишите текстом."
+)
+
+
+async def route_voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Entry point for incoming voice messages.
+
+    Voice is just an alternative input channel: we transcribe the message and
+    then feed the resulting text through the SAME route_message dispatcher as a
+    typed message. So the behaviour depends on the user's current nav state
+    (ai_chat / similar_situations / log_trade) exactly like text does — no
+    separate per-flow logic here.
+    """
+    if not await _is_authorized(update):
+        return
+    if update.message.voice is None:
+        return
+
+    nav = context.user_data.get("nav", "main")
+    if nav not in _VOICE_ENABLED_NAVS:
+        return
+
+    status_msg = await update.message.reply_text(_VOICE_STATUS_TEXT)
+    transcribed = await transcribe_voice_message(update, context)
+
+    if not transcribed:
+        try:
+            await status_msg.edit_text(_VOICE_FAIL_TEXT)
+        except Exception:
+            await _safe_delete_message(status_msg)
+        return
+
+    # User feedback: replace the status with what was actually recognized.
+    try:
+        await status_msg.edit_text(f"🎙 {transcribed}")
+    except Exception:
+        await _safe_delete_message(status_msg)
+
+    # Feed the transcribed text into the same dispatcher the text path uses.
+    # telegram.Message freezes its attributes after construction; unfreezing
+    # lets us inject the transcript so the shared handlers read it from
+    # update.message.text like any typed message.
+    update.message._frozen = False
+    update.message.text = transcribed
+    await route_message(update, context)
+
+
+# ---------------------------------------------------------------------------
 # Trade journal slash commands
 # ---------------------------------------------------------------------------
 
@@ -664,6 +725,9 @@ def build_bot_app() -> Application:
     )
     application.add_handler(
         MessageHandler(filters.PHOTO, route_photo_message)
+    )
+    application.add_handler(
+        MessageHandler(filters.VOICE, route_voice_message)
     )
     application.add_error_handler(on_error)
     return application
