@@ -22,6 +22,7 @@ import logging
 import re
 import time
 from datetime import datetime
+from enum import Enum
 from typing import Any
 
 from pydantic import ValidationError
@@ -48,38 +49,82 @@ _MODEL_NOT_FOUND_MARKERS = (
     "invalid model",
     "no endpoints found",
 )
-# NOTE: The three free models below (llama-3.1-8b, gemini-2.0-flash-exp, mistral-7b)
-# are currently returning 404 on OpenRouter. Before removing them, verify the
-# current list of available free models at https://openrouter.ai/models?max_price=0
-# and replace with working alternatives.
-_DEFAULT_FREE_MODELS = [
-    "openai/gpt-4o-mini",
-    "meta-llama/llama-3.1-8b-instruct:free",
-    "google/gemini-2.0-flash-exp:free",
-    "mistralai/mistral-7b-instruct:free",
+# Default model lists used when a task's own setting is empty (and for the
+# "openrouter/free" safeguard below). The canonical values live in
+# app.config.Settings.DEFAULT_OPENROUTER_{TEXT,VISION}_MODEL — these lists are
+# just the parsed form of those comma-separated strings.
+_DEFAULT_TEXT_MODELS = [
+    m.strip() for m in settings.DEFAULT_OPENROUTER_TEXT_MODEL.split(",") if m.strip()
+]
+_DEFAULT_VISION_MODELS = [
+    m.strip() for m in settings.DEFAULT_OPENROUTER_VISION_MODEL.split(",") if m.strip()
+]
+_DEFAULT_CLASSIFY_MODELS = [
+    m.strip() for m in settings.DEFAULT_OPENROUTER_CLASSIFY_MODEL.split(",") if m.strip()
 ]
 
 _DAILY_QUOTA_MARKERS = ("free-models-per-day", "daily quota", "per-day")
 
+# Per-request timeout (seconds) used for the one retry after an "Empty model
+# response". Thinking models (DeepSeek V4 Pro) can burn the whole max_tokens
+# budget on reasoning and return an empty answer; retrying with the default
+# timeout would risk waiting another ~30s for the same failure. A short cap
+# makes the retry a cheap hail-mary before falling through to the next model.
+_EMPTY_RESPONSE_RETRY_TIMEOUT = 15
 
-def _get_model_candidates() -> list[str]:
-    configured = [m.strip() for m in (settings.OPENROUTER_MODEL or "").split(",") if m.strip()]
-    
-    # Safeguard: if only "openrouter/free" is configured, replace it with default fallback list
-    # This prevents silent defeat of fallback since openrouter/free is a meta-router that
-    # randomly picks from a shared free pool, making it impossible to distinguish in logs
+
+class ModelTask(str, Enum):
+    """Task family that selects which OpenRouter model list to use.
+
+    TEXT     -> settings.OPENROUTER_TEXT_MODEL     (news, synthesis, pattern/ranking)
+    VISION   -> settings.OPENROUTER_VISION_MODEL   (chart-screenshot analysis)
+    CLASSIFY -> settings.OPENROUTER_CLASSIFY_MODEL (per-news relevance/severity/translation)
+    """
+
+    TEXT = "text"
+    VISION = "vision"
+    CLASSIFY = "classify"
+
+
+def _get_model_candidates(task: ModelTask = ModelTask.TEXT) -> list[str]:
+    """Resolve the OpenRouter candidate list for a task family.
+
+    The list comes from settings.OPENROUTER_TEXT_MODEL / VISION_MODEL /
+    CLASSIFY_MODEL (which app.config already resolves with defaults and the
+    legacy OPENROUTER_MODEL fallback). Only the source of the list changes
+    here — the retry/fallback logic in _call_completion stays untouched.
+    """
+    if task == ModelTask.VISION:
+        raw = settings.OPENROUTER_VISION_MODEL
+        default_models = _DEFAULT_VISION_MODELS
+    elif task == ModelTask.CLASSIFY:
+        raw = settings.OPENROUTER_CLASSIFY_MODEL
+        default_models = _DEFAULT_CLASSIFY_MODELS
+    else:
+        raw = settings.OPENROUTER_TEXT_MODEL
+        default_models = _DEFAULT_TEXT_MODELS
+
+    configured = [m.strip() for m in (raw or "").split(",") if m.strip()]
+
+    # Safeguard: if only "openrouter/free" is configured, replace it with the
+    # default fallback list for this task. This prevents silent defeat of
+    # fallback since openrouter/free is a meta-router that randomly picks from
+    # a shared free pool, making it impossible to distinguish in logs.
     if len(configured) == 1 and configured[0] == "openrouter/free":
+        var_names = {
+            ModelTask.TEXT: "OPENROUTER_TEXT_MODEL",
+            ModelTask.VISION: "OPENROUTER_VISION_MODEL",
+            ModelTask.CLASSIFY: "OPENROUTER_CLASSIFY_MODEL",
+        }
         logger.warning(
-            "OPENROUTER_MODEL is set to 'openrouter/free' alone, which hides real fallback. "
-            f"Substituting with explicit model list: {_DEFAULT_FREE_MODELS}"
+            f"{var_names[task]} is set to 'openrouter/free' alone, which hides real fallback. "
+            f"Substituting with explicit model list: {default_models}"
         )
-        return _DEFAULT_FREE_MODELS.copy()
-    
+        return default_models.copy()
+
     if configured:
         return configured
-    if settings.OPENROUTER_MODELS:
-        return settings.OPENROUTER_MODELS
-    return _DEFAULT_FREE_MODELS
+    return default_models.copy()
 
 
 def _is_daily_quota_error(error: Exception) -> bool:
@@ -121,6 +166,8 @@ def _call_completion(
     *,
     label: str,
     max_tokens: int | None = None,
+    task: ModelTask = ModelTask.TEXT,
+    disable_thinking: bool = False,
 ) -> str | None:
     """Single point of contact with the OpenRouter completion endpoint."""
     if not settings.OPENROUTER_API_KEY:
@@ -128,12 +175,16 @@ def _call_completion(
         return None
 
     last_error: Exception | None = None
-    models = _get_model_candidates()
+    models = _get_model_candidates(task)
 
     for model_index, model_name in enumerate(models):
         # Log before each attempt
         logger.info(f"Attempting model: {model_name} for {label}")
-        
+
+        # Set once a model returns an empty response: the next attempt for the
+        # same model runs with a short timeout so we fail fast instead of
+        # waiting out the full request timeout again.
+        empty_retried = False
         for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
             try:
                 kwargs: dict[str, Any] = {
@@ -146,6 +197,16 @@ def _call_completion(
                 }
                 if max_tokens is not None:
                     kwargs["max_tokens"] = max_tokens
+                # Disable chain-of-thought for cheap high-volume tasks (per-news
+                # classification). Only DeepSeek models support
+                # reasoning={"effort": "none"} to fully turn thinking off; other
+                # providers (e.g. Gemini) reject or ignore it, so leave them alone.
+                # Sent via extra_body because `reasoning` is an OpenRouter
+                # extension that the vanilla openai SDK rejects as a kwarg.
+                if disable_thinking and model_name.startswith("deepseek/"):
+                    kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
+                if empty_retried:
+                    kwargs["timeout"] = _EMPTY_RESPONSE_RETRY_TIMEOUT
                 response = client.chat.completions.create(**kwargs)
 
                 content = response.choices[0].message.content
@@ -158,6 +219,19 @@ def _call_completion(
 
             except Exception as e:
                 last_error = e
+
+                # Empty content on a thinking model usually means the reasoning
+                # consumed the whole max_tokens budget, leaving no tokens for
+                # the answer. Retry the same model once with a short timeout,
+                # then fall through to the next model.
+                if str(e) == "Empty model response" and not empty_retried:
+                    empty_retried = True
+                    logger.warning(
+                        f"Empty model response from {model_name} for {label} - "
+                        f"retrying once with a {_EMPTY_RESPONSE_RETRY_TIMEOUT}s timeout"
+                    )
+                    time.sleep(1)
+                    continue
 
                 # Fast-fail for OpenRouter daily free-model quota exhaustion (no retries)
                 if _is_daily_quota_error(e):
@@ -209,6 +283,20 @@ def _call_completion(
         f"All {len(models)} model(s) exhausted for {label}. Last error: {last_error}"
     )
     return None
+
+
+def _looks_russian(value: str | None) -> bool:
+    """Cheap check that a headline is actually in Russian.
+
+    The classify prompt asks for a natural-Russian translation, but the fast
+    flash model sometimes echoes the English input verbatim. This regex only
+    requires at least one Cyrillic character (English terms like CPI/FED stay
+    as-is in a valid translation), so it flags exactly the "echoed, not
+    translated" case without any AI call.
+    """
+    if not value:
+        return False
+    return bool(re.search(r"[А-Яа-яЁё]", str(value)))
 
 
 def _looks_like_english_text(value: str | None) -> bool:
@@ -264,7 +352,8 @@ def _ensure_russian_explanations(asset: str, payload: Any, *, label: str) -> Any
         _build_russian_regeneration_prompt(asset, payload),
         json.dumps(payload, ensure_ascii=False),
         label=f"russian-regeneration / {label}",
-        max_tokens=500,
+        max_tokens=2000,
+        disable_thinking=True,
     )
     if regenerated_text is None:
         return payload
@@ -513,7 +602,19 @@ def synthesize_asset_report(
         default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
     )
 
-    text = _call_completion(system_prompt, user_content, label=f"report synthesis / {ticker}", max_tokens=1200)
+    # Synthesis runs with DeepSeek thinking disabled (same pattern as the cheap
+    # classify calls): a thinking-enabled synth took ~56s, far beyond the
+    # 15-40s end-to-end target. max_tokens=1500 caps the answer so generation
+    # stays fast while still fitting the report schema. (Thinking on with a
+    # small budget was also the original empty-response cause - reasoning ate
+    # the whole max_tokens.)
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label=f"report synthesis / {ticker}",
+        max_tokens=1500,
+        disable_thinking=True,
+    )
     if text is None:
         return None
 
@@ -624,7 +725,17 @@ def synthesize_news_period_report(
         default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
     )
 
-    text = _call_completion(system_prompt, user_content, label=f"period report synthesis / {ticker}", max_tokens=1200)
+    # Thinking is disabled on synthesis too (see synthesize_asset_report): a
+    # thinking-enabled synth took ~56s, far beyond the 15-40s target. With
+    # thinking off, cap the answer at 1500 tokens so generation stays fast
+    # while still fitting the report JSON.
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label=f"period report synthesis / {ticker}",
+        max_tokens=1500,
+        disable_thinking=True,
+    )
     if text is None:
         # Fallback to non-AI aggregation
         return _aggregate_period_report_fallback(news_items)
@@ -701,14 +812,9 @@ def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 # Independent from the trade journal / New Trade flow — just reads a chart
 # image and returns a structured technical read (SMC-style: structure,
-# liquidity, order blocks, FVGs) plus an entry idea. Uses the same model
-# fallback list as _call_completion, but only the entries that support
-# vision input on OpenRouter (gpt-4o-mini and gemini-2.0-flash both do).
-
-_VISION_CAPABLE_MODELS = [
-    "openai/gpt-4o-mini",
-    "google/gemini-2.0-flash-exp:free",
-]
+# liquidity, order blocks, FVGs) plus an entry idea. The model candidate list
+# comes from settings.OPENROUTER_VISION_MODEL (default: Gemini 3.1 Flash Lite
+# first, then gpt-4o-mini) — only models that accept image input belong there.
 
 _SCREENSHOT_SYSTEM_PROMPT = """You are an expert price-action / Smart Money Concepts (SMC) chart analyst.
 You will be shown a screenshot of a trading chart (TradingView / MetaTrader).
@@ -742,7 +848,8 @@ def _call_vision_completion(image_b64: str, mime_type: str, *, label: str) -> st
 
     last_error: Exception | None = None
 
-    for model_index, model_name in enumerate(_VISION_CAPABLE_MODELS):
+    models = _get_model_candidates(ModelTask.VISION)
+    for model_index, model_name in enumerate(models):
         logger.info(f"Attempting vision model: {model_name} for {label}")
         for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
             try:
@@ -848,7 +955,13 @@ def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
         "The summary must be written in fluent Russian. No extra fields, no markdown, no explanation."
     )
     user_content = json.dumps(payload, ensure_ascii=False)
-    text = _call_completion(system_prompt, user_content, label="market_history pattern signature", max_tokens=500)
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label="market_history pattern signature",
+        max_tokens=500,
+        disable_thinking=True,
+    )
     if text is None:
         return None
 
@@ -912,7 +1025,13 @@ def rank_similar_market_situations(
     }
     user_content = json.dumps(user_payload, ensure_ascii=False)
 
-    text = _call_completion(system_prompt, user_content, label="market_history rank candidates", max_tokens=800)
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label="market_history rank candidates",
+        max_tokens=800,
+        disable_thinking=True,
+    )
     if text is None:
         return None
 
@@ -1078,7 +1197,14 @@ def _process_gold_news_item(title: str) -> dict:
         return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
 
     prompt = _AI_COMBINED_PROMPT.format(title=title)
-    reply = _call_completion(prompt, title, label="gold_news_relevance_translate", max_tokens=500)
+    reply = _call_completion(
+        prompt,
+        title,
+        label="gold_news_relevance_translate",
+        max_tokens=500,
+        task=ModelTask.CLASSIFY,
+        disable_thinking=True,
+    )
 
     if reply is None:
         logger.warning(f"AI call failed for Gold news item: {title[:60]!r} — excluding")
@@ -1088,7 +1214,14 @@ def _process_gold_news_item(title: str) -> dict:
         data = json.loads(reply)
     except json.JSONDecodeError:
         logger.warning(f"AI returned invalid JSON for Gold news: {reply[:120]!r} — attempt 1 failed, retrying")
-        reply2 = _call_completion(prompt, title, label="gold_news_relevance_translate", max_tokens=500)
+        reply2 = _call_completion(
+            prompt,
+            title,
+            label="gold_news_relevance_translate",
+            max_tokens=500,
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
         if reply2 is None:
             logger.warning(f"AI call failed for Gold news item on retry: {title[:60]!r} — excluding after 2 failed attempts")
             return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
@@ -1112,6 +1245,30 @@ def _process_gold_news_item(title: str) -> dict:
         logger.warning(f"AI returned missing/invalid severity={severity!r} — defaulting to HIGH")
         severity = "HIGH"
 
+    # Same cheap Cyrillic guard as classify_gold_news_item: if the fast model
+    # echoed the English headline instead of translating, re-ask it once.
+    if not _looks_russian(translated):
+        logger.warning(
+            f"AI returned non-Cyrillic translated_title for Gold news "
+            f"{translated[:60]!r} — retrying once"
+        )
+        retry_reply = _call_completion(
+            prompt,
+            title,
+            label="gold_news_relevance_translate",
+            max_tokens=500,
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
+        if retry_reply is not None:
+            try:
+                retry_data = json.loads(retry_reply)
+                retry_translated = retry_data.get("translated_title")
+                if isinstance(retry_translated, str) and _looks_russian(retry_translated):
+                    translated = retry_translated.strip()
+            except json.JSONDecodeError:
+                pass
+
     return {
         "relevant_to_gold": relevant,
         "severity": severity,
@@ -1134,7 +1291,13 @@ def classify_gold_news_item(title: str) -> dict:
         return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
 
     prompt = _AI_PERIOD_REPORT_GOLD_PROMPT.format(title=title)
-    reply = _call_completion(prompt, title, label="gold_period_classify")
+    reply = _call_completion(
+        prompt,
+        title,
+        label="gold_period_classify",
+        task=ModelTask.CLASSIFY,
+        disable_thinking=True,
+    )
 
     if reply is None:
         logger.warning(f"classify_gold_news_item: AI call failed for {title[:60]!r}")
@@ -1144,7 +1307,13 @@ def classify_gold_news_item(title: str) -> dict:
         data = json.loads(reply)
     except json.JSONDecodeError:
         logger.warning(f"classify_gold_news_item: invalid JSON {reply[:120]!r} — retrying")
-        reply2 = _call_completion(prompt, title, label="gold_period_classify")
+        reply2 = _call_completion(
+            prompt,
+            title,
+            label="gold_period_classify",
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
         if reply2 is None:
             return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
         try:
@@ -1166,6 +1335,30 @@ def classify_gold_news_item(title: str) -> dict:
     if severity not in {"CRITICAL", "HIGH", "MEDIUM"}:
         logger.warning(f"classify_gold_news_item: invalid severity={severity!r} — defaulting to HIGH")
         severity = "HIGH"
+
+    # The fast flash model sometimes echoes the English headline instead of
+    # translating it; the project requires Russian headlines. Cheap regex check
+    # (no AI), then re-ask the cheap classifier once. Rare (~5% of items).
+    if not _looks_russian(translated):
+        logger.warning(
+            f"classify_gold_news_item: translated_title not in Cyrillic "
+            f"{translated[:60]!r} — retrying once"
+        )
+        retry_reply = _call_completion(
+            prompt,
+            title,
+            label="gold_period_classify",
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
+        if retry_reply is not None:
+            try:
+                retry_data = json.loads(retry_reply)
+                retry_translated = retry_data.get("translated_title")
+                if isinstance(retry_translated, str) and _looks_russian(retry_translated):
+                    translated = retry_translated.strip()
+            except json.JSONDecodeError:
+                pass
 
     return {
         "relevant_to_gold": relevant,

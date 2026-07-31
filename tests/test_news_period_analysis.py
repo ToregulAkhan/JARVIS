@@ -10,7 +10,7 @@ from app import ai_analyzer, async_helpers
 
 
 def test_classify_gold_news_item_supports_medium(monkeypatch):
-    def fake_call_completion(system_prompt, user_content, *, label):
+    def fake_call_completion(system_prompt, user_content, *, label, **kwargs):
         return '{"relevant_to_gold": true, "severity": "MEDIUM", "translated_title": "Рутинные данные по инфляции"}'
 
     monkeypatch.setattr(ai_analyzer, "_call_completion", fake_call_completion)

@@ -144,7 +144,10 @@ The application reads its configuration from a `.env` file.
 
 | Variable | Description |
 |---|---|
-| `OPENROUTER_MODEL` | Comma-separated model names to use for AI requests. |
+| `OPENROUTER_TEXT_MODEL` | Comma-separated models for TEXT tasks (news analysis, report synthesis, pattern/ranking). Default: `deepseek/deepseek-v4-pro,openai/gpt-4o-mini`. |
+| `OPENROUTER_VISION_MODEL` | Comma-separated models for VISION tasks (chart-screenshot analysis); models must support images. Default: `google/gemini-3.1-flash-lite,openai/gpt-4o-mini`. |
+| `OPENROUTER_CLASSIFY_MODEL` | Comma-separated models for the cheap per-news classification (gold relevance / severity / headline translation). Fast light model, thinking disabled. Default: `deepseek/deepseek-v4-flash,openai/gpt-4o-mini`. |
+| `OPENROUTER_MODEL` | Deprecated. Single model list used for all tasks; kept as a fallback when the variables above are not set (with a warning in logs). |
 | `OPENROUTER_MAX_RETRIES` | Number of retries for AI requests. |
 | `OPENROUTER_TIMEOUT_SECONDS` | Timeout for OpenRouter API calls. |
 | `RSS_FETCH_TIMEOUT_SECONDS` | Timeout used for RSS feed downloads. |

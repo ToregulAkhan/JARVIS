@@ -34,8 +34,68 @@ class Settings:
     # ---------------- OpenRouter ----------------
 
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
+
+    # Legacy: один список моделей для ВСЕХ задач сразу. Устарел — используйте
+    # OPENROUTER_TEXT_MODEL / OPENROUTER_VISION_MODEL / OPENROUTER_CLASSIFY_MODEL
+    # ниже. Оставлен как fallback: если в .env задан только он, он
+    # подставляется во все новые настройки (с warning в логах). Удалите его
+    # после перехода.
     OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "")
-    OPENROUTER_MODELS: list[str] = []
+
+    # Дефолтные списки моделей на случай, если не задана ни новая переменная,
+    # ни legacy OPENROUTER_MODEL.
+    DEFAULT_OPENROUTER_TEXT_MODEL: str = "deepseek/deepseek-v4-pro,openai/gpt-4o-mini"
+    DEFAULT_OPENROUTER_VISION_MODEL: str = "google/gemini-3.1-flash-lite,openai/gpt-4o-mini"
+    # CLASSIFY — быстрая лёгкая модель для разовых классификаций «важно/неважно»
+    # по каждой новости. DeepSeek V4 Flash: та же семья, что и V4 Pro, но
+    # дешевле/быстрее, а главное — у него штатно отключается thinking
+    # (reasoning: {"effort": "none"}), которого у Gemini нет.
+    DEFAULT_OPENROUTER_CLASSIFY_MODEL: str = "deepseek/deepseek-v4-flash,openai/gpt-4o-mini"
+
+    # Comma-separated lists of OpenRouter models, one per task family:
+    #  - TEXT      — новости, синтез отчётов, pattern/ranking. Модели НЕ
+    #                получают изображения (DeepSeek V4 Pro первым).
+    #  - VISION    — анализ скриншотов графиков; модели обязаны поддерживать
+    #                картинки (Gemini 3.1 Flash Lite первым).
+    #  - CLASSIFY  — быстрая классификация каждой отдельной новости
+    #                (gold relevance / severity / перевод). DeepSeek V4 Flash
+    #                первым; thinking отключается на уровне запроса.
+    _openrouter_text_raw = os.getenv("OPENROUTER_TEXT_MODEL", "").strip()
+    _openrouter_vision_raw = os.getenv("OPENROUTER_VISION_MODEL", "").strip()
+    _openrouter_classify_raw = os.getenv("OPENROUTER_CLASSIFY_MODEL", "").strip()
+    _openrouter_legacy_raw = os.getenv("OPENROUTER_MODEL", "").strip()
+
+    if _openrouter_legacy_raw and (
+        not _openrouter_text_raw or not _openrouter_vision_raw or not _openrouter_classify_raw
+    ):
+        logging.getLogger(__name__).warning(
+            "OPENROUTER_MODEL (value: %r) is deprecated - it is used as a fallback for "
+            "any of the three task lists that are not set in .env.\n"
+            "To migrate, replace the OPENROUTER_MODEL line with:\n"
+            "  OPENROUTER_TEXT_MODEL=%s\n"
+            "  OPENROUTER_VISION_MODEL=%s\n"
+            "  OPENROUTER_CLASSIFY_MODEL=%s",
+            _openrouter_legacy_raw,
+            DEFAULT_OPENROUTER_TEXT_MODEL,
+            DEFAULT_OPENROUTER_VISION_MODEL,
+            DEFAULT_OPENROUTER_CLASSIFY_MODEL,
+        )
+
+    OPENROUTER_TEXT_MODEL: str = (
+        _openrouter_text_raw
+        or _openrouter_legacy_raw
+        or DEFAULT_OPENROUTER_TEXT_MODEL
+    )
+    OPENROUTER_VISION_MODEL: str = (
+        _openrouter_vision_raw
+        or _openrouter_legacy_raw
+        or DEFAULT_OPENROUTER_VISION_MODEL
+    )
+    OPENROUTER_CLASSIFY_MODEL: str = (
+        _openrouter_classify_raw
+        or _openrouter_legacy_raw
+        or DEFAULT_OPENROUTER_CLASSIFY_MODEL
+    )
     OPENROUTER_MAX_RETRIES: int = int(os.getenv("OPENROUTER_MAX_RETRIES", "3"))
     OPENROUTER_TIMEOUT_SECONDS: int = int(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "30"))
 

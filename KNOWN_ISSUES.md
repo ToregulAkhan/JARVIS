@@ -56,6 +56,33 @@ the per-test asset value.
 
 ---
 
+## 3. 30d news period — cold first run can be very slow, repeats are fast
+**Observed 2026-07-31** while tuning `synthesize_news_period_report`
+(thinking off, `max_tokens=1500`):
+
+- Cold first run (7 hours after the previous fetch): **end-to-end 463.6s**,
+  synthesis itself **214.8s**.
+- Warm re-run minutes later: **end-to-end 51.7s**, synthesis **27.2s**.
+
+The 214.8s synthesis is a provider-latency outlier, not a payload-size
+problem: the warm run processed ~102 selected news items (roughly the same
+volume) in 27.2s. The same pattern was seen on 24h earlier the same day
+(166s cold vs 23s warm). Cause is OpenRouter/DeepSeek cold start or general
+network variance — first request after an idle gap is disproportionately slow.
+
+**Not a code bug, no fix applied.** A retry on slow (not empty) responses
+was considered but rejected as over-engineering for a one-off outlier.
+
+**Known limits:** classification (`classify_gold_news_item`) stays the
+dominant cost on long periods because 5d/15d/30d select *all* critical items
+(up to 900 for 30d) and each item is one flash-model call. 15d today: 178
+classify calls ≈ 4.7s avg each — the sum of API time is ~14 min, but with the
+10-way semaphore the wall-clock is ~85s of the ~207s end-to-end run (the
+synthesis itself was only 17.5s). The periods run in the background via
+`run_in_background`, so the bot doesn't block, but the user still waits.
+
+---
+
 ## How to reproduce
 ```bash
 python -m pytest tests/test_calendar_engine.py \

@@ -408,6 +408,15 @@ def _finalize_report(
     }
 
 
+# How many per-news AI classifications run concurrently inside
+# async_generate_news_period_report. Each classification is a cheap flash-model
+# call on a PAID model (deepseek-v4-flash / gpt-4o-mini), which OpenRouter does
+# not rate-limit at the platform level (only :free variants have a 20 RPM cap).
+# 10 concurrent requests are comfortably safe; any provider-side 429 is already
+# retried with backoff by _call_completion.
+_CLASSIFY_CONCURRENCY = 10
+
+
 async def async_generate_news_period_report(db: Session, hours: int = 24) -> dict:
     """Generate a single Gold-news summary for a selected period."""
     try:
@@ -439,25 +448,33 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     # Local import to avoid a circular dependency: telegram_handlers imports async_helpers.
     from app.bot.handlers.news import _check_gold_cache, _save_gold_cache
 
-    classified: list[dict] = []
-    for item in news_items:
+    # Per-news classification is the expensive part of this report: one AI call
+    # per uncached item, previously done one item at a time on the event loop
+    # (DeepSeek V4 Pro with thinking on => 6+ min for a 24h period). Now run the
+    # blocking AI calls concurrently through run_blocking, capped by a semaphore
+    # so we stay well under OpenRouter rate limits. DB cache reads/writes stay
+    # on the event-loop thread (SQLite sessions are not thread-safe). asyncio.
+    # gather preserves news_items order, so the classifier sees the same order
+    # as before.
+    semaphore = asyncio.Semaphore(_CLASSIFY_CONCURRENCY)
+
+    async def _classify_item(item: News) -> dict | None:
         cached = _check_gold_cache(db, item.id)
         if cached is not None:
             if cached.relevant_to_gold and cached.translated_title:
                 logger.info("reused cached classification for news_id=%s", item.id)
-                classified.append(
-                    {
-                        "title": item.title,
-                        "translated_title": cached.translated_title,
-                        "source": item.source,
-                        "link": item.link,
-                        "severity": cached.severity or "HIGH",
-                        "published_at": item.published_at,
-                    }
-                )
-            continue
+                return {
+                    "title": item.title,
+                    "translated_title": cached.translated_title,
+                    "source": item.source,
+                    "link": item.link,
+                    "severity": cached.severity or "HIGH",
+                    "published_at": item.published_at,
+                }
+            return None
 
-        result = classify_gold_news_item(item.title or "")
+        async with semaphore:
+            result = await run_blocking(classify_gold_news_item, item.title or "")
         if result.get("translated_title") is not None:
             _save_gold_cache(
                 db,
@@ -467,17 +484,18 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
                 result.get("translated_title"),
             )
         if not result.get("relevant_to_gold"):
-            continue
-        classified.append(
-            {
-                "title": item.title,
-                "translated_title": result.get("translated_title") or item.title,
-                "source": item.source,
-                "link": item.link,
-                "severity": result.get("severity") or "HIGH",
-                "published_at": item.published_at,
-            }
-        )
+            return None
+        return {
+            "title": item.title,
+            "translated_title": result.get("translated_title") or item.title,
+            "source": item.source,
+            "link": item.link,
+            "severity": result.get("severity") or "HIGH",
+            "published_at": item.published_at,
+        }
+
+    results = await asyncio.gather(*(_classify_item(item) for item in news_items))
+    classified: list[dict] = [r for r in results if r is not None]
 
     if not classified:
         return {"empty": True, "message": "Новостей за выбранный период не найдено."}
