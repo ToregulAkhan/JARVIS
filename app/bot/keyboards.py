@@ -34,6 +34,7 @@ BTN_TRADES = "📈 Trades"
 BTN_CHART_ANALYSIS = "📷 Chart Analysis"
 BTN_CROWD_SENTIMENT = "👥 Crowd Sentiment"
 BTN_MARKET_HISTORY = "📚 Market History"
+BTN_SIMILAR_SITUATIONS = "🧠 Похожие ситуации"
 
 BTN_NEW_TRADE = "➕ New Trade"
 BTN_TRADE_STATS = "📊 Statistics"
@@ -85,6 +86,7 @@ def build_dashboard_keyboard() -> ReplyKeyboardMarkup:
             [BTN_AI_ANALYSIS, BTN_RSI],
             [BTN_TECHNICAL, BTN_SIGNAL_HISTORY],
             [BTN_REFRESH],
+            [BTN_SIMILAR_SITUATIONS],
             [BTN_BACK],
         ],
         resize_keyboard=True,
@@ -97,6 +99,7 @@ def build_gold_dashboard_keyboard() -> ReplyKeyboardMarkup:
             [BTN_JARVIS_HOME],
             [BTN_AI_ANALYSIS, BTN_AI_JARVIS],
             [BTN_MARKET_ANALYSIS, BTN_ECONOMIC_CALENDAR],
+            [BTN_SIMILAR_SITUATIONS],
             [BTN_PORTFOLIO, BTN_TRADES],
         ],
         resize_keyboard=True,

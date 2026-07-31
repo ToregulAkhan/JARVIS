@@ -23,6 +23,7 @@ from app.bot.keyboards import (
     BTN_TRADE_HISTORY, BTN_JARVIS_HOME,
     BTN_HISTORY_NEXT, BTN_HISTORY_PREV,
     BTN_ANALYZE_SCREENSHOT, BTN_TRADE_STATS, BTN_NEW_TRADE,
+    BTN_SIMILAR_SITUATIONS,
 )
 from app.bot.utils import _safe_delete_message
 from app.config import settings
@@ -59,6 +60,9 @@ from app.bot.handlers.trades import (
 from app.bot.handlers.screenshots import (
     start_analyze_screenshot, route_photo_message,
     show_chart_analysis_handler,
+)
+from app.bot.handlers.similar_situations import (
+    start_similar_situations, handle_similar_situations_query,
 )
 from app.bot.handlers.ai_chat import (
     start_ai_chat, handle_ai_chat_message,
@@ -207,6 +211,7 @@ _DASHBOARD_ACTIONS: dict[str, object] = {
     BTN_CHART_ANALYSIS: show_chart_analysis_handler,
     BTN_CROWD_SENTIMENT: show_crowd_sentiment_handler,
     BTN_MARKET_HISTORY: show_market_history_placeholder,
+    BTN_SIMILAR_SITUATIONS: start_similar_situations,
 }
 
 
@@ -352,6 +357,10 @@ async def route_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if nav == "market_history":
         await handle_market_history_query(update, context, text=text)
+        return
+
+    if nav == "similar_situations":
+        await handle_similar_situations_query(update, context, text=text)
         return
 
     if nav == "log_trade":

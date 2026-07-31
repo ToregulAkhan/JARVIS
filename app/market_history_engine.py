@@ -6,9 +6,13 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.models import ScreenshotAnalysis, Trade
+from app.models import Outcome, ScreenshotAnalysis, Trade
 
 logger = logging.getLogger(__name__)
+
+# Minimum number of completed situations (closed trades + checked signals)
+# required before "Similar situations" search makes sense.
+MIN_SIMILAR_SITUATIONS = 5
 
 
 def save_screenshot_analysis(
@@ -157,6 +161,125 @@ def get_trading_pattern_stats(db: Session, tags: list[str]) -> dict:
         "losses": losses,
         "win_rate_pct": win_rate_pct,
     }
+
+
+def count_completed_situations(db: Session) -> int:
+    """Number of closed trades plus signals with a checked outcome.
+
+    This is the dataset available for the "Similar situations" search — a
+    situation is only useful if we know how it ended.
+    """
+    closed_trades = db.query(Trade).filter(Trade.status == "CLOSED").count()
+    checked_outcomes = db.query(Outcome).filter(Outcome.was_correct.isnot(None)).count()
+    return closed_trades + checked_outcomes
+
+
+def insufficient_history_message(count: int) -> str | None:
+    """Return an explanatory message when the history is too small to search,
+    or None when there is enough data (>= MIN_SIMILAR_SITUATIONS)."""
+    if count >= MIN_SIMILAR_SITUATIONS:
+        return None
+    return (
+        "🧠 <b>Похожие ситуации</b>\n\n"
+        "⚠️ Пока недостаточно данных для поиска похожих ситуаций.\n\n"
+        f"В базе всего <b>{count}</b> завершённых сделок/сигналов, "
+        f"а нужно минимум <b>{MIN_SIMILAR_SITUATIONS}</b>.\n\n"
+        "Продолжайте вести журнал сделок — поиск заработает автоматически, "
+        "когда истории накопится больше."
+    )
+
+
+def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
+    """Build the candidate payload for rank_similar_market_situations() from
+    the Trade/Signal/Outcome history.
+
+    Trade ids are encoded as positive integers and signal ids as negative ones
+    so the LLM's echoed ids can be mapped back to the right table via
+    merge_ranked_candidates(). Each candidate carries a short summary of what
+    happened and a trade_context block with the outcome (result_pct for trades,
+    was_correct for signals) and notes.
+    """
+    candidates: list[dict] = []
+
+    closed_trades = (
+        db.query(Trade)
+        .filter(Trade.status == "CLOSED")
+        .order_by(Trade.closed_at.desc())
+        .limit(limit)
+        .all()
+    )
+    for trade in closed_trades:
+        tags: list[str] = []
+        if trade.screenshot_analysis is not None and trade.screenshot_analysis.pattern_tags:
+            try:
+                tags = json.loads(trade.screenshot_analysis.pattern_tags)
+            except json.JSONDecodeError:
+                tags = []
+        summary = (trade.reason or trade.notes or "").strip()
+        if not summary:
+            summary = f"{trade.direction} {trade.asset} @ {trade.entry_price}"
+        date_field = trade.closed_at or trade.opened_at
+        candidates.append({
+            "id": trade.id,
+            "kind": "trade",
+            "summary": summary,
+            "tags": tags,
+            "trade_context": {
+                "date": date_field.strftime("%Y-%m-%d") if date_field else None,
+                "kind": "trade",
+                "direction": trade.direction,
+                "result_pct": trade.result_pct,
+                "is_profit": trade.is_profit,
+                "notes": trade.notes,
+            },
+        })
+
+    checked_outcomes = (
+        db.query(Outcome)
+        .filter(Outcome.was_correct.isnot(None))
+        .order_by(Outcome.checked_at.desc())
+        .limit(limit)
+        .all()
+    )
+    for outcome in checked_outcomes:
+        signal = outcome.signal
+        if signal is None:
+            continue
+        summary = (signal.reasoning or "").strip()
+        if not summary:
+            summary = f"Signal {signal.asset} {signal.direction}"
+        date_field = outcome.checked_at or signal.created_at
+        candidates.append({
+            "id": -signal.id,
+            "kind": "signal",
+            "summary": summary,
+            "tags": [],
+            "trade_context": {
+                "date": date_field.strftime("%Y-%m-%d") if date_field else None,
+                "kind": "signal",
+                "direction": signal.direction,
+                "was_correct": outcome.was_correct,
+                "notes": None,
+            },
+        })
+
+    return candidates[:limit]
+
+
+def merge_ranked_candidates(ranked: list[dict], candidates: list[dict]) -> list[dict]:
+    """Map the LLM's ranked ids back to the candidate payloads, preserving the
+    LLM's similarity order (most similar first)."""
+    by_id = {c["id"]: c for c in candidates}
+    merged: list[dict] = []
+    for item in ranked:
+        candidate = by_id.get(item["id"])
+        if candidate is None:
+            continue
+        merged.append({
+            **candidate,
+            "similarity_reason": item.get("similarity_reason", ""),
+        })
+    return merged
 
 
 def get_overall_pattern_stats_summary(db: Session, top_n: int = 5) -> list[dict]:

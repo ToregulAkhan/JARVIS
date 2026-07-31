@@ -409,3 +409,50 @@ def _format_market_history_result(results: list[dict], stats: dict | None) -> st
         )
 
     return _truncate("\n".join(lines))
+
+
+def _similarity_outcome_label(ctx: dict) -> str:
+    """Human-readable outcome string for a trade/signal context block."""
+    result_pct = ctx.get("result_pct")
+    if isinstance(result_pct, (int, float)):
+        if result_pct > 0:
+            return f"✅ прибыль {result_pct:+.2f}%"
+        return f"❌ убыток {result_pct:+.2f}%"
+    was_correct = ctx.get("was_correct")
+    if was_correct is True:
+        return "✅ сигнал подтвердился"
+    if was_correct is False:
+        return "❌ сигнал не подтвердился"
+    is_profit = ctx.get("is_profit")
+    if is_profit is True:
+        return "✅ прибыль"
+    if is_profit is False:
+        return "❌ убыток"
+    return "—"
+
+
+def _format_similar_situations_result(results: list[dict]) -> str:
+    """Format ranked similar situations: date, what happened, how it ended, note."""
+    lines = ["🧠 <b>Похожие ситуации</b>", "━━━━━━━━━━━━━━"]
+    if not results:
+        lines.append("ℹ️ Похожих ситуаций в истории не найдено.")
+        return _truncate("\n".join(lines))
+
+    for item in results:
+        ctx = item.get("trade_context") or {}
+        date = ctx.get("date") or "—"
+        direction = ctx.get("direction") or ""
+        summary = item.get("summary") or "—"
+        reason = item.get("similarity_reason") or ""
+
+        lines.append(f"📅 {date}  {html.escape(direction)}")
+        lines.append(f"📝 {html.escape(_truncate(summary, limit=120))}")
+        lines.append(f"📊 Итог: {_similarity_outcome_label(ctx)}")
+        if reason:
+            lines.append(f"💡 Похоже: {html.escape(_truncate(reason, limit=120))}")
+        notes = ctx.get("notes")
+        if notes:
+            lines.append(f"📌 Заметка: {html.escape(_truncate(notes, limit=120))}")
+        lines.append("━━━━━━━━━━━━━━")
+
+    return _truncate("\n".join(lines))

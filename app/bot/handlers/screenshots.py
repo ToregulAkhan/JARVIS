@@ -19,6 +19,7 @@ from app.models import ScreenshotAnalysis, db_session
 from app.bot.utils import _safe_delete_message
 from app.bot.handlers.market import handle_market_history_query
 from app.bot.handlers.ai_chat import handle_ai_chat_screenshot
+from app.bot.handlers.similar_situations import handle_similar_situations_query
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,15 @@ async def route_photo_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         image_bytes = bytes(await photo_file.download_as_bytearray())
         caption = (update.message.caption or "").strip() or None
         await handle_ai_chat_screenshot(update, context, image_bytes, caption)
+        return
+    if nav == "similar_situations":
+        if not update.message.photo:
+            return
+        photo = update.message.photo[-1]
+        photo_file = await photo.get_file()
+        image_bytes = bytes(await photo_file.download_as_bytearray())
+        caption = (update.message.caption or "").strip() or None
+        await handle_similar_situations_query(update, context, image_bytes=image_bytes, text=caption)
         return
     # Photos received outside recognized flows are silently ignored,
     # matching the existing behaviour for unrecognized input.
