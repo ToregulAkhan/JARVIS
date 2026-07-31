@@ -1039,6 +1039,30 @@ _AI_COMBINED_PROMPT = (
     "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
 )
 
+# A separate prompt used by classify_gold_news_item (period report aggregation)
+# which additionally allows a "MEDIUM" severity level so that the news-period
+# selector can distinguish run-of-the-mill headlines from the truly important ones.
+_AI_PERIOD_REPORT_GOLD_PROMPT = (
+    "You are filtering financial news for a Gold (XAUUSD) trading terminal. "
+    "Given this headline: '{title}' — determine whether it has a DIRECT, "
+    "MATERIAL impact on Gold/XAUUSD price specifically (not just because it "
+    "mentions USD, EUR, GBP, or a generic macro topic — the news must actually "
+    "matter for Gold). If relevant_to_gold is true, also classify the severity "
+    "of this news for Gold trading as one of: \"CRITICAL\" (major, market-moving "
+    "event — e.g. central bank rate decisions, war/conflict escalation, major "
+    "CPI/NFP surprises, extreme volatility triggers), \"HIGH\" (clearly "
+    "relevant and worth knowing, but not an extreme market mover — e.g. routine "
+    "data releases in line with expectations, minor central bank commentary, "
+    "moderate technical levels), or \"MEDIUM\" (tangentially related or low-impact "
+    "headlines that are still worth noting). Only these three values are allowed "
+    "for severity when relevant_to_gold is true. Then translate the headline into "
+    "natural Russian. Keep these terms unchanged in the translation: "
+    f"{', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}. "
+    "Respond with ONLY this JSON, no other text: "
+    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH" or "MEDIUM", "translated_title": "..."}}. '
+    "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
+)
+
 
 def _process_gold_news_item(title: str) -> dict:
     """
@@ -1082,10 +1106,65 @@ def _process_gold_news_item(title: str) -> dict:
         logger.warning(f"AI returned non-bool relevant_to_gold={relevant!r} — excluding")
         return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
     if not translated or not isinstance(translated, str):
-        logger.warning(f"AI returned missing/invalid translated_title — excluding")
+        logger.warning("AI returned missing/invalid translated_title — excluding")
         return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
     if severity not in {"CRITICAL", "HIGH"}:
         logger.warning(f"AI returned missing/invalid severity={severity!r} — defaulting to HIGH")
+        severity = "HIGH"
+
+    return {
+        "relevant_to_gold": relevant,
+        "severity": severity,
+        "translated_title": translated.strip(),
+    }
+
+
+def classify_gold_news_item(title: str) -> dict:
+    """
+    Classify a single news headline for Gold relevance + severity + translation.
+
+    Unlike _process_gold_news_item (used in the live bot dashboard, which only
+    allows CRITICAL/HIGH), this variant also accepts MEDIUM so the period-report
+    aggregation can distinguish run-of-the-mill headlines.
+
+    Returns {"relevant_to_gold": bool, "severity": str, "translated_title": str}
+    On failure returns relevance False, severity HIGH, and no title.
+    """
+    if not title:
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    prompt = _AI_PERIOD_REPORT_GOLD_PROMPT.format(title=title)
+    reply = _call_completion(prompt, title, label="gold_period_classify")
+
+    if reply is None:
+        logger.warning(f"classify_gold_news_item: AI call failed for {title[:60]!r}")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    try:
+        data = json.loads(reply)
+    except json.JSONDecodeError:
+        logger.warning(f"classify_gold_news_item: invalid JSON {reply[:120]!r} — retrying")
+        reply2 = _call_completion(prompt, title, label="gold_period_classify")
+        if reply2 is None:
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        try:
+            data = json.loads(reply2)
+        except json.JSONDecodeError:
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        reply = reply2
+
+    relevant = data.get("relevant_to_gold", False)
+    severity = data.get("severity")
+    translated = data.get("translated_title")
+
+    if not isinstance(relevant, bool):
+        logger.warning(f"classify_gold_news_item: non-bool relevant_to_gold={relevant!r}")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if not translated or not isinstance(translated, str):
+        logger.warning("classify_gold_news_item: missing/invalid translated_title")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if severity not in {"CRITICAL", "HIGH", "MEDIUM"}:
+        logger.warning(f"classify_gold_news_item: invalid severity={severity!r} — defaulting to HIGH")
         severity = "HIGH"
 
     return {

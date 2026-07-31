@@ -14,8 +14,6 @@ import logging
 import threading
 import time
 from io import BytesIO
-from typing import Any
-
 import matplotlib
 
 matplotlib.use("Agg")
@@ -25,7 +23,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from app.assets import get_asset, normalize_ticker
+from app.assets import get_asset
 from app.calendar_engine import get_today_events
 from app.config import settings
 

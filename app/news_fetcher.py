@@ -91,7 +91,6 @@ def fetch_all_feeds(db: Session) -> list[News]:
             if not title:
                 continue
 
-            normalized_title = normalize_title_for_dedup(title)
             title_signature = title_hash(title)
             exists = (
                 db.query(News)

@@ -37,9 +37,11 @@ from app.ai_analyzer import (
     analyze_news,
     synthesize_asset_report,
     synthesize_news_period_report,
+    classify_gold_news_item,
 )
-# classify_gold_news_item imported locally inside async_generate_news_period_report
-# to avoid circular import (app.bot.handlers.news imports from app.async_helpers)
+# _check_gold_cache / _save_gold_cache imported locally inside
+# async_generate_news_period_report to avoid circular import
+# (app.bot.handlers.news imports from app.async_helpers).
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
 from app.config import settings
 from app.models import News, Signal
@@ -489,7 +491,6 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     if hours >= 360:  # 15 days or more
         try:
             from app.models import EconomicEvent
-            from datetime import datetime as dt_datetime
             
             # Fetch calendar events for the same period
             calendar_query = db.query(EconomicEvent).filter(
