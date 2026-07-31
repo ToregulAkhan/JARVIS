@@ -2,26 +2,23 @@
 Screenshot analysis handlers — analyze, route, save.
 """
 import logging
-from io import BytesIO
 
-from telegram import Update
+from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
-from app.bot.keyboards import BTN_BACK, pick_dashboard_keyboard
+from app.bot.auth import _is_authorized
+from app.bot.keyboards import BTN_BACK, build_trade_result_keyboard
 from app.bot.formatters import _format_screenshot_analysis, _truncate
-from app.ai_analyzer import analyze_chart_screenshot, extract_pattern_signature, rank_similar_market_situations
+from app.async_helpers import run_blocking
+from app.ai_analyzer import analyze_chart_screenshot, extract_pattern_signature
 from app.file_storage import save_screenshot_file
 from app.market_history_engine import (
-    build_candidate_payload, find_candidate_situations,
-    get_overall_pattern_stats_summary, get_trading_pattern_stats,
     save_screenshot_analysis,
 )
-from app.config import settings
-from app.models import get_db, ScreenshotAnalysis, db_session
-from app.assets import normalize_ticker
-from app.task_manager import task_manager
+from app.models import ScreenshotAnalysis, db_session
 from app.bot.utils import _safe_delete_message
+from app.bot.handlers.market import handle_market_history_query
+from app.bot.handlers.ai_chat import handle_ai_chat_screenshot
 
 logger = logging.getLogger(__name__)
 

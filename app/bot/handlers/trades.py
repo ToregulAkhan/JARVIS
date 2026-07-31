@@ -1,37 +1,30 @@
 """
 Trade journal handlers — log trade, close trade, history, statistics.
 """
+import html
 import logging
-from datetime import datetime, timedelta, timezone
 
 from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
 from app.bot.keyboards import (
     BTN_BACK, BTN_CANCEL, BTN_CONFIRM, BTN_PROFIT, BTN_LOSS,
-    BTN_BUY, BTN_SELL, BTN_SKIP, BTN_DEPOSIT, BTN_WITHDRAW,
-    BTN_HISTORY_PREV, BTN_HISTORY_NEXT, BTN_NEW_TRADE, BTN_TRADE_HISTORY,
-    BTN_TRADE_STATS, BTN_ANALYZE_SCREENSHOT,
+    BTN_BUY, BTN_SELL, BTN_SKIP,
     build_trade_history_keyboard, build_trade_direction_keyboard,
     build_trade_result_keyboard, build_trade_confirm_keyboard,
-    build_close_trade_keyboard, pick_dashboard_keyboard,
+    build_close_trade_keyboard, build_skip_keyboard,
 )
+from app.bot.handlers.menu import show_dashboard, show_trades_menu
 from app.bot.formatters import _truncate
-from app.config import settings
-from app.models import get_db, GoldNewsCache
+from app.models import db_session, ScreenshotAnalysis
 from app.journal_engine import (
     close_trade as journal_close_trade,
     compute_trade_stats as journal_compute_trade_stats,
     get_open_trades as journal_get_open_trades,
-    get_recent_trades as journal_get_recent_trades,
     get_trades_count as journal_get_trades_count,
     get_trades_page as journal_get_trades_page,
     log_trade as journal_log_trade,
 )
-from app.portfolio_engine import get_portfolio_stats
-from app.assets import get_asset, normalize_ticker
-from app.task_manager import task_manager
 from app.bot.utils import _safe_delete_message, _safe_delete_message_by_id
 
 logger = logging.getLogger(__name__)
@@ -219,7 +212,7 @@ async def handle_log_trade_message(
             result_label = "✅ Profit" if trade_data["is_profit"] else "❌ Loss"
             summary += f"📊 Result: {result_label}\n"
             summary += f"💵 Amount: <b>{trade_data['result_amount']}</b>\n"
-            summary += f"━━━━━━━━━━━━━━\n"
+            summary += "━━━━━━━━━━━━━━\n"
             summary += "Save this trade?"
 
             await update.message.reply_text(
@@ -342,7 +335,7 @@ async def handle_open_trade_message(
         if text not in (BTN_BUY, BTN_SELL):
             await update.message.reply_text(
                 "❌ Invalid direction. Please select BUY or SELL.",
-                reply_markup=build_direction_keyboard(),
+                reply_markup=build_trade_direction_keyboard(),
             )
             return
         trade_data["direction"] = text

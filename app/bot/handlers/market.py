@@ -1,26 +1,31 @@
 """
 Market analysis and history handlers — overview, analysis, history, calendar.
 """
+import asyncio
+import html
 import logging
 from io import BytesIO
 
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
-from app.bot.keyboards import BTN_BACK, pick_dashboard_keyboard
-from app.bot.formatters import _format_market_history_result, _asset_header
+from app.bot.auth import _is_authorized
+from app.bot.formatters import _format_market_history_result, _truncate
 from app.async_helpers import run_blocking
 from app.config import settings
-from app.models import get_db, GoldNewsCache
+from app.models import db_session
+from app.ai_analyzer import (
+    analyze_chart_screenshot,
+    extract_pattern_signature,
+    rank_similar_market_situations,
+)
 from app.market_history_engine import (
     build_candidate_payload, find_candidate_situations,
-    get_overall_pattern_stats_summary, get_trading_pattern_stats,
+    get_trading_pattern_stats,
 )
-from app.assets import get_asset, normalize_ticker
-from app.task_manager import task_manager
-from app.telegram_bot import send_telegram_message
-from app.market_overview import build_market_overview, format_market_overview, generate_overview_chart
+from app.market_overview import (
+    build_market_overview, format_market_overview, generate_overview_chart,
+)
 from app.market_analysis import build_market_analysis, format_market_analysis
 from app.calendar_engine import explain_gold_impact
 from app.bot.utils import _safe_delete_message
@@ -213,7 +218,7 @@ async def show_economic_calendar_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
     """Build and send today's economic events."""
-    from app.calendar_engine import get_today_events, explain_gold_impact
+    from app.calendar_engine import get_today_events
 
     status_msg = await update.message.reply_text("⏳ Загружаю экономический календарь...")
     offset = settings.USER_TIMEZONE_OFFSET_HOURS

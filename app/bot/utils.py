@@ -1,10 +1,5 @@
-"""
-Shared utility functions for bot handlers.
-"""
+"""Shared utility functions for bot handlers."""
 import logging
-
-from telegram import Update
-from telegram.ext import ContextTypes
 
 from app.models import get_db
 

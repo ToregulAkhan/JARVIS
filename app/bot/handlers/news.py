@@ -1,30 +1,35 @@
 """
 News handlers — latest news, gold news analysis with period filtering.
 """
+import asyncio
+import html
+import json
 import logging
-from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
-from app.bot.keyboards import BTN_BACK, pick_dashboard_keyboard
+from app.bot.keyboards import BTN_BACK, build_gold_dashboard_keyboard
 from app.bot.formatters import (
     _truncate, _detect_country_flag, _score_news_priority,
-    _PRIORITY_LABEL, format_news_period_report,
+    format_news_period_report, _asset_header,
 )
 from app.ai_analyzer import (
     _call_completion as _ai_completion,
-    analyze_news, _process_gold_news_item,
+    _AI_COMBINED_PROMPT,
 )
-from app.async_helpers import async_generate_news_period_report
-from app.config import settings
-from app.models import get_db, GoldNewsCache, News
-from app.assets import get_asset, normalize_ticker
-from app.news_fetcher import fetch_all_feeds
-from app.signal_engine import get_latest_signal, filter_news_for_asset
-from app.task_manager import task_manager
+from app.async_helpers import async_fetch_all_feeds, async_generate_news_period_report, run_blocking
+from app.models import db_session, GoldNewsCache, News
+from app.assets import normalize_ticker
+from app.signal_engine import filter_news_for_asset
 from app.bot.utils import _safe_delete_message
+from app.bot.handlers.menu import handle_back
+
+
+class _GoldEntrySnapshot(NamedTuple):
+    severity: str
+    translated_title: str
 
 logger = logging.getLogger(__name__)
 
@@ -88,10 +93,8 @@ async def show_gold_news_handler(
     """
     status_msg = await update.message.reply_text("⏳ Проверяю новости по золоту...")
 
-    TICKER = "XAUUSD"
     MAX_NEWS = 3
     MAX_NEWS_IF_MAJOR = 5
-    CACHE_LABEL = "gold_news_cache"
 
     # First, fetch fresh news from all RSS sources
     with db_session() as db:
@@ -109,7 +112,7 @@ async def show_gold_news_handler(
                 .limit(150)
                 .all()
             )
-        except Exception as e:
+        except Exception:
             logger.exception("show_gold_news_handler: fetch news failed")
             await update.message.reply_text("⚠️ Error fetching news.")
             return
@@ -222,7 +225,7 @@ async def show_gold_news_handler(
         lines = [
             "",
             "━━━━━━━━━━━━━━━━━━━━",
-            f"📰 <b>Gold News</b>",
+            "📰 <b>Gold News</b>",
             f"{priority_label}",
             f"{country_flag}",
             f"<b>{html.escape(title_ru)}</b>",
@@ -335,7 +338,7 @@ def _process_gold_news_item(title: str) -> dict:
         logger.warning(f"AI returned non-bool relevant_to_gold={relevant!r} — excluding")
         return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
     if not translated or not isinstance(translated, str):
-        logger.warning(f"AI returned missing/invalid translated_title — excluding")
+        logger.warning("AI returned missing/invalid translated_title — excluding")
         return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
     if severity not in {"CRITICAL", "HIGH"}:
         logger.warning(f"AI returned missing/invalid severity={severity!r} — defaulting to HIGH")

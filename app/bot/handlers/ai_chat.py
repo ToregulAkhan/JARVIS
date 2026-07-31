@@ -6,28 +6,27 @@ import logging
 from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
-from app.bot.keyboards import BTN_BACK, pick_dashboard_keyboard
-from app.bot.formatters import _truncate
+from app.bot.auth import _is_authorized
+from app.bot.keyboards import BTN_BACK
 from app.ai_analyzer import (
     _call_completion as _ai_completion,
     extract_pattern_signature,
     rank_similar_market_situations,
+    analyze_chart_screenshot,
 )
+from app.async_helpers import run_blocking
 from app.market_history_engine import (
     build_candidate_payload, find_candidate_situations,
-    get_overall_pattern_stats_summary, get_trading_pattern_stats,
+    get_overall_pattern_stats_summary,
 )
-from app.config import settings
-from app.models import get_db
+from app.models import db_session
 from app.journal_engine import (
     get_recent_trades as journal_get_recent_trades,
     compute_trade_stats as journal_compute_trade_stats,
 )
 from app.portfolio_engine import get_portfolio_stats
-from app.assets import normalize_ticker
-from app.task_manager import task_manager
 from app.bot.utils import _safe_delete_message
+from app.bot.handlers.menu import show_dashboard
 
 logger = logging.getLogger(__name__)
 
@@ -361,6 +360,7 @@ async def handle_ai_chat_screenshot(
             await update.message.reply_text(reply)
 
         # Add to chat history
+        history: list[dict] = context.user_data.setdefault("ai_chat_history", [])
         history.append({"role": "user", "content": f"[Screenshot] {user_question}"})
         history.append({"role": "assistant", "content": reply})
 

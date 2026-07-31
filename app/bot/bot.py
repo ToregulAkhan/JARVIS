@@ -6,54 +6,33 @@ import asyncio
 import logging
 import random
 import threading
-from typing import Any
 
 from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 from telegram.request import HTTPXRequest
 
-from app.bot.auth import _is_authorized, _task_key
+from app.bot.auth import _is_authorized, _require_asset, _task_key
+from app.assets import BTN_ACCURACY
 from app.bot.keyboards import (
-    BTN_BACK, BTN_JARVIS, BTN_MORNING_BRIEFING, BTN_MARKET_OVERVIEW,
+    BTN_BACK, BTN_MORNING_BRIEFING, BTN_MARKET_OVERVIEW,
     BTN_AI_JARVIS, BTN_NEWS, BTN_MARKET_ANALYSIS, BTN_ECONOMIC_CALENDAR,
     BTN_TRADES, BTN_CHART_ANALYSIS, BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY,
-    BTN_PORTFOLIO, BTN_ANALYZE_SCREENSHOT,
-    BTN_TRADE_STATS, BTN_LATEST_SIGNAL, BTN_LATEST_NEWS,
+    BTN_PORTFOLIO,
+    BTN_LATEST_SIGNAL, BTN_LATEST_NEWS,
     BTN_AI_ANALYSIS, BTN_RSI, BTN_TECHNICAL, BTN_SIGNAL_HISTORY, BTN_REFRESH,
-    BTN_ACCURACY, BTN_TRADE_HISTORY, BTN_JARVIS_HOME,
-    BTN_DEPOSIT, BTN_WITHDRAW, BTN_NEW_TRADE,
-    build_main_keyboard,
+    BTN_TRADE_HISTORY, BTN_JARVIS_HOME,
+    BTN_HISTORY_NEXT, BTN_HISTORY_PREV,
+    BTN_ANALYZE_SCREENSHOT, BTN_TRADE_STATS, BTN_NEW_TRADE,
 )
 from app.bot.utils import _safe_delete_message
-from app.bot.formatters import _truncate
 from app.config import settings
-from app.models import get_db
+from app.models import db_session
 from app.task_manager import task_manager
-from app.assets import (
-    asset_from_button, get_asset, get_asset_button_label,
-    get_assets_by_category, get_category, is_relevant_to_asset, normalize_ticker,
-)
-from app.telegram_bot import send_telegram_message
-from app.signal_engine import get_latest_signal, get_signal_history
-from app.outcomes import get_outcome_stats
 from app.journal_engine import (
     get_recent_trades as journal_get_recent_trades,
-    get_trades_count as journal_get_trades_count,
-    get_trades_page as journal_get_trades_page,
     log_trade as journal_log_trade,
     close_trade as journal_close_trade,
-    get_open_trades as journal_get_open_trades,
-    compute_trade_stats as journal_compute_trade_stats,
 )
-from app.portfolio_engine import get_portfolio_stats
-from app.ai_analyzer import analyze_chart_screenshot, _call_completion as _ai_completion
-from app.market_history_engine import (
-    build_candidate_payload, find_candidate_situations,
-    get_overall_pattern_stats_summary, get_trading_pattern_stats,
-    save_screenshot_analysis,
-)
-from app.file_storage import save_screenshot_file
-from app.models import ScreenshotAnalysis
 
 # Import handler modules
 from app.bot.handlers.menu import (
@@ -74,34 +53,25 @@ from app.bot.handlers.portfolio import (
     show_portfolio_handler, handle_portfolio_actions_message, handle_balance_tx_message,
 )
 from app.bot.handlers.trades import (
-    start_log_trade, handle_log_trade_message, handle_open_trade_message,
-    start_close_trade, show_trade_history_handler, show_trade_statistics_handler,
-    handle_close_trade_message,
+    start_log_trade, handle_log_trade_message,
+    show_trade_history_handler, show_trade_statistics_handler,
 )
 from app.bot.handlers.screenshots import (
-    start_analyze_screenshot, handle_screenshot_message, route_photo_message,
-    _handle_log_trade_photo, _save_screenshot_analysis_record,
+    start_analyze_screenshot, route_photo_message,
     show_chart_analysis_handler,
 )
 from app.bot.handlers.ai_chat import (
-    start_ai_chat, handle_ai_chat_message, handle_ai_chat_screenshot,
+    start_ai_chat, handle_ai_chat_message,
 )
 from app.bot.handlers.news import (
-    show_latest_news, show_gold_news_handler, _check_gold_cache,
-    _save_gold_cache, _process_gold_news_item,
-    _show_gold_period_menu, _handle_gold_period_selection,
+    show_latest_news, show_gold_news_handler,
+    _handle_gold_period_selection,
 )
 
 logger = logging.getLogger(__name__)
 
 TELEGRAM_MESSAGE_LIMIT = 4000
 TRADE_HISTORY_PAGE_SIZE = 5
-
-DIRECTION_LABEL = {
-    "UP": "🟠 Up",
-    "DOWN": "🔴 Down",
-    "NEUTRAL": "⚪️ Neutral",
-}
 
 # ---------------------------------------------------------------------------
 # Placeholder / JARVIS Home handler
@@ -200,18 +170,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     # Go directly to XAUUSD (Gold) dashboard
     await show_dashboard(update, context, "XAUUSD")
-
-
-async def start_analyze_screenshot(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
-) -> None:
-    """Prompt the user to send a chart screenshot for AI analysis."""
-    context.user_data["nav"] = "analyze_screenshot"
-    await update.message.reply_text(
-        "📷 <b>Analyze Screenshot</b>\n\nSend a chart screenshot and I'll analyze it.",
-        parse_mode="HTML",
-        reply_markup=ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True),
-    )
 
 
 # Long-running dashboard actions that run via task_manager (background)
@@ -722,7 +680,6 @@ def start_bot_in_background() -> None:
 
 
 def stop_bot() -> None:
-    global _bot_loop, _bot_app
 
     if _bot_loop is None or _bot_app is None:
         return

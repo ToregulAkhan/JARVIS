@@ -1,23 +1,22 @@
 """
 Portfolio handlers — balance display, deposit, withdrawal.
 """
+import asyncio
 import logging
 
-from telegram import Update
+from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
 from app.bot.keyboards import (
     BTN_BACK, BTN_DEPOSIT, BTN_WITHDRAW, BTN_CANCEL,
-    build_portfolio_actions_keyboard, pick_dashboard_keyboard,
+    build_portfolio_actions_keyboard,
 )
-from app.bot.formatters import format_portfolio_for_telegram
-from app.async_helpers import async_portfolio_summary
-from app.config import settings
-from app.models import get_db, GoldNewsCache
+from app.bot.formatters import format_portfolio_for_telegram, _truncate
+from app.async_helpers import async_portfolio_summary, run_blocking
+from app.models import db_session
 from app.assets import normalize_ticker
-from app.task_manager import task_manager
 from app.bot.utils import _safe_delete_message
+from app.bot.handlers.menu import show_dashboard
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +120,6 @@ async def handle_balance_tx_message(
             raise ValueError("Amount must be positive")
     except ValueError:
         tx_type = context.user_data.get("balance_tx_type", "DEPOSIT")
-        prompt = "💰 Введите сумму пополнения:" if tx_type == "DEPOSIT" else "💸 Введите сумму снятия:"
         await update.message.reply_text(
             "❌ Invalid amount. Please enter a positive number.",
             reply_markup=ReplyKeyboardMarkup([[BTN_CANCEL]], resize_keyboard=True),
@@ -134,11 +132,11 @@ async def handle_balance_tx_message(
 
     try:
         with db_session() as db:
-            from app.portfolio_engine import record_balance_transaction, get_balance_stats
+            from app.portfolio_engine import record_balance_transaction
             from app.async_helpers import async_portfolio_summary
 
             # Record the transaction
-            tx = await run_blocking(record_balance_transaction, db, asset, tx_type, amount)
+            await run_blocking(record_balance_transaction, db, asset, tx_type, amount)
 
             # Get updated stats
             data = await async_portfolio_summary(db, asset)

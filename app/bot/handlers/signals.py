@@ -1,31 +1,31 @@
 """
 Signal display handlers — latest signal, AI analysis, RSI, technical analysis, accuracy, history.
 """
+import asyncio
+import html
 import logging
+from io import BytesIO
 
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
-from app.bot.keyboards import (
-    BTN_BACK, BTN_AI_ANALYSIS, BTN_RSI, BTN_TECHNICAL, BTN_SIGNAL_HISTORY,
-    BTN_REFRESH, BTN_LATEST_SIGNAL, BTN_LATEST_NEWS, BTN_ACCURACY,
-    pick_dashboard_keyboard,
+from app.bot.formatters import (
+    format_asset_report, _asset_header, _truncate, DIRECTION_LABEL,
 )
-from app.bot.formatters import format_asset_report, _asset_header
 from app.async_helpers import (
     async_generate_asset_report, async_generate_rsi_chart,
-    async_get_technical_summary, run_blocking,
+    async_get_technical_summary,
+    async_fetch_all_feeds, async_process_unprocessed_news,
+    async_send_signals_to_telegram,
 )
 from app.config import settings
-from app.models import get_db, GoldNewsCache, db_session
-from app.signal_engine import get_latest_signal, get_signal_history, filter_news_for_asset
+from app.models import db_session
+from app.signal_engine import get_latest_signal, get_signal_history
 from app.outcomes import get_outcome_stats
-from app.assets import get_asset, normalize_ticker
-from app.technical_analysis import get_technical_summary
-from app.task_manager import task_manager
+from app.assets import normalize_ticker, is_relevant_to_asset
 from app.bot.utils import _safe_delete_message
 from app.sentiment_engine import get_sentiment_summary
+from app.bot.handlers.news import _show_gold_period_menu
 
 logger = logging.getLogger(__name__)
 

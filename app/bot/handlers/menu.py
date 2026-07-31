@@ -1,36 +1,29 @@
 """
 Menu navigation handlers — main menu, dashboard, settings, back navigation.
 """
+import asyncio
+import html
 import logging
+import random
 
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from app.bot.auth import _task_key, _is_authorized, _require_asset
-from app.bot.keyboards import (
-    BTN_BACK, BTN_JARVIS, BTN_MORNING_BRIEFING, BTN_MARKET_OVERVIEW,
-    BTN_AI_JARVIS, BTN_NEWS, BTN_MARKET_ANALYSIS, BTN_ECONOMIC_CALENDAR,
-    BTN_TRADES, BTN_CHART_ANALYSIS, BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY,
-    BTN_PORTFOLIO, BTN_JARVIS_HOME, BTN_AI_ANALYSIS, BTN_RSI,
-    BTN_TECHNICAL, BTN_SIGNAL_HISTORY, BTN_REFRESH, BTN_LATEST_SIGNAL, BTN_LATEST_NEWS,
-    build_main_keyboard, build_dashboard_keyboard, build_gold_dashboard_keyboard,
-    pick_dashboard_keyboard, build_trades_menu_keyboard,
-    build_placeholder_keyboard,
-)
-from app.bot.formatters import format_portfolio_for_telegram
-from app.async_helpers import async_build_morning_briefing, async_portfolio_summary
-from app.config import settings
-from app.models import get_db, GoldNewsCache
+from app.bot.auth import _task_key
 from app.task_manager import task_manager
-from app.assets import (
-    BTN_ACCURACY, BTN_TRADE_HISTORY, BTN_ECONOMIC_CALENDAR,
-    asset_from_button, get_asset, get_asset_button_label,
-    get_assets_by_category, get_category, is_relevant_to_asset, normalize_ticker,
+from app.bot.keyboards import (
+    BTN_JARVIS, BTN_MORNING_BRIEFING, BTN_MARKET_OVERVIEW,
+    BTN_AI_JARVIS, BTN_NEWS, BTN_MARKET_ANALYSIS,
+    BTN_CHART_ANALYSIS, BTN_CROWD_SENTIMENT, BTN_MARKET_HISTORY,
+    BTN_PORTFOLIO,
+    build_dashboard_keyboard, build_gold_dashboard_keyboard,
+    build_trades_menu_keyboard, build_placeholder_keyboard,
 )
-from app.telegram_bot import send_telegram_message
+from app.bot.formatters import _truncate
+from app.async_helpers import async_build_morning_briefing
+from app.models import db_session
+from app.assets import get_asset, normalize_ticker
 from app.morning_briefing import format_briefing_for_telegram
-from app.market_overview import build_market_overview, format_market_overview, generate_overview_chart
-from app.market_analysis import build_market_analysis, format_market_analysis
 from app.bot.utils import _safe_delete_message, _safe_delete_message_by_id
 
 logger = logging.getLogger(__name__)

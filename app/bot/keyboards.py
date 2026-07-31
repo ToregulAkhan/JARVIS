@@ -7,7 +7,6 @@ Handlers import BTN_* from this module when they need to check user input.
 from telegram import ReplyKeyboardMarkup
 
 from app.assets import (
-    BTN_ACCURACY,
     BTN_AI_ANALYSIS,
     BTN_BACK,
     BTN_JARVIS_HOME,
@@ -134,6 +133,14 @@ def build_portfolio_actions_keyboard() -> ReplyKeyboardMarkup:
 
 def build_placeholder_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True)
+
+
+def build_skip_keyboard() -> ReplyKeyboardMarkup:
+    """Keyboard with Skip and Cancel options."""
+    return ReplyKeyboardMarkup(
+        [[BTN_SKIP, BTN_CANCEL]],
+        resize_keyboard=True,
+    )
 
 
 def build_trade_history_keyboard(has_prev: bool, has_next: bool) -> ReplyKeyboardMarkup:
