@@ -81,6 +81,16 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
     # Explicitly delete dependent records before News to avoid foreign key constraint errors
     # This ensures cleanup works even on existing databases without CASCADE constraints
     for news_item in news_to_remove:
+        # Delete Outcomes referencing the Signals being removed (pre-emptive,
+        # because the database-level CASCADE may not be present on existing schemas)
+        signal_ids = [
+            row[0] for row in
+            db.query(Signal.id).filter(Signal.news_id == news_item.id).all()
+        ]
+        if signal_ids:
+            db.query(Outcome).filter(Outcome.signal_id.in_(signal_ids)).delete(
+                synchronize_session=False
+            )
         db.query(Signal).filter(Signal.news_id == news_item.id).delete(synchronize_session=False)
         db.query(NewsAssetProcessing).filter(NewsAssetProcessing.news_id == news_item.id).delete(synchronize_session=False)
         db.query(GoldNewsCache).filter(GoldNewsCache.news_id == news_item.id).delete(synchronize_session=False)
