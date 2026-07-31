@@ -138,7 +138,7 @@ class TestTimezoneConversion:
         with patch("app.calendar_engine.datetime") as mock_dt:
             # Make datetime.now(target_tz) return our fixed local time
             def mock_now(tz=None):
-                if tz is target_tz:
+                if tz == target_tz:
                     return local_now
                 return datetime.now(tz)
             mock_dt.now = mock_now
@@ -292,7 +292,7 @@ class TestTimezoneFiltering:
 
         with patch("app.calendar_engine.datetime") as mock_dt:
             def mock_now(tz=None):
-                if tz is target_tz:
+                if tz == target_tz:
                     return local_now
                 return datetime.now(tz)
             mock_dt.now = staticmethod(mock_now)
