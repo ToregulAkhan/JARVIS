@@ -7,6 +7,7 @@ responses (tool_calls → tool → content) and fake TTS.
 """
 from __future__ import annotations
 
+import base64
 import json
 from unittest.mock import AsyncMock
 
@@ -438,3 +439,255 @@ async def test_llm_failure_returns_fallback(monkeypatch, clean_sessions, db_sess
 
     assert result["error"] is None
     assert "Не удалось связаться с моделью" in result["answer"]
+
+
+# ---------------------------------------------------------------------------
+# get_similar_situations: скриншоты отдельно, тексты — модели
+# ---------------------------------------------------------------------------
+
+
+def _similar_situations_fake(situations: list[dict]):
+    async def fake(db, asset, description):
+        return {
+            "status": "ok",
+            "count": len(situations),
+            "min_required": 5,
+            "situations": situations,
+        }
+
+    return fake
+
+
+@pytest.mark.asyncio
+async def test_get_similar_situations_with_screenshots(
+    monkeypatch, clean_sessions, db_session, tmp_path
+):
+    """Есть похожие ситуации со скриншотами → similar_situations_images непуст,
+    а в tool result для модели — только текст, без base64 и путей."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    shot1 = tmp_path / "shot1.jpg"
+    shot1.write_bytes(b"fake-image-data-1")
+
+    fake_service = _similar_situations_fake(
+        [
+            {
+                "date": "2026-07-20", "direction": "BUY",
+                "outcome": "прибыль +2.35%", "result_pct": 2.35, "is_profit": True,
+                "was_correct": None, "notes": "Ретест уровня",
+                "summary": "Пробой с ретестом", "similarity_reason": "Тот же пробой",
+                "has_screenshot": True, "screenshot_path": str(shot1),
+            },
+            {
+                "date": "2026-06-15", "direction": "SELL",
+                "outcome": "убыток -1.10%", "result_pct": -1.1, "is_profit": False,
+                "was_correct": None, "notes": None, "summary": "Пробой вниз",
+                "similarity_reason": "Похожая структура",
+                "has_screenshot": False, "screenshot_path": None,
+            },
+        ]
+    )
+    monkeypatch.setattr(va.api_service, "get_similar_situations_service", fake_service)
+
+    script = [
+        _tool_msg("get_similar_situations", {
+            "asset": "XAUUSD", "description": "пробой уровня с ретестом",
+        }, call_id="c1"),
+        _content_msg("Нашёл 2 похожих случая, один со скриншотом."),
+    ]
+    calls = _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None,
+        transcript="было у меня что-то похожее на пробой уровня с ретестом",
+        session_id="s1",
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_similar_situations"]
+
+    # Скриншоты на верхнем уровне ответа /api/voice.
+    images = result["similar_situations_images"]
+    assert len(images) == 1
+    assert images[0]["date"] == "2026-07-20"
+    assert images[0]["index"] == 0
+    assert images[0]["image_b64"] == base64.b64encode(b"fake-image-data-1").decode("ascii")
+
+    # В tool result модели нет ни байтов картинок, ни путей.
+    tool_msgs = [m for m in calls["last_kwargs"]["messages"] if m.get("role") == "tool"]
+    content = json.loads(tool_msgs[0]["content"])
+    assert "screenshot_path" not in content
+    assert "image_b64" not in content
+    assert content["situations"][0]["has_screenshot"] is True
+    assert content["situations"][0]["similarity_reason"] == "Тот же пробой"
+
+
+@pytest.mark.asyncio
+async def test_get_similar_situations_insufficient_history(monkeypatch, db_session):
+    """Порог MIN_SIMILAR_SITUATIONS не пройден → status insufficient_history,
+    в LLM-ранжирование не идём."""
+    from app.api import service as api_service
+
+    monkeypatch.setattr(
+        api_service, "extract_pattern_signature",
+        lambda payload: {"tags": ["breakout"], "summary": "Пробой уровня"},
+    )
+    monkeypatch.setattr(api_service, "count_completed_situations", lambda db: 3)
+    ranked_calls = {"n": 0}
+
+    def fake_rank(*args, **kwargs):
+        ranked_calls["n"] += 1
+        return []
+
+    monkeypatch.setattr(api_service, "rank_similar_market_situations", fake_rank)
+
+    result = await api_service.get_similar_situations_service(
+        db_session, "XAUUSD", "пробой уровня с ретестом"
+    )
+
+    assert result["status"] == "insufficient_history"
+    assert result["count"] == 3
+    assert result["min_required"] == 5
+    assert ranked_calls["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_get_similar_situations_no_screenshots(
+    monkeypatch, clean_sessions, db_session
+):
+    """Похожие ситуации есть, но ни у одной нет сохранённого скриншота →
+    similar_situations_images пуст, а текстовые карточки приходят."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    fake_service = _similar_situations_fake(
+        [
+            {
+                "date": "2026-07-20", "direction": "BUY",
+                "outcome": "прибыль +2.35%", "result_pct": 2.35, "is_profit": True,
+                "was_correct": None, "notes": "Ретест уровня",
+                "summary": "Пробой с ретестом", "similarity_reason": "Тот же пробой",
+                "has_screenshot": False,
+            },
+            {
+                "date": "2026-06-15", "direction": "SELL",
+                "outcome": "убыток -1.10%", "result_pct": -1.1, "is_profit": False,
+                "was_correct": None, "notes": None, "summary": "Пробой вниз",
+                "similarity_reason": "Похожая структура",
+                "has_screenshot": False,
+            },
+        ]
+    )
+    monkeypatch.setattr(va.api_service, "get_similar_situations_service", fake_service)
+
+    script = [
+        _tool_msg("get_similar_situations", {
+            "asset": "XAUUSD", "description": "пробой уровня",
+        }, call_id="c1"),
+        _content_msg("Нашёл 2 похожих случая, оба без скриншотов."),
+    ]
+    calls = _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="покажи похожие ситуации", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["similar_situations_images"] == []
+
+    tool_msgs = [m for m in calls["last_kwargs"]["messages"] if m.get("role") == "tool"]
+    content = json.loads(tool_msgs[0]["content"])
+    assert content["status"] == "ok"
+    assert content["situations"][0]["date"] == "2026-07-20"
+    assert content["situations"][0]["outcome"] == "прибыль +2.35%"
+    assert content["situations"][1]["similarity_reason"] == "Похожая структура"
+
+
+# ---------------------------------------------------------------------------
+# Text-only mode (по маркерам в фразе)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_text_only_marker_skips_tts(monkeypatch, clean_sessions, db_session):
+    """«напиши…» → text_only=True, TTS не вызывается, ответ только текстом."""
+    tts_calls = {"n": 0}
+
+    def fake_tts(text: str) -> bytes:
+        tts_calls["n"] += 1
+        return b"<mp3>"
+
+    monkeypatch.setattr(va, "_tts_sync", fake_tts)
+
+    script = [_content_msg("Вот данные по золоту.")]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="напиши как золото", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["text_only"] is True
+    assert result["answer"] == "Вот данные по золоту."
+    assert result["audio_b64"] is None
+    assert result["audio_format"] is None
+    assert tts_calls["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_default_transcript_uses_tts(monkeypatch, clean_sessions, db_session):
+    """Обычная фраза без маркера → text_only=False, озвучка как обычно."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    script = [_content_msg("По золоту всё спокойно.")]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="как золото", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["text_only"] is False
+    assert result["audio_b64"] is not None
+    assert result["audio_format"] == "mp3"
+
+
+# ---------------------------------------------------------------------------
+# get_price_chart: PNG на фронтенд, статус — модели
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_price_chart_tool(monkeypatch, clean_sessions, db_session):
+    """get_price_chart → chart_b64 на верхнем уровне ответа, в tool result для
+    модели — только подтверждение, без байтов графика."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    def fake_chart(asset, timeframe, candles):
+        assert asset == "XAUUSD"
+        return b"\x89PNG-fake-chart-bytes"
+
+    monkeypatch.setattr(va.api_service, "get_price_chart_service", fake_chart)
+
+    script = [
+        _tool_msg("get_price_chart", {"asset": "XAUUSD", "timeframe": "1h", "candles": 100}, call_id="c1"),
+        _content_msg("График построен — смотрите на странице."),
+    ]
+    calls = _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="покажи график золота", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_price_chart"]
+    assert result["chart_b64"] == base64.b64encode(b"\x89PNG-fake-chart-bytes").decode("ascii")
+    assert result["audio_b64"] is not None  # график не отменяет озвучку ответа
+
+    # Модели передаётся только статус — без байтов картинки.
+    tool_msgs = [m for m in calls["last_kwargs"]["messages"] if m.get("role") == "tool"]
+    content = json.loads(tool_msgs[0]["content"])
+    assert content["status"] == "chart_generated"
+    assert content["asset"] == "XAUUSD"
+    assert "image_b64" not in content
+    assert "chart_b64" not in content
+    assert "screenshot_path" not in content

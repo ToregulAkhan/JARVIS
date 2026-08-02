@@ -12,6 +12,7 @@ async-хелперах (async_helpers.py). Эти же функции вызыв
 """
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -21,8 +22,11 @@ from app.async_helpers import (
     async_generate_asset_report,
     async_generate_news_period_report,
     async_portfolio_summary,
+    run_blocking,
 )
+from app.ai_analyzer import extract_pattern_signature, rank_similar_market_situations
 from app.assets import get_asset, normalize_ticker
+from app.bot.formatters import _similarity_outcome_label
 from app.journal_engine import (
     compute_trade_stats,
     get_avg_rr_by_strategy,
@@ -30,6 +34,15 @@ from app.journal_engine import (
     get_win_rate_by_strategy,
     log_trade,
 )
+from app.market_history_engine import (
+    MIN_SIMILAR_SITUATIONS,
+    build_history_candidates,
+    count_completed_situations,
+    insufficient_history_message,
+    merge_ranked_candidates,
+)
+from app.market_overview import generate_overview_chart
+from app.models import ScreenshotAnalysis
 from app.sentiment_engine import get_sentiment_summary
 
 logger = logging.getLogger(__name__)
@@ -226,4 +239,161 @@ def prepare_or_create_trade(db: Session, payload: dict) -> dict:
         "status": "created",
         "message": "Сделка создана.",
         "trade": _serialize_trade(trade),
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET price chart (tool get_price_chart)
+# ---------------------------------------------------------------------------
+
+
+def get_price_chart_service(
+    asset: str, timeframe: str = "1h", candles: int = 100
+) -> bytes:
+    """Свечной график актива — та же функция, что у Market Analysis в боте.
+
+    generate_overview_chart строит чистый 5M-график (5 дней) через mplfinance
+    и возвращает байты PNG. Сам график строит существующая функция — код
+    построения не дублируем.
+
+    ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ: параметры timeframe/candles принимаются для
+    совместимости со схемой, но не влияют на результат — график всегда
+    5M/5 дней, пока generate_overview_chart не поддерживает произвольный
+    timeframe. «Покажи график за час» вернёт тот же 5-дневный график; это
+    ожидаемое поведение, а не баг.
+    """
+    ticker = require_asset(asset)
+    return generate_overview_chart(ticker)
+
+
+# ---------------------------------------------------------------------------
+# GET similar situations (tool get_similar_situations)
+# ---------------------------------------------------------------------------
+
+
+def _latest_analysis_signature(db: Session, ticker: str) -> dict | None:
+    """Сигнатура из последнего сохранённого анализа актива (ScreenshotAnalysis).
+
+    Используется, когда пользователь не описал ситуацию словами — берём
+    последнюю сохранённую «память» по активу (analyze_screenshot / журнал).
+    """
+    latest = (
+        db.query(ScreenshotAnalysis)
+        .filter(ScreenshotAnalysis.asset == ticker)
+        .order_by(ScreenshotAnalysis.created_at.desc())
+        .first()
+    )
+    if latest is None:
+        return None
+    try:
+        tags = json.loads(latest.pattern_tags or "[]")
+    except json.JSONDecodeError:
+        tags = []
+    if not isinstance(tags, list):
+        tags = []
+    summary = (latest.pattern_summary or "").strip()
+    if not summary and not tags:
+        return None
+    return {"tags": tags, "summary": summary}
+
+
+def _similar_situation_dict(item: dict, screenshot_path: str | None) -> dict:
+    """LLM-вид одной найденной ситуации: только текст, без байтов картинок."""
+    ctx = item.get("trade_context") or {}
+    return {
+        "date": ctx.get("date"),
+        "direction": ctx.get("direction"),
+        "outcome": _similarity_outcome_label(ctx),
+        "result_pct": ctx.get("result_pct"),
+        "is_profit": ctx.get("is_profit"),
+        "was_correct": ctx.get("was_correct"),
+        "notes": ctx.get("notes"),
+        "summary": item.get("summary"),
+        "similarity_reason": item.get("similarity_reason", ""),
+        "has_screenshot": screenshot_path is not None,
+        # Внутренний ключ: voice_assistant читает файл и убирает путь до отправки
+        # в LLM/фронтенд, поэтому до клиента байты/пути не доходят.
+        "screenshot_path": screenshot_path,
+    }
+
+
+async def get_similar_situations_service(
+    db: Session, asset: str = "XAUUSD", description: str = ""
+) -> dict:
+    """Поиск похожих прошлых ситуаций — та же логика, что в Telegram-боте.
+
+    Паттерн-сигнатура строится из голосового/текстового описания пользователя
+    (extract_pattern_signature), а если описания нет — из последнего
+    сохранённого анализа актива. Guard на минимальное число завершённых
+    ситуаций использует count_completed_situations/insufficient_history_message
+    напрямую (без дублирования порога MIN_SIMILAR_SITUATIONS). Ранжирование —
+    rank_similar_market_situations через run_blocking (AI-вызов).
+    """
+    ticker = require_asset(asset)
+
+    if description and description.strip():
+        signature = await run_blocking(
+            extract_pattern_signature, {"user_text": description.strip()}
+        )
+    else:
+        signature = _latest_analysis_signature(db, ticker)
+    if signature is None or not signature.get("summary"):
+        return {
+            "status": "need_description",
+            "message": (
+                "Опишите словами текущую ситуацию на рынке — и я найду похожие "
+                "моменты в вашей истории."
+            ),
+        }
+
+    total = count_completed_situations(db)
+    if insufficient_history_message(total) is not None:
+        # Не хватает истории — возвращаем структурированный статус, не идём
+        # в LLM-ранжирование (как в Telegram-версии).
+        return {
+            "status": "insufficient_history",
+            "count": total,
+            "min_required": MIN_SIMILAR_SITUATIONS,
+            "message": (
+                f"Пока недостаточно данных в истории: нужно минимум "
+                f"{MIN_SIMILAR_SITUATIONS} завершённых ситуаций, сейчас {total}."
+            ),
+        }
+
+    candidates = build_history_candidates(db, limit=20)
+    ranked = await run_blocking(
+        rank_similar_market_situations,
+        signature["summary"],
+        signature["tags"],
+        candidates,
+    )
+    if not ranked:
+        return {
+            "status": "no_results",
+            "count": 0,
+            "message": "Похожих ситуаций в истории не найдено.",
+        }
+
+    merged = merge_ranked_candidates(ranked, candidates)
+
+    # Для trade-ситуаций (id > 0) достаём сохранённый скриншот, если он есть.
+    trade_ids = [m["id"] for m in merged if m.get("kind") == "trade"]
+    screenshot_paths: dict[int, str] = {}
+    if trade_ids:
+        for analysis in (
+            db.query(ScreenshotAnalysis)
+            .filter(ScreenshotAnalysis.trade_id.in_(trade_ids))
+            .all()
+        ):
+            screenshot_paths[analysis.trade_id] = analysis.image_path
+
+    situations = [
+        _similar_situation_dict(m, screenshot_paths.get(m["id"]))
+        for m in merged
+    ]
+    return {
+        "status": "ok",
+        "count": len(situations),
+        "min_required": MIN_SIMILAR_SITUATIONS,
+        "situations": situations,
     }

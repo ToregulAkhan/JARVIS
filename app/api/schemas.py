@@ -285,13 +285,25 @@ class TradeCreateResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class SimilarSituationImage(BaseModel):
+    """Base64-скриншот прошлой ситуации — показываем на странице напрямую,
+    в LLM (tool result) картинки не передаются."""
+
+    date: Optional[str] = None
+    index: Optional[int] = None
+    image_b64: str
+
+
 class VoiceResponse(BaseModel):
     session_id: str
     transcript: str
     answer: str
     audio_b64: Optional[str] = None
     audio_format: Optional[str] = None
+    text_only: bool = False
     tool_calls: list[str] = []
     tool_results: list[dict] = []
+    similar_situations_images: list[SimilarSituationImage] = []
+    chart_b64: Optional[str] = None
     pending_confirmation: bool = False
     error: Optional[str] = None

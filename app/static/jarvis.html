@@ -97,6 +97,7 @@
     line-height: 1.55;
     font-size: 15px;
   }
+  .answer.text-mode { font-size: 17px; line-height: 1.7; }
   audio { width: 100%; margin-top: 10px; }
 
   /* Карточки результатов инструментов */
@@ -303,6 +304,7 @@
     userMsg.style.display = "none";
     answerEl.style.display = "none";
     answerEl.innerHTML = "";
+    answerEl.classList.remove("text-mode");
     errorEl.style.display = "none";
     toolsEl.innerHTML = "";
     if (audioEl) { audioEl.pause(); audioEl = null; }
@@ -314,6 +316,7 @@
 
     if (d.answer) {
       answerEl.textContent = d.answer;
+      answerEl.classList.toggle("text-mode", !!d.text_only);
       answerEl.style.display = "block";
     }
     if (d.pending_confirmation) {
@@ -331,17 +334,59 @@
     (d.tool_results || []).forEach(function (tr) {
       toolsEl.appendChild(renderToolCard(tr.name, tr.data));
     });
+
+    if (d.similar_situations_images && d.similar_situations_images.length) {
+      renderSimilarImages(d.similar_situations_images, d.tool_results).forEach(function (card) {
+        toolsEl.appendChild(card);
+      });
+    }
+
+    if (d.chart_b64) {
+      toolsEl.appendChild(renderPriceChart(d.chart_b64));
+    }
+  }
+
+  function renderPriceChart(b64) {
+    var card = document.createElement("div");
+    card.className = "card";
+    var h = document.createElement("h3");
+    h.textContent = "📈 График";
+    card.appendChild(h);
+    var body = document.createElement("div");
+    body.className = "body";
+    var im = document.createElement("img");
+    im.src = "data:image/png;base64," + b64;
+    im.style.cssText = "width:100%; border-radius:6px; border:1px solid var(--border);";
+    im.alt = "График цены";
+    body.appendChild(im);
+    card.appendChild(body);
+    return card;
   }
 
   function playAudio(d) {
     var src = "data:audio/" + (d.audio_format || "mp3") + ";base64," + d.audio_b64;
     audioEl = document.createElement("audio");
     audioEl.controls = true;
-    audioEl.autoplay = true;
     audioEl.src = src;
     audioEl.onplaying = function () { setStatus("JARVIS говорит…", "speaking"); };
     audioEl.onended = function () { setStatus("Готов. Зажмите кнопку и говорите"); };
     answerEl.appendChild(audioEl);
+    var playPromise = audioEl.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(function () {
+        // Браузер заблокировал автоматическое воспроизведение —
+        // даём явную кнопку, иначе ответ останется неслышимым.
+        setStatus("Готов. Зажмите кнопку и говорите");
+        var b = document.createElement("button");
+        b.textContent = "▶ Воспроизвести";
+        b.style.cssText = "background:var(--accent); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; margin-top:8px;";
+        b.addEventListener("click", function () {
+          b.remove();
+          audioEl.play().catch(function () {});
+        });
+        answerEl.appendChild(b);
+      });
+    }
   }
 
   // ----------------------------------------------------------- tool rendering
@@ -362,6 +407,7 @@
       else if (name === "get_asset_report") renderAssetReport(body, data);
       else if (name === "get_sentiment") renderSentiment(body, data);
       else if (name === "propose_new_trade") renderTradeProposal(body, data);
+      else if (name === "get_similar_situations") renderSimilarSituations(body, data);
       else renderGeneric(body, data);
     } catch (e) {
       renderGeneric(body, data);
@@ -545,6 +591,101 @@
       ? ("Сделка №" + (data.trade && data.trade.id) + " создана.")
       : "Ожидает вашего подтверждения.";
     body.appendChild(note);
+  }
+
+  function renderSimilarSituations(body, data) {
+    if (data.status === "insufficient_history") {
+      body.innerHTML = '<span class="muted">Пока недостаточно данных в истории (нужно минимум ' +
+        (data.min_required || 5) + " завершённых ситуаций, сейчас " +
+        (data.count || 0) + ").</span>";
+      return;
+    }
+    if (data.status === "no_results") {
+      body.innerHTML = '<span class="muted">' + (data.message || "Похожих ситуаций не найдено.") + "</span>";
+      return;
+    }
+    if (data.status === "need_description") {
+      body.innerHTML = '<span class="muted">' + (data.message || "Опишите ситуацию словами.") + "</span>";
+      return;
+    }
+    (data.situations || []).forEach(function (s) {
+      var card = document.createElement("div");
+      card.style.cssText = "border-bottom:1px solid var(--border); padding:8px 0;";
+      var h = document.createElement("div");
+      h.style.cssText = "display:flex; align-items:center; gap:8px; margin-bottom:4px;";
+      var date = document.createElement("span");
+      date.className = "muted";
+      date.textContent = s.date || "—";
+      h.appendChild(date);
+      if (s.direction) {
+        var pill = document.createElement("span");
+        pill.className = "pill " + String(s.direction).toLowerCase();
+        pill.textContent = s.direction;
+        h.appendChild(pill);
+      }
+      if (s.has_screenshot) {
+        var cam = document.createElement("span");
+        cam.textContent = "📷";
+        cam.title = "Есть сохранённый скриншот";
+        h.appendChild(cam);
+      }
+      card.appendChild(h);
+      if (s.outcome) {
+        var out = document.createElement("div");
+        var outCls = "";
+        if (typeof s.result_pct === "number") outCls = cls(s.result_pct);
+        else if (s.was_correct === true) outCls = "pos";
+        else if (s.was_correct === false) outCls = "neg";
+        out.className = outCls || "muted";
+        out.textContent = s.outcome;
+        card.appendChild(out);
+      }
+      if (s.similarity_reason) {
+        var why = document.createElement("div");
+        why.className = "muted";
+        why.textContent = "💡 " + s.similarity_reason;
+        card.appendChild(why);
+      }
+      if (s.notes) {
+        var n = document.createElement("div");
+        n.className = "muted";
+        n.textContent = "📌 " + s.notes;
+        card.appendChild(n);
+      }
+      body.appendChild(card);
+    });
+  }
+
+  function renderSimilarImages(list, toolResults) {
+    var situations = null;
+    (toolResults || []).forEach(function (tr) {
+      if (tr.name === "get_similar_situations" && tr.data && tr.data.situations) {
+        situations = tr.data.situations;
+      }
+    });
+    return (list || []).map(function (img) {
+      var card = document.createElement("div");
+      card.className = "card";
+      var h = document.createElement("h3");
+      h.textContent = "📷 Скриншот — " + (img.date || "—");
+      card.appendChild(h);
+      var body = document.createElement("div");
+      body.className = "body";
+      var im = document.createElement("img");
+      im.src = "data:image/jpeg;base64," + img.image_b64;
+      im.style.cssText = "width:100%; border-radius:6px; margin-bottom:8px; border:1px solid var(--border);";
+      body.appendChild(im);
+      var s = situations && situations[img.index];
+      if (s && (s.direction || s.outcome)) {
+        var line = document.createElement("div");
+        line.textContent = (s.direction || "") + (s.direction && s.outcome ? " · " : "") + (s.outcome || "");
+        if (typeof s.result_pct === "number") line.className = cls(s.result_pct);
+        else line.className = "muted";
+        body.appendChild(line);
+      }
+      card.appendChild(body);
+      return card;
+    });
   }
 
   function renderGeneric(body, data) {

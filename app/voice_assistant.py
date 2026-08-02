@@ -21,6 +21,7 @@ import logging
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -167,6 +168,54 @@ TOOLS: list[dict] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_price_chart",
+            "description": (
+                "Сгенерировать свечной график цены актива (PNG) и показать его "
+                "пользователю на странице. Используй, когда пользователь просит "
+                "«покажи график», «нарисуй свечки», «как выглядит цена»."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "asset": {"type": "string", "default": "XAUUSD"},
+                    "timeframe": {"type": "string", "default": "1h"},
+                    "candles": {"type": "integer", "default": 100},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_similar_situations",
+            "description": (
+                "Найти в истории торговли ситуации, похожие на текущую по золоту, "
+                "и показать их (включая реальные скриншоты графиков, если есть). "
+                "Используй, когда пользователь спрашивает «было ли у меня похоже», "
+                "«покажи похожие ситуации/сделки», «я такое уже видел?»."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "asset": {"type": "string", "default": "XAUUSD"},
+                    "description": {
+                        "type": "string",
+                        "description": (
+                            "Краткое текстовое описание текущей ситуации на рынке, "
+                            "если пользователь его дал голосом (например «пробой уровня "
+                            "с ретестом»). Если пользователь не описал ситуацию явно, "
+                            "оставь пустым — тогда используем последний доступный анализ актива."
+                        ),
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
 ]
 
 
@@ -206,6 +255,19 @@ def _append_turn(session: dict[str, Any], messages: list[dict]) -> None:
         if idx >= len(history):
             break  # вся история — одна реплика, не трогаем её
         del history[:idx]
+
+
+# ---------------------------------------------------------------------------
+# Текстовый режим (без озвучки)
+# ---------------------------------------------------------------------------
+
+_TEXT_ONLY_MARKERS = ("напиши", "текстом", "письмом", "в тексте", "не голосом")
+
+
+def _wants_text_only(transcript: str) -> bool:
+    """Пользователь явно попросил ответ текстом, а не голосом."""
+    low = transcript.lower()
+    return any(m in low for m in _TEXT_ONLY_MARKERS)
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +317,58 @@ def _tts_sync(text: str) -> bytes:
     if provider == "openrouter":
         return _tts_openrouter_sync(text)
     return _tts_edge_sync(text)
+
+
+# ---------------------------------------------------------------------------
+# Скриншоты похожих ситуаций: на фронтенд, не в LLM
+# ---------------------------------------------------------------------------
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read_screenshot_b64(path: str) -> str | None:
+    """Прочитать файл скриншота по пути из ScreenshotAnalysis.image_path.
+
+    Пути сохраняются проектно-относительными (data/screenshots/...), как это
+    делает file_storage.save_screenshot_file. Вернёт None, если файла нет
+    или он не читается.
+    """
+    p = Path(path)
+    if not p.is_absolute():
+        p = _PROJECT_ROOT / p
+    try:
+        if not p.exists():
+            logger.warning(f"Screenshot file missing: {p}")
+            return None
+        return base64.b64encode(p.read_bytes()).decode("ascii")
+    except OSError:
+        logger.warning(f"Screenshot file unreadable: {p}")
+        return None
+
+
+def _extract_similar_images(result: dict) -> list[dict]:
+    """Собрать base64-скриншоты найденных ситуаций для фронтенда.
+
+    Байты картинок НЕ попадают в tool result модели: здесь мы вычитываем их
+    отдельным списком и убираем screenshot_path из ситуаций, чтобы путь не
+    утёк ни в LLM, ни на страницу. index — позиция ситуации в списке, чтобы
+    фронтенд мог сматчить картинку с текстовой карточкой.
+    """
+    images: list[dict] = []
+    for index, situation in enumerate(result.get("situations") or []):
+        path = situation.pop("screenshot_path", None)
+        if not path:
+            continue
+        b64 = _read_screenshot_b64(path)
+        if b64:
+            images.append(
+                {
+                    "date": situation.get("date"),
+                    "index": index,
+                    "image_b64": b64,
+                }
+            )
+    return images
 
 
 # ---------------------------------------------------------------------------
@@ -328,7 +442,12 @@ async def _handle_propose_trade(
 
 
 async def _execute_tool(
-    db: Session, session: dict[str, Any], name: str, args: dict
+    db: Session,
+    session: dict[str, Any],
+    name: str,
+    args: dict,
+    similar_images: list[dict] | None = None,
+    chart_holder: dict[str, str] | None = None,
 ) -> dict:
     try:
         if name == "get_portfolio":
@@ -352,6 +471,32 @@ async def _execute_tool(
             )
         if name == "propose_new_trade":
             return await _handle_propose_trade(db, session, args)
+        if name == "get_price_chart":
+            image_bytes = await run_blocking(
+                api_service.get_price_chart_service,
+                str(args.get("asset") or "XAUUSD"),
+                str(args.get("timeframe") or "1h"),
+                int(args.get("candles") or 100),
+            )
+            if chart_holder is not None:
+                chart_holder["b64"] = base64.b64encode(image_bytes).decode("ascii")
+            # В LLM картинка не передаётся — только подтверждение, что график
+            # готов; сам PNG уходит на фронтенд через chart_b64 в ответе.
+            return {
+                "status": "chart_generated",
+                "asset": str(args.get("asset") or "XAUUSD"),
+                "timeframe": str(args.get("timeframe") or "1h"),
+                "message": "График сгенерирован — он показан пользователю на странице.",
+            }
+        if name == "get_similar_situations":
+            result = await api_service.get_similar_situations_service(
+                db, args.get("asset", "XAUUSD"), str(args.get("description") or "")
+            )
+            if similar_images is not None and result.get("status") == "ok":
+                similar_images.extend(
+                    await run_blocking(_extract_similar_images, result)
+                )
+            return result
         return {"status": "unknown_tool", "message": f"Неизвестный инструмент: {name}"}
     except api_service.AssetNotFoundError as exc:
         return {"status": "unknown_asset", "message": f"Неизвестный тикер: {exc}. Уточните актив."}
@@ -371,9 +516,11 @@ def _serialize_tool_result(result: dict) -> str:
 
 async def _run_tool_loop(
     session: dict[str, Any], history: list[dict], db: Session
-) -> tuple[str, list[str], list[dict]]:
+) -> tuple[str, list[str], list[dict], list[dict], str | None]:
     tool_calls: list[str] = []
     tool_results: list[dict] = []
+    similar_images: list[dict] = []
+    chart_holder: dict[str, str] = {}
 
     # OPENROUTER_TEXT_MODEL — список кандидатов через запятую; берём первый,
     # как делает ai_analyzer._call_completion. Function-calling поддерживают
@@ -402,12 +549,20 @@ async def _run_tool_loop(
                 "Не удалось связаться с моделью. Попробуйте ещё раз.",
                 tool_calls,
                 tool_results,
+                similar_images,
+                chart_holder.get("b64"),
             )
 
         msg = response.choices[0].message
 
         if not getattr(msg, "tool_calls", None):
-            return (msg.content or "").strip(), tool_calls, tool_results
+            return (
+                (msg.content or "").strip(),
+                tool_calls,
+                tool_results,
+                similar_images,
+                chart_holder.get("b64"),
+            )
 
         history.append(
             {
@@ -434,7 +589,9 @@ async def _run_tool_loop(
                 args = {}
             name = tc.function.name
             tool_calls.append(name)
-            result = await _execute_tool(db, session, name, args)
+            result = await _execute_tool(
+                db, session, name, args, similar_images, chart_holder
+            )
             tool_results.append({"name": name, "data": result})
             history.append(
                 {
@@ -444,7 +601,13 @@ async def _run_tool_loop(
                 }
             )
 
-    return "Не смог собрать ответ — слишком много шагов. Попробуйте переформулировать.", tool_calls, tool_results
+    return (
+        "Не смог собрать ответ — слишком много шагов. Попробуйте переформулировать.",
+        tool_calls,
+        tool_results,
+        similar_images,
+        chart_holder.get("b64"),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -478,15 +641,23 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     history = session["history"]
     history.append({"role": "user", "content": text})
 
-    answer, tool_calls, tool_results = await _run_tool_loop(session, history, db)
+    (
+        answer,
+        tool_calls,
+        tool_results,
+        similar_images,
+        chart_b64,
+    ) = await _run_tool_loop(session, history, db)
     # Ответ модели кладём в историю, чтобы следующая реплика («да») видела,
     # что JARVIS спросил подтверждение.
     history.append({"role": "assistant", "content": answer})
     _append_turn(session, [])  # тримминг после реплики
 
+    text_only = _wants_text_only(text)
+
     audio_b64: str | None = None
     audio_format: str | None = None
-    if answer:
+    if answer and not text_only:
         try:
             audio = await run_blocking(_tts_sync, answer)
         except Exception as exc:
@@ -502,8 +673,11 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         "answer": answer,
         "audio_b64": audio_b64,
         "audio_format": audio_format,
+        "text_only": text_only,
         "tool_calls": tool_calls,
         "tool_results": tool_results,
+        "similar_situations_images": similar_images,
+        "chart_b64": chart_b64,
         "pending_confirmation": session.get("pending_trade") is not None,
         "error": None,
     }
