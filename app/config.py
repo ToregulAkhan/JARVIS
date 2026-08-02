@@ -107,6 +107,19 @@ class Settings:
         "OPENROUTER_TRANSCRIBE_MODEL", "openai/whisper-large-v3"
     )
 
+    # ---------------- Voice JARVIS (локальный сайт) ----------------
+    # STT переиспользует OPENROUTER_TRANSCRIBE_MODEL выше; TTS — edge-tts
+    # (Microsoft neural voices, бесплатно, без API-ключа). Провайдер TTS
+    # вынесен в настройку, чтобы позже добавить OpenRouter /audio/speech,
+    # когда тот заведёт рабочие TTS-модели (сейчас их нет — все 400/404).
+    VOICE_TTS_PROVIDER: str = os.getenv("VOICE_TTS_PROVIDER", "edge")
+    VOICE_TTS_EDGE_VOICE: str = os.getenv("VOICE_TTS_EDGE_VOICE", "ru-RU-DmitryNeural")
+    VOICE_MAX_TOOL_ROUNDS: int = int(os.getenv("VOICE_MAX_TOOL_ROUNDS", "4"))
+    VOICE_SESSION_HISTORY_TURNS: int = int(os.getenv("VOICE_SESSION_HISTORY_TURNS", "8"))
+    VOICE_PENDING_TRADE_TTL_SECONDS: int = int(
+        os.getenv("VOICE_PENDING_TRADE_TTL_SECONDS", "600")
+    )
+
     # ---------------- Telegram ----------------
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")

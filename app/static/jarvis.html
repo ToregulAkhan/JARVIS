@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS — Trading AI Assistant</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c222d;
+    --border: #2d333b;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #f0b90b;       /* золото */
+    --green: #3fb950;
+    --red: #f85149;
+    --blue: #58a6ff;
+    --purple: #bc8cff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px 48px;
+  }
+  .wrap { width: 100%; max-width: 720px; }
+
+  header { text-align: center; margin-bottom: 20px; }
+  header h1 {
+    font-size: 26px;
+    letter-spacing: .5px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  header p { color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+  /* Кнопка push-to-talk */
+  .ptt-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 24px; }
+  .ptt {
+    width: 104px; height: 104px;
+    border-radius: 50%;
+    border: 3px solid var(--border);
+    background: var(--panel);
+    color: var(--accent);
+    font-size: 30px;
+    cursor: pointer;
+    transition: transform .1s, background .15s, border-color .15s, box-shadow .15s;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  .ptt:hover { border-color: var(--accent); }
+  .ptt.recording {
+    background: var(--red);
+    border-color: var(--red);
+    color: #fff;
+    animation: pulse 1.2s infinite;
+  }
+  .ptt:disabled { opacity: .5; cursor: not-allowed; }
+  @keyframes pulse {
+    0%   { box-shadow: 0 0 0 0 rgba(248,81,73,.5); }
+    70%  { box-shadow: 0 0 0 22px rgba(248,81,73,0); }
+    100% { box-shadow: 0 0 0 0 rgba(248,81,73,0); }
+  }
+  .ptt-status { color: var(--muted); font-size: 13px; min-height: 18px; }
+  .ptt-status.listening { color: var(--blue); }
+  .ptt-status.speaking { color: var(--green); }
+
+  /* Транскрипт пользователя */
+  .user-msg {
+    display: none;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    font-size: 15px;
+  }
+  .user-msg .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .8px; margin-bottom: 4px; }
+
+  /* Ответ JARVIS */
+  .answer {
+    display: none;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    white-space: pre-wrap;
+    line-height: 1.55;
+    font-size: 15px;
+  }
+  audio { width: 100%; margin-top: 10px; }
+
+  /* Карточки результатов инструментов */
+  .tools { display: flex; flex-direction: column; gap: 14px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .card > h3 {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 9px 14px;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--border);
+    color: var(--blue);
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  .card .body { padding: 12px 14px; font-size: 14px; }
+  .card .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
+  .card .kv .k { color: var(--muted); }
+  .card .kv .v { font-weight: 500; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+  tr:last-child td { border-bottom: none; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+  .badge.bullish { background: rgba(63,185,80,.15); color: var(--green); }
+  .badge.bearish { background: rgba(248,81,73,.15); color: var(--red); }
+  .badge.neutral { background: rgba(139,148,158,.15); color: var(--muted); }
+
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; margin-right: 6px; }
+  .pill.buy { background: rgba(63,185,80,.15); color: var(--green); }
+  .pill.sell { background: rgba(248,81,73,.15); color: var(--red); }
+  .pill.hold { background: rgba(139,148,158,.15); color: var(--muted); }
+
+  ul.dots { margin: 0; padding-left: 18px; }
+  ul.dots li { margin-bottom: 4px; }
+  .muted { color: var(--muted); }
+
+  .error {
+    background: rgba(248,81,73,.1);
+    border: 1px solid rgba(248,81,73,.4);
+    color: var(--red);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+  .spin {
+    display: inline-block;
+    width: 16px; height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: rot .8s linear infinite;
+    vertical-align: -3px;
+    margin-right: 6px;
+  }
+  @keyframes rot { to { transform: rotate(360deg); } }
+
+  .hint { color: var(--muted); font-size: 12px; text-align: center; margin-top: 26px; line-height: 1.6; }
+  kbd {
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-bottom-width: 2px; border-radius: 5px;
+    padding: 1px 6px; font-size: 11px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>JARVIS</h1>
+    <p>Голосовой помощник по твоему торговому журналу · локально · 127.0.0.1</p>
+  </header>
+
+  <div class="ptt-wrap">
+    <button id="ptt" class="ptt" title="Зажмите, чтобы говорить">🎙</button>
+    <div id="ptt-status" class="ptt-status">Зажмите кнопку и говорите</div>
+  </div>
+
+  <div id="user-msg" class="user-msg">
+    <div class="label">Вы</div>
+    <div id="user-text"></div>
+  </div>
+
+  <div id="answer" class="answer"></div>
+  <div id="error" class="error" style="display:none"></div>
+
+  <div id="tools" class="tools"></div>
+
+  <p class="hint">
+    Или напишите фразу в поле ниже и нажмите Enter
+    <br>Примеры: «как дела с золотом сегодня» · «покажи статистику по стратегиям» · «что по новостям за сутки»
+  </p>
+  <div style="display:flex; gap:8px; margin-top:12px;">
+    <input id="text-input" type="text" placeholder="Введите сообщение для JARVIS…"
+           style="flex:1; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px;">
+    <button id="text-send" style="background:var(--accent); color:#000; border:none; border-radius:8px; padding:0 18px; font-weight:600; cursor:pointer;">→</button>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var SESSION_ID = (function () {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "s-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  })();
+
+  var pttBtn = document.getElementById("ptt");
+  var statusEl = document.getElementById("ptt-status");
+  var userMsg = document.getElementById("user-msg");
+  var userText = document.getElementById("user-text");
+  var answerEl = document.getElementById("answer");
+  var errorEl = document.getElementById("error");
+  var toolsEl = document.getElementById("tools");
+  var textInput = document.getElementById("text-input");
+  var textSend = document.getElementById("text-send");
+
+  var mediaRecorder = null;
+  var chunks = [];
+  var busy = false;
+  var audioEl = null;
+
+  // ---------------------------------------------------------------- recording
+
+  function startRecording() {
+    if (busy) return;
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      chunks = [];
+      mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      mediaRecorder.ondataavailable = function (e) {
+        if (e.data && e.data.size) chunks.push(e.data);
+      };
+      mediaRecorder.onstop = function () {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        var blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
+        sendVoice(blob, null);
+      };
+      mediaRecorder.start();
+      setStatus("Говорите…", "recording");
+      pttBtn.classList.add("recording");
+    }).catch(function () {
+      showError("Нет доступа к микрофону. Разрешите доступ или используйте текстовый ввод.");
+    });
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      mediaRecorder.stop();
+      pttBtn.classList.remove("recording");
+    }
+  }
+
+  pttBtn.addEventListener("mousedown", startRecording);
+  pttBtn.addEventListener("mouseup", stopRecording);
+  pttBtn.addEventListener("mouseleave", stopRecording);
+  pttBtn.addEventListener("touchstart", function (e) { e.preventDefault(); startRecording(); }, { passive: false });
+  pttBtn.addEventListener("touchend", function (e) { e.preventDefault(); stopRecording(); }, { passive: false });
+
+  // ------------------------------------------------------------------ send
+
+  function sendVoice(blob, text) {
+    if (busy) return;
+    busy = true;
+    setStatus("Слушаю…", "listening");
+    clearOld();
+
+    var fd = new FormData();
+    if (blob) fd.append("audio", blob, "voice.webm");
+    if (text) fd.append("text", text);
+    fd.append("session_id", SESSION_ID);
+
+    fetch("/api/voice", { method: "POST", body: fd })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        busy = false;
+        var d = res.d;
+        if (!res.ok || d.error) {
+          showError(d.error || ("Ошибка сервера: " + (res.statusText || res.status)));
+          setStatus("Готов. Зажмите кнопку и говорите");
+          return;
+        }
+        render(d);
+        if (d.audio_b64) playAudio(d);
+        else if (d.answer) setStatus("Готов. Зажмите кнопку и говорите");
+      })
+      .catch(function () {
+        busy = false;
+        showError("Не удалось связаться с сервером.");
+        setStatus("Готов. Зажмите кнопку и говорите");
+      });
+  }
+
+  function clearOld() {
+    userMsg.style.display = "none";
+    answerEl.style.display = "none";
+    answerEl.innerHTML = "";
+    errorEl.style.display = "none";
+    toolsEl.innerHTML = "";
+    if (audioEl) { audioEl.pause(); audioEl = null; }
+  }
+
+  function render(d) {
+    userText.textContent = d.transcript || "";
+    userMsg.style.display = d.transcript ? "block" : "none";
+
+    if (d.answer) {
+      answerEl.textContent = d.answer;
+      answerEl.style.display = "block";
+    }
+    if (d.pending_confirmation) {
+      // JARVIS ждёт подтверждения сделки — даём кнопку для голоса-без-микрофона
+      var c = document.createElement("div");
+      c.style.cssText = "margin-top:10px;";
+      var b = document.createElement("button");
+      b.textContent = "Да, подтверждаю";
+      b.style.cssText = "background:var(--green); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer;";
+      b.addEventListener("click", function () { sendVoice(null, "подтверждаю"); });
+      c.appendChild(b);
+      answerEl.appendChild(c);
+    }
+
+    (d.tool_results || []).forEach(function (tr) {
+      toolsEl.appendChild(renderToolCard(tr.name, tr.data));
+    });
+  }
+
+  function playAudio(d) {
+    var src = "data:audio/" + (d.audio_format || "mp3") + ";base64," + d.audio_b64;
+    audioEl = document.createElement("audio");
+    audioEl.controls = true;
+    audioEl.autoplay = true;
+    audioEl.src = src;
+    audioEl.onplaying = function () { setStatus("JARVIS говорит…", "speaking"); };
+    audioEl.onended = function () { setStatus("Готов. Зажмите кнопку и говорите"); };
+    answerEl.appendChild(audioEl);
+  }
+
+  // ----------------------------------------------------------- tool rendering
+
+  function renderToolCard(name, data) {
+    var card = document.createElement("div");
+    card.className = "card";
+    var h = document.createElement("h3");
+    h.textContent = name;
+    card.appendChild(h);
+    var body = document.createElement("div");
+    body.className = "body";
+
+    try {
+      if (name === "get_portfolio") renderPortfolio(body, data);
+      else if (name === "get_trade_stats") renderTradeStats(body, data);
+      else if (name === "get_news_analysis") renderNews(body, data);
+      else if (name === "get_asset_report") renderAssetReport(body, data);
+      else if (name === "get_sentiment") renderSentiment(body, data);
+      else if (name === "propose_new_trade") renderTradeProposal(body, data);
+      else renderGeneric(body, data);
+    } catch (e) {
+      renderGeneric(body, data);
+    }
+    card.appendChild(body);
+    return card;
+  }
+
+  function pct(v, digits) {
+    if (v === null || v === undefined) return "—";
+    return (v >= 0 ? "+" : "") + v.toFixed(digits === undefined ? 2 : digits) + "%";
+  }
+  function money(v) { return (v === null || v === undefined) ? "—" : Number(v).toFixed(2); }
+  function cls(v) { return v > 0 ? "pos" : (v < 0 ? "neg" : ""); }
+
+  function kv(body, k, v, valueClass) {
+    var row = document.createElement("div");
+    row.className = "kv";
+    row.innerHTML = '<span class="k"></span><span class="v"></span>';
+    row.children[0].textContent = k;
+    row.children[1].textContent = v;
+    if (valueClass) row.children[1].className = "v " + valueClass;
+    body.appendChild(row);
+  }
+
+  function renderPortfolio(body, data) {
+    var p = data.portfolio || {}, b = data.balance || {}, m = data.mentor || {};
+    kv(body, "Сделок", p.total_trades || 0);
+    kv(body, "Win-rate", pct(p.win_rate_pct, 1));
+    kv(body, "Средний результат", pct(p.avg_result_pct), cls(p.avg_result_pct));
+    kv(body, "Лучшая сделка", pct(p.best_trade_pct), cls(p.best_trade_pct));
+    kv(body, "Худшая сделка", pct(p.worst_trade_pct), cls(p.worst_trade_pct));
+    kv(body, "Max просадка", pct(p.max_drawdown_pct), "neg");
+    if (p.best_strategy_tag) kv(body, "Лучшая стратегия", p.best_strategy_tag);
+    if (p.note) kv(body, "Заметка", p.note);
+    if (b.current_balance !== undefined) kv(body, "Баланс", money(b.current_balance));
+    if (b.today_pnl !== undefined) kv(body, "Сегодня", pct(b.today_pnl), cls(b.today_pnl));
+    if (b.week_pnl !== undefined) kv(body, "Неделя", pct(b.week_pnl), cls(b.week_pnl));
+    if (m.trades_today !== undefined) kv(body, "Сделок сегодня", m.trades_today);
+  }
+
+  function renderTradeStats(body, data) {
+    var o = data.overall || {};
+    kv(body, "Всего сделок", o.total_trades || 0);
+    kv(body, "Win-rate", pct(o.win_rate_pct, 1));
+    kv(body, "Чистый результат", pct(o.net_profit_pct), cls(o.net_profit_pct));
+    kv(body, "Средний RR", o.avg_rr === null || o.avg_rr === undefined ? "—" : o.avg_rr.toFixed(2));
+    if (o.current_streak) kv(body, "Серия", o.current_streak);
+
+    var bs = data.by_strategy || {}, wr = bs.win_rate || [], rr = bs.avg_rr || [];
+    if (wr.length) {
+      var t = document.createElement("table");
+      t.innerHTML = "<thead><tr><th>Стратегия</th><th class='num'>Сделок</th><th class='num'>Win-rate</th></tr></thead><tbody></tbody>";
+      wr.forEach(function (r) {
+        var tr = document.createElement("tr");
+        tr.innerHTML = "<td></td><td class='num'></td><td class='num'></td>";
+        tr.children[0].textContent = r.strategy_tag || "—";
+        tr.children[1].textContent = r.trades || 0;
+        tr.children[2].textContent = pct(r.win_rate_pct, 1);
+        tr.children[2].className = "num " + cls(r.win_rate_pct - 50);
+        t.querySelector("tbody").appendChild(tr);
+      });
+      body.appendChild(t);
+    }
+    var dd = data.drawdown || {};
+    if (dd.max_drawdown_pct !== undefined) kv(body, "Max просадка", pct(dd.max_drawdown_pct), "neg");
+  }
+
+  function renderNews(body, data) {
+    if (data.empty) { body.innerHTML = '<span class="muted">' + (data.message || "Новостей за период нет.") + "</span>"; return; }
+    var rep = data.report || {};
+    if (rep.direction) {
+      var d = document.createElement("div");
+      d.style.marginBottom = "8px";
+      var badge = document.createElement("span");
+      badge.className = "badge " + String(rep.direction).toLowerCase();
+      badge.textContent = rep.direction === "NEUTRAL" ? "Нейтрально" : (rep.direction === "UP" ? "Бычий фон" : "Медвежий фон");
+      d.appendChild(badge);
+      if (rep.confidence !== undefined) {
+        var span = document.createElement("span");
+        span.className = "muted";
+        span.textContent = "  ·  уверенность " + rep.confidence + "%";
+        d.appendChild(span);
+      }
+      body.appendChild(d);
+    }
+    if (rep.reasoning) {
+      var r = document.createElement("p");
+      r.style.marginBottom = "8px";
+      r.textContent = rep.reasoning;
+      body.appendChild(r);
+    }
+    (rep.news_summary || []).forEach(function (s) {
+      var ul = document.createElement("ul"); ul.className = "dots";
+      var li = document.createElement("li"); li.textContent = s;
+      ul.appendChild(li); body.appendChild(ul);
+    });
+    (data.selected_news || []).slice(0, 6).forEach(function (n) {
+      var li = document.createElement("div");
+      li.style.cssText = "font-size:13px; margin-top:6px;";
+      var sev = document.createElement("span");
+      sev.className = "pill " + ((n.severity || "low").toLowerCase());
+      sev.textContent = n.severity || "—";
+      li.appendChild(sev);
+      var span = document.createElement("span");
+      span.textContent = n.title || "";
+      li.appendChild(span);
+      body.appendChild(li);
+    });
+  }
+
+  function renderAssetReport(body, data) {
+    if (data.empty) { body.innerHTML = '<span class="muted">' + (data.message || "Нет данных.") + "</span>"; return; }
+    var top = document.createElement("div");
+    top.style.marginBottom = "8px";
+    var pill = document.createElement("span");
+    pill.className = "pill " + String(data.recommendation || "").toLowerCase();
+    pill.textContent = data.recommendation || "—";
+    top.appendChild(pill);
+    var d = document.createElement("span");
+    d.className = "muted";
+    d.textContent = " · " + (data.ticker || "") + " · " + String(data.direction || "") + " · conf " + (data.confidence !== undefined ? data.confidence + "%" : "—") + " · риск " + (data.risk_level || "—");
+    top.appendChild(d);
+    body.appendChild(top);
+    if (data.reasoning) {
+      var r = document.createElement("p");
+      r.style.marginBottom = "8px";
+      r.textContent = data.reasoning;
+      body.appendChild(r);
+    }
+    (data.news_summary || []).forEach(function (s) {
+      var ul = document.createElement("ul"); ul.className = "dots";
+      var li = document.createElement("li"); li.textContent = s;
+      ul.appendChild(li); body.appendChild(ul);
+    });
+  }
+
+  function renderSentiment(body, data) {
+    var badge = document.createElement("span");
+    badge.className = "badge " + String(data.sentiment || "").toLowerCase();
+    badge.textContent = data.sentiment || "—";
+    body.appendChild(badge);
+    var bar = document.createElement("div");
+    bar.style.cssText = "display:flex; height:10px; border-radius:5px; overflow:hidden; margin:10px 0; background:var(--border);";
+    bar.innerHTML = "<div style='width:" + (data.bullish_pct||0) + "%; background:var(--green);'></div>" +
+                    "<div style='width:" + (data.bearish_pct||0) + "%; background:var(--red);'></div>";
+    body.appendChild(bar);
+    kv(body, "Bullish", (data.bullish_pct||0).toFixed(0) + "%", "pos");
+    kv(body, "Bearish", (data.bearish_pct||0).toFixed(0) + "%", "neg");
+    kv(body, "Neutral", (data.neutral_pct||0).toFixed(0) + "%");
+    kv(body, "По сигналам", data.based_on_signals || 0);
+  }
+
+  function renderTradeProposal(body, data) {
+    if (data.status === "need_more_info") {
+      body.innerHTML = '<span class="muted">' + (data.message || "") + "</span>";
+      return;
+    }
+    if (data.status === "stale") {
+      body.innerHTML = '<span class="muted">' + (data.message || "Заявка устарела.") + "</span>";
+      return;
+    }
+    var prev = data.preview || (data.trade || {});
+    var p = document.createElement("div");
+    p.style.marginBottom = "8px";
+    var pill = document.createElement("span");
+    pill.className = "pill " + String(prev.direction || "").toLowerCase();
+    pill.textContent = (prev.direction || "") + " " + (prev.asset || "");
+    p.appendChild(pill);
+    body.appendChild(p);
+    kv(body, "Вход", prev.entry_price);
+    if (prev.stop_loss) kv(body, "Стоп", prev.stop_loss);
+    if (prev.take_profit) kv(body, "Тейк", prev.take_profit);
+    if (prev.lot_size) kv(body, "Лот", prev.lot_size);
+    if (prev.strategy_tag) kv(body, "Стратегия", prev.strategy_tag);
+    if (prev.reason) kv(body, "Причина", prev.reason);
+    var note = document.createElement("p");
+    note.className = "muted";
+    note.style.marginTop = "8px";
+    note.textContent = data.status === "created"
+      ? ("Сделка №" + (data.trade && data.trade.id) + " создана.")
+      : "Ожидает вашего подтверждения.";
+    body.appendChild(note);
+  }
+
+  function renderGeneric(body, data) {
+    if (data && data.status === "unknown_asset") {
+      body.innerHTML = '<span class="muted">' + (data.message || "") + "</span>";
+      return;
+    }
+    if (data && data.status === "tool_error") {
+      body.innerHTML = '<span class="muted">' + (data.message || "") + "</span>";
+      return;
+    }
+    body.textContent = JSON.stringify(data, null, 2);
+    body.style.cssText = "font-family:ui-monospace,Consolas,monospace; font-size:12px; white-space:pre-wrap; color:var(--muted);";
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  function setStatus(text, state) {
+    statusEl.textContent = text;
+    statusEl.className = "ptt-status" + (state ? " " + state : "");
+  }
+  function showError(msg) {
+    errorEl.textContent = msg;
+    errorEl.style.display = "block";
+  }
+
+  function sendText() {
+    var t = textInput.value.trim();
+    if (!t || busy) return;
+    textInput.value = "";
+    sendVoice(null, t);
+  }
+  textSend.addEventListener("click", sendText);
+  textInput.addEventListener("keydown", function (e) { if (e.key === "Enter") sendText(); });
+})();
+</script>
+</body>
+</html>
