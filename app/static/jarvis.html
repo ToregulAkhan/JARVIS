@@ -472,7 +472,7 @@
         // Нет markdown-парсера — показываем как чистый текст, без HTML.
         answerEl.textContent = d.answer;
       }
-      answerEl.classList.toggle("text-mode", !!d.text_only);
+      answerEl.classList.add("text-mode");
       answerEl.style.display = "block";
     }
     if (d.pending_confirmation) {

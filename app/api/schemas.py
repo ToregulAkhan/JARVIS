@@ -300,7 +300,6 @@ class VoiceResponse(BaseModel):
     answer: str
     audio_b64: Optional[str] = None
     audio_format: Optional[str] = None
-    text_only: bool = False
     tool_calls: list[str] = []
     tool_results: list[dict] = []
     similar_situations_images: list[SimilarSituationImage] = []

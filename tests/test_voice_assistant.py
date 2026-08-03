@@ -386,8 +386,8 @@ async def test_trade_missing_params_asks_user(monkeypatch, clean_sessions, db_se
 
 
 @pytest.mark.asyncio
-async def test_tts_failure_returns_text_only(monkeypatch, clean_sessions, db_session):
-    """TTS error → no audio, but the textual answer is still returned."""
+async def test_tts_failure_returns_text_without_audio(monkeypatch, clean_sessions, db_session):
+    """TTS сетевая ошибка → текстовый ответ приходит без audio (fallback)."""
     def fake_tts(text: str) -> bytes:
         raise RuntimeError("edge-tts down")
 
@@ -656,8 +656,9 @@ def test_plain_text_passes_through_unchanged():
 
 
 @pytest.mark.asyncio
-async def test_text_only_marker_skips_tts(monkeypatch, clean_sessions, db_session):
-    """«напиши…» → text_only=True, TTS не вызывается, ответ только текстом."""
+async def test_tts_always_called_regardless_of_wording(monkeypatch, clean_sessions, db_session):
+    """Любой ответ теперь идёт И голосом, И текстом — независимо от
+    ключевых слов в transcript."""
     tts_calls = {"n": 0}
 
     def fake_tts(text: str) -> bytes:
@@ -666,57 +667,21 @@ async def test_text_only_marker_skips_tts(monkeypatch, clean_sessions, db_sessio
 
     monkeypatch.setattr(va, "_tts_sync", fake_tts)
 
-    script = [_content_msg("Вот данные по золоту.")]
-    _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(
-        db_session, audio_bytes=None, transcript="напиши как золото", session_id="s1"
-    )
-
-    assert result["error"] is None
-    assert result["text_only"] is True
-    assert result["answer"] == "Вот данные по золоту."
-    assert result["audio_b64"] is None
-    assert result["audio_format"] is None
-    assert tts_calls["n"] == 0
-
-
-@pytest.mark.asyncio
-async def test_default_transcript_uses_tts(monkeypatch, clean_sessions, db_session):
-    """Обычная фраза без маркера → text_only=False, озвучка как обычно."""
-    _monkeypatch_tts(monkeypatch, b"<mp3>")
-
-    script = [_content_msg("По золоту всё спокойно.")]
-    _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(
-        db_session, audio_bytes=None, transcript="как золото", session_id="s1"
-    )
-
-    assert result["error"] is None
-    assert result["text_only"] is False
-    assert result["audio_b64"] is not None
-    assert result["audio_format"] == "mp3"
-
-
-@pytest.mark.asyncio
-async def test_combined_speak_and_write_uses_tts(monkeypatch, clean_sessions, db_session):
-    """«расскажи и напиши...» → оба режима: text_only=False, TTS вызывается, и
-    ответ идёт и голосом, и полным текстом на экране."""
-    _monkeypatch_tts(monkeypatch, b"<mp3>")
-
-    script = [_content_msg("По золуду сегодня рост.")]
-    _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(
-        db_session, audio_bytes=None,
-        transcript="расскажи и напиши, что по золоту", session_id="s1"
-    )
-
-    assert result["error"] is None
-    assert result["text_only"] is False
-    assert result["audio_b64"] is not None
-    assert result["audio_format"] == "mp3"
+    variants = [
+        ("напиши, что по золоту", "Вот данные по золоту."),
+        ("расскажи про золото", "Золото сегодня растёт."),
+        ("как дела с золотом", "Всё спокойно."),
+    ]
+    for transcript, answer in variants:
+        _install_llm_script(monkeypatch, [_content_msg(answer)])
+        result = await handle_voice_audio(
+            db_session, audio_bytes=None, transcript=transcript, session_id="s1"
+        )
+        assert result["error"] is None
+        assert result["answer"] == answer
+        assert result["audio_b64"] is not None
+        assert result["audio_format"] == "mp3"
+        assert tts_calls["n"] >= 1
 
 
 # ---------------------------------------------------------------------------

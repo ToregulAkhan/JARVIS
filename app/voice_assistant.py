@@ -263,20 +263,6 @@ def _append_turn(session: dict[str, Any], messages: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Текстовый режим (без озвучки)
-# ---------------------------------------------------------------------------
-
-_TEXT_ONLY_MARKERS = ("напиши", "текстом", "письмом", "в тексте", "не голосом")
-_SPEAK_MARKERS = ("расскажи", "скажи", "озвучь", "голосом", "проговори")
-
-
-def _wants_text_only(transcript: str) -> bool:
-    """Текст без озвучки — только если явно просили текст И НЕ просили голос."""
-    low = transcript.lower()
-    has_text = any(m in low for m in _TEXT_ONLY_MARKERS)
-    has_speak = any(m in low for m in _SPEAK_MARKERS)
-    return has_text and not has_speak
-
 
 # ---------------------------------------------------------------------------
 # TTS
@@ -687,11 +673,9 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     history.append({"role": "assistant", "content": answer})
     _append_turn(session, [])  # тримминг после реплики
 
-    text_only = _wants_text_only(text)
-
     audio_b64: str | None = None
     audio_format: str | None = None
-    if answer and not text_only:
+    if answer:
         try:
             # На экран уходит полный answer с Markdown (answer выше не меняем);
             # озвучке отдаём очищенный текст без служебных символов разметки.
@@ -710,7 +694,6 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         "answer": answer,
         "audio_b64": audio_b64,
         "audio_format": audio_format,
-        "text_only": text_only,
         "tool_calls": tool_calls,
         "tool_results": tool_results,
         "similar_situations_images": similar_images,
