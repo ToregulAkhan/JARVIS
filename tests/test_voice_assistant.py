@@ -699,6 +699,26 @@ async def test_default_transcript_uses_tts(monkeypatch, clean_sessions, db_sessi
     assert result["audio_format"] == "mp3"
 
 
+@pytest.mark.asyncio
+async def test_combined_speak_and_write_uses_tts(monkeypatch, clean_sessions, db_session):
+    """«расскажи и напиши...» → оба режима: text_only=False, TTS вызывается, и
+    ответ идёт и голосом, и полным текстом на экране."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    script = [_content_msg("По золуду сегодня рост.")]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None,
+        transcript="расскажи и напиши, что по золоту", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["text_only"] is False
+    assert result["audio_b64"] is not None
+    assert result["audio_format"] == "mp3"
+
+
 # ---------------------------------------------------------------------------
 # get_price_chart: PNG на фронтенд, статус — модели
 # ---------------------------------------------------------------------------
