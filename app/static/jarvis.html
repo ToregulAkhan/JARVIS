@@ -64,6 +64,15 @@
     animation: pulse 1.2s infinite;
   }
   .ptt:disabled { opacity: .5; cursor: not-allowed; }
+  .ptt.speaking {
+    transform: scale(var(--pulse-scale, 1));
+    box-shadow: 0 0 0 0 rgba(240,185,11,var(--glow-intensity,.3));
+  }
+  @keyframes speak-pulse {
+    0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(240,185,11,.35); }
+    50%  { transform: scale(1.08); box-shadow: 0 0 20px 14px rgba(240,185,11,0); }
+    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(240,185,11,0); }
+  }
   @keyframes pulse {
     0%   { box-shadow: 0 0 0 0 rgba(248,81,73,.5); }
     70%  { box-shadow: 0 0 0 22px rgba(248,81,73,0); }
@@ -117,6 +126,8 @@
   .answer a { color: var(--blue); }
   .answer blockquote { border-left: 3px solid var(--border); margin: .6em 0; padding-left: 12px; color: var(--muted); }
   audio { width: 100%; margin-top: 10px; }
+  /* Скрываем нативный audio-плеер — воспроизведение управляется через PTT-круг */
+  audio:not([id]) { display: none; }
 
   /* Карточки результатов инструментов */
   .tools { display: flex; flex-direction: column; gap: 14px; }
@@ -187,6 +198,68 @@
     border-bottom-width: 2px; border-radius: 5px;
     padding: 1px 6px; font-size: 11px;
   }
+
+.ptt-status {
+    color: var(--muted);
+    font-size: 13px;
+    min-height: 18px;
+  }
+  .ptt-status.listening { color: var(--blue); }
+  .ptt-status.speaking { color: var(--green); }
+
+  .ptt.speaking {
+    transform: scale(var(--pulse-scale, 1));
+    box-shadow: 0 0 0 0 rgba(240,185,11,var(--glow-intensity,.3));
+  }
+  @keyframes speak-pulse {
+    0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(240,185,11,.35); }
+    50%  { transform: scale(1.08); box-shadow: 0 0 20px 14px rgba(240,185,11,0); }
+    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(240,185,11,0); }
+  }
+
+  /* Транскрипт пользователя */
+  .user-msg {
+    display: none;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    font-size: 15px;
+  }
+  .user-msg .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .8px; margin-bottom: 4px; }
+
+  /* Ответ JARVIS */
+  .answer {
+    display: none;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    line-height: 1.55;
+    font-size: 15px;
+  }
+  .answer.text-mode { font-size: 17px; line-height: 1.7; }
+  .answer p { margin: .5em 0; }
+  .answer p:first-child { margin-top: 0; }
+  .answer p:last-child { margin-bottom: 0; }
+  .answer h1, .answer h2, .answer h3, .answer h4 {
+    margin: .6em 0 .3em; color: var(--accent); font-weight: 600;
+  }
+  .answer h1 { font-size: 18px; } .answer h2 { font-size: 17px; }
+  .answer h3 { font-size: 16px; } .answer h4 { font-size: 15px; }
+  .answer ul, .answer ol { margin: .5em 0; padding-left: 22px; }
+  .answer li { margin-bottom: 3px; }
+  .answer table { display: block; max-width: 100%; overflow-x: auto; margin: .6em 0; }
+  .answer code { background: var(--panel-2); padding: 1px 6px; border-radius: 5px; font-size: 13px;
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  .answer pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+        padding: 10px 12px; overflow-x: auto; margin: .6em 0; }
+  .answer pre code { background: none; padding: 0; }
+  .answer a { color: var(--blue); }
+  .answer blockquote { border-left: 3px solid var(--border); margin: .6em 0; padding-left: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -246,12 +319,13 @@
   var mediaRecorder = null;
   var chunks = [];
   var busy = false;
+  var isRecording = false;
   var audioEl = null;
 
   // ---------------------------------------------------------------- recording
 
   function startRecording() {
-    if (busy) return;
+    if (busy || isRecording) return;
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       chunks = [];
       mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
@@ -260,10 +334,12 @@
       };
       mediaRecorder.onstop = function () {
         stream.getTracks().forEach(function (t) { t.stop(); });
+        isRecording = false;
         var blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
         sendVoice(blob, null);
       };
       mediaRecorder.start();
+      isRecording = true;
       setStatus("Говорите…", "recording");
       pttBtn.classList.add("recording");
     }).catch(function () {
@@ -283,6 +359,19 @@
   pttBtn.addEventListener("mouseleave", stopRecording);
   pttBtn.addEventListener("touchstart", function (e) { e.preventDefault(); startRecording(); }, { passive: false });
   pttBtn.addEventListener("touchend", function (e) { e.preventDefault(); stopRecording(); }, { passive: false });
+
+  // --- Push-to-talk на клавише End (в дополнение к мыши) ---
+  // Обработчики на window — не блокируются фокусом на других элементах.
+  window.addEventListener("keydown", function (e) {
+    if (e.code === "End" && !isRecording) {
+      startRecording();
+    }
+  });
+  window.addEventListener("keyup", function (e) {
+    if (e.code === "End" && isRecording) {
+      stopRecording();
+    }
+  });
 
   // ------------------------------------------------------------------ send
 
@@ -424,30 +513,93 @@
     return card;
   }
 
+  // ----------------------------------------------- hidden audio + PTT pulse
+
+  var audioCtx = null;
+  var analyser = null;
+  var pulseRAF = null;
+  var pulseFallbackTimer = null;
+
+  function _startPulse() {
+    if (!audioCtx || !analyser) return;
+    pttBtn.classList.add("speaking");
+    var data = new Uint8Array(analyser.frequencyBinCount);
+    var _tick = function () {
+      if (!analyser || !pttBtn.classList.contains("speaking")) return;
+      analyser.getByteFrequencyData(data);
+      var sum = 0, n = data.length;
+      for (var i = 0; i < n; i++) sum += data[i];
+      var avg = sum / n; // 0–255
+      var scale = 1 + (avg / 255) * 0.15;
+      var glow = (avg / 255) * 0.9;
+      pttBtn.style.setProperty("--pulse-scale", scale);
+      pttBtn.style.setProperty("--glow-intensity", glow);
+      pulseRAF = requestAnimationFrame(_tick);
+    };
+    pulseRAF = requestAnimationFrame(_tick);
+  }
+
+  function _stopPulse() {
+    if (pulseRAF) { cancelAnimationFrame(pulseRAF); pulseRAF = null; }
+    if (pulseFallbackTimer) { clearTimeout(pulseFallbackTimer); pulseFallbackTimer = null; }
+    pttBtn.classList.remove("speaking");
+    pttBtn.style.animation = "";
+    pttBtn.style.removeProperty("--pulse-scale");
+    pttBtn.style.removeProperty("--glow-intensity");
+    if (audioCtx) {
+      try { audioCtx.close(); } catch (e) {}
+      audioCtx = null; analyser = null;
+    }
+  }
+
+  function _startFallbackPulse(durationSec) {
+    pttBtn.classList.add("speaking");
+    pttBtn.style.animation = "speak-pulse 0.6s ease-in-out infinite";
+    pulseFallbackTimer = setTimeout(_stopPulse, Math.max(0, durationSec - 0.2) * 1000);
+  }
+
   function playAudio(d) {
+    clearOld();
     var src = "data:audio/" + (d.audio_format || "mp3") + ";base64," + d.audio_b64;
     audioEl = document.createElement("audio");
-    audioEl.controls = true;
+    audioEl.preload = "auto";
     audioEl.src = src;
-    audioEl.onplaying = function () { setStatus("JARVIS говорит…", "speaking"); };
-    audioEl.onended = function () { setStatus("Готов. Зажмите кнопку и говорите"); };
     answerEl.appendChild(audioEl);
-    var playPromise = audioEl.play();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(function () {
-        // Браузер заблокировал автоматическое воспроизведение —
-        // даём явную кнопку, иначе ответ останется неслышимым.
-        setStatus("Готов. Зажмите кнопку и говорите");
-        var b = document.createElement("button");
-        b.textContent = "▶ Воспроизвести";
-        b.style.cssText = "background:var(--accent); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; margin-top:8px;";
-        b.addEventListener("click", function () {
-          b.remove();
-          audioEl.play().catch(function () {});
-        });
-        answerEl.appendChild(b);
+    setStatus("JARVIS говорит…", "speaking");
+
+    audioEl.onended = function () {
+      setStatus("Готов. Зажмите кнопку и говорите");
+      _stopPulse();
+    };
+
+    audioEl.play().then(function () {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx) {
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          analyser.smoothingTimeConstant = 0.4;
+          var src2 = audioCtx.createMediaElementSource(audioEl);
+          src2.connect(analyser).connect(audioCtx.destination);
+          _startPulse();
+        } else {
+          _startFallbackPulse(audioEl.duration || 3);
+        }
+      } catch (e) {
+        _startFallbackPulse(audioEl.duration || 3);
+      }
+    }).catch(function () {
+      // Браузер заблокировал автовоспроизведение — даём явную кнопку.
+      setStatus("Готов. Зажмите кнопку и говорите");
+      var b = document.createElement("button");
+      b.textContent = "▶ Воспроизвести";
+      b.style.cssText = "background:var(--accent); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; margin-top:8px;";
+      b.addEventListener("click", function () {
+        b.remove();
+        audioEl.play().catch(function () {});
       });
-    }
+      answerEl.appendChild(b);
+    });
   }
 
   // ----------------------------------------------------------- tool rendering
