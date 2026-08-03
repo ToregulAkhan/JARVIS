@@ -55,8 +55,8 @@ def _build_asset_hint() -> str:
 
 
 SYSTEM_PROMPT = (
-    "Ты — JARVIS, персональный торговый ассистент. Отвечай кратко, по делу, "
-    "на русском языке, без пустых дисклеймеров и повторяющихся оговорок.\n"
+    "Ты — JARVIS, персональный торговый ассистент. Отвечай на русском языке, "
+    "без пустых дисклеймеров и повторяющихся оговорок.\n"
     "У тебя есть инструменты для получения РЕАЛЬНЫХ данных. Никогда не выдумывай "
     "цифры — если пользователь спрашивает про данные, вызови нужный инструмент.\n"
     "Если пользователь спросил про несколько вещей сразу — вызови несколько "
@@ -74,7 +74,18 @@ SYSTEM_PROMPT = (
     "параметры (актив, направление, цена входа, стоп, тейк). Создавать сделку "
     "(confirmed=true) можно только если пользователь явно подтвердил её в "
     "этой или предыдущей реплике. Если инструмент вернул ошибку или просьбу "
-    "уточнить параметры — спроси пользователя и не создавай сделку."
+    "уточнить параметры — спроси пользователя и не создавай сделку.\n"
+    "\n"
+    "Формат финального ответа — строго в два раздела через метки на отдельных строках:\n"
+    "КРАТКО:\n"
+    "<1-3 коротких предложения — только самое важное: ключевая цифра, вывод, "
+    "рекомендация. Без markdown, без таблиц, без перечислений. Это будет "
+    "озвучено голосом.>\n"
+    "ПОДРОБНО:\n"
+    "<полный развёрнутый ответ с деталями, таблицами, markdown-форматированием — "
+    "это будет показано на экране текстом.>\n"
+    "Обе секции обязательны в каждом финальном ответе. Секция КРАТКО не должна "
+    "дублировать секцию ПОДРОБНО дословно — это именно сжатая выжимка."
 )
 
 TOOLS: list[dict] = [
@@ -659,6 +670,28 @@ async def handle_voice_audio(
     return await _handle_text(db, str(transcript).strip(), session_id)
 
 
+def _split_speech_and_detail(raw: str) -> tuple[str, str]:
+    """Разделить ответ модели на краткую выжимку (озвучка) и подробный текст (экран).
+
+    Модель формирует ответ с маркерами КРАТКО:/ПОДРОБНО:. Если формат не
+    соблюдён — fallback: speech = detail = raw (весь текст в обе стороны,
+    как было раньше, чтобы ничего не сломалось молча).
+    """
+    import re
+
+    match = re.search(
+        r'КРАТКО:\s*(.+?)\s*ПОДРОБНО:\s*(.+)',
+        raw, re.DOTALL | re.IGNORECASE,
+    )
+    if not match:
+        return raw, raw
+    speech = match.group(1).strip()
+    detail = match.group(2).strip()
+    if not speech or not detail:
+        return raw, raw
+    return speech, detail
+
+
 async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     t0 = time.monotonic()
 
@@ -668,25 +701,31 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     history.append({"role": "user", "content": text})
 
     (
-        answer,
+        raw_answer,
         tool_calls,
         tool_results,
         similar_images,
         chart_b64,
     ) = await _run_tool_loop(session, history, db)
     logger.info(f"[timing] tool_loop: {(time.monotonic() - t0):.1f}s")
-    # Ответ модели кладём в историю, чтобы следующая реплика («да») видела,
-    # что JARVIS спросил подтверждение.
-    history.append({"role": "assistant", "content": answer})
+
+    # Модель формирует ответ в формате КРАТКО:/ПОДРОБНО: — разделяем
+    # на краткую выжимку (озвучка) и подробный текст (экран).
+    speech_text, detail_text = _split_speech_and_detail(raw_answer)
+
+    # В историю кладём ПОЛНЫЙ raw_answer (с КРАТКО/ПОДРОБНО), чтобы модель
+    # видела контекст自己的 ответа и могла продолжить диалог.
+    history.append({"role": "assistant", "content": raw_answer})
     _append_turn(session, [])  # тримминг после реплики
 
     audio_b64: str | None = None
     audio_format: str | None = None
-    if answer:
+    if speech_text:
         try:
-            # На экран уходит полный answer с Markdown (answer выше не меняем);
-            # озвучке отдаём очищенный текст без служебных символов разметки.
-            speak = _strip_markdown_for_speech(answer)
+            # Озвучиваем КРАТКО-часть (1-3 предложения сутью);
+            # всё равно прогоняем через _strip_markdown_for_speech на случай,
+            # если модель добавила туда markdown.
+            speak = _strip_markdown_for_speech(speech_text)
             audio = await run_blocking(_tts_sync, speak)
             logger.info(f"[timing] tts ({len(speak)} chars): {(time.monotonic() - t0):.1f}s")
         except Exception as exc:
@@ -702,7 +741,7 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     return {
         "session_id": session_id,
         "transcript": text,
-        "answer": answer,
+        "answer": detail_text,
         "audio_b64": audio_b64,
         "audio_format": audio_format,
         "tool_calls": tool_calls,

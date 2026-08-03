@@ -724,3 +724,66 @@ async def test_get_price_chart_tool(monkeypatch, clean_sessions, db_session):
     assert "image_b64" not in content
     assert "chart_b64" not in content
     assert "screenshot_path" not in content
+
+
+# ---------------------------------------------------------------------------
+# _split_speech_and_detail
+# ---------------------------------------------------------------------------
+
+
+def test_split_speech_and_detail_normal():
+    """Строка с КРАТКО:/ПОДРОБНО: парсится на две части."""
+    from app.voice_assistant import _split_speech_and_detail
+
+    raw = (
+        "КРАТКО:\n"
+        "Золото растёт, рекомендация BUY с уверенностью 80%.\n"
+        "ПОДРОБНО:\n"
+        "## Аналитика XAUUSD\n\n"
+        "| Параметр | Значение |\n"
+        "|----------|----------|\n"
+        "| Направление | UP |\n"
+        "| Уверенность | 80% |\n"
+        "| Рекомендация | **BUY** |\n\n"
+        "Подробное описание с деталями и таблицами."
+    )
+    speech, detail = _split_speech_and_detail(raw)
+
+    assert "рекомендация BUY" in speech
+    assert "80%" in speech
+    assert "## Аналитика" in detail
+    assert "Таблица" not in speech or "|" not in speech
+    # Секции не пустые
+    assert len(speech) > 0
+    assert len(detail) > 0
+    # КРАТКО/ПОДРОБНО не попадают в результат
+    assert "КРАТКО:" not in speech
+    assert "ПОДРОБНО:" not in detail
+
+
+def test_split_speech_and_detail_fallback():
+    """Строка без меток → возвращает (raw, raw)."""
+    from app.voice_assistant import _split_speech_and_detail
+
+    raw = "Простой ответ без формата КРАТКО/ПОДРОБНО."
+    speech, detail = _split_speech_and_detail(raw)
+
+    assert speech == raw
+    assert detail == raw
+
+
+def test_split_speech_and_detail_empty_section():
+    """Если одна из секций пустая → fallback на (raw, raw)."""
+    from app.voice_assistant import _split_speech_and_detail
+
+    # Пустая секция КРАТКО
+    raw_bad1 = "КРАТКО:\n\nПОДРОБНО:\nПодробный текст."
+    s1, d1 = _split_speech_and_detail(raw_bad1)
+    assert s1 == raw_bad1
+    assert d1 == raw_bad1
+
+    # Пустая секция ПОДРОБНО
+    raw_bad2 = "КРАТКО:\nКраткий текст.\nПОДРОБНО:\n"
+    s2, d2 = _split_speech_and_detail(raw_bad2)
+    assert s2 == raw_bad2
+    assert d2 == raw_bad2
