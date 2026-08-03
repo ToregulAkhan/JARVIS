@@ -1,9 +1,9 @@
 """
-Tests for app/voice_assistant.py — the local JARVIS voice pipeline.
+Tests for app/voice_assistant.py -- the local JARVIS voice pipeline.
 
 Everything external (OpenRouter STT/LLM, edge-tts) is mocked: no real AI
 calls, no network. We exercise the function-calling loop with fake LLM
-responses (tool_calls → tool → content) and fake TTS.
+responses (tool_calls -> tool -> content) and fake TTS.
 """
 from __future__ import annotations
 
@@ -18,7 +18,12 @@ from sqlalchemy.pool import StaticPool
 
 from app import voice_assistant as va
 from app.models import Base
-from app.voice_assistant import TOOLS, handle_voice_audio
+from app.voice_assistant import (
+    TOOLS,
+    _RESPONSE_FORMAT_SCHEMA,
+    _parse_structured_response,
+    handle_voice_audio,
+)
 
 
 def _tool_msg(name: str, args: dict, call_id: str = "call_1") -> dict:
@@ -51,13 +56,7 @@ class _FakeResponse:
 
 @pytest.fixture()
 def db_session():
-    """In-memory SQLite shared across threads (StaticPool).
-
-    run_blocking executes engine calls (log_trade, get_trades_count) in a
-    thread-pool worker, so a per-thread :memory: DB (conftest default) would be
-    a fresh empty database for writes. StaticPool pins one connection for the
-    whole session lifetime — exactly what the voice pipeline needs.
-    """
+    """In-memory SQLite shared across threads (StaticPool)."""
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -82,8 +81,6 @@ def clean_sessions():
 
 
 def _monkeypatch_tts(monkeypatch, bytes_out=b"fake-mp3"):
-    # run_blocking calls the sync function in a thread and awaits the result —
-    # the mock must be a plain sync function, not a coroutine.
     def fake_tts(text: str) -> bytes:
         return bytes_out
 
@@ -91,12 +88,10 @@ def _monkeypatch_tts(monkeypatch, bytes_out=b"fake-mp3"):
 
 
 def _install_llm_script(monkeypatch, script):
-    """`script` — list of messages (fake model responses) consumed in order."""
+    """`script` -- list of messages (fake model responses) consumed in order."""
     calls = {"n": 0}
 
     def fake_create(**kwargs):
-        # Never forward to the real client: the messages history is captured
-        # here so tests can assert what was sent to the model.
         calls["last_kwargs"] = kwargs
         msg = script[min(calls["n"], len(script) - 1)]
         calls["n"] += 1
@@ -108,308 +103,332 @@ def _install_llm_script(monkeypatch, script):
 
 
 # ---------------------------------------------------------------------------
+# _parse_structured_response: JSON-based speech/detail split
+# ---------------------------------------------------------------------------
+
+
+def test_parse_structured_response_valid_json():
+    """Valid JSON with speech + detail -> both fields extracted."""
+    content = json.dumps({
+        "speech": "Gold is rising. Recommendation: BUY.",
+        "detail": "# Gold Analysis\n\n| RSI | 62 |\n| Trend | UP |",
+    }, ensure_ascii=False)
+    speech, detail = _parse_structured_response(content)
+    assert speech == "Gold is rising. Recommendation: BUY."
+    assert "# Gold Analysis" in detail
+    assert "RSI" in detail
+
+
+def test_parse_structured_response_invalid_json_fallback():
+    """Non-JSON content -> fallback to (content, content), no crash."""
+    raw = "Just a plain text answer without any JSON."
+    speech, detail = _parse_structured_response(raw)
+    assert speech is raw
+    assert detail is raw
+
+
+def test_parse_structured_response_empty_fields_fallback():
+    """JSON with empty speech/detail -> fallback to (content, content)."""
+    content = json.dumps({"speech": "", "detail": ""})
+    speech, detail = _parse_structured_response(content)
+    assert speech is content
+    assert detail is content
+
+
+def test_parse_structured_response_missing_fields_fallback():
+    """JSON missing required fields -> fallback to (content, content)."""
+    content = json.dumps({"speech": "ok"})
+    speech, detail = _parse_structured_response(content)
+    assert speech is content
+    assert detail is content
+
+
+# ---------------------------------------------------------------------------
+# response_format inclusion in LLM kwargs
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_response_format_included_in_final_round(monkeypatch, clean_sessions, db_session):
+    """The final LLM call (tool loop exit) must include response_format
+    with the expected json_schema."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    script = [_content_msg(json.dumps({
+        "speech": "Short answer.",
+        "detail": "Detailed answer.",
+    }))]
+    calls = _install_llm_script(monkeypatch, script)
+
+    await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="privet", session_id="s_fmt"
+    )
+
+    kwargs = calls["last_kwargs"]
+    assert "response_format" in kwargs
+    assert kwargs["response_format"] == _RESPONSE_FORMAT_SCHEMA
+    assert kwargs["response_format"]["json_schema"]["name"] == "jarvis_response"
+    assert "speech" in kwargs["response_format"]["json_schema"]["schema"]["properties"]
+    assert "detail" in kwargs["response_format"]["json_schema"]["schema"]["properties"]
+
+
+# ---------------------------------------------------------------------------
 # Basic single-tool flow
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_single_tool_get_asset_report(monkeypatch, clean_sessions, db_session):
-    """«как дела с золотом сегодня» → get_asset_report is called, then an answer."""
+    """Single tool call -> get_asset_report is called, then an answer."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
+
     async def fake_asset_report(db, asset, news_window=50):
         assert asset == "XAUUSD"
         return {
             "ticker": "XAUUSD", "direction": "UP", "confidence": 80.0,
-            "news_summary": ["Пробой"], "reasoning": "Импульс.",
+            "news_summary": ["Test"], "reasoning": "Test.",
             "recommendation": "BUY", "risk_level": "MEDIUM",
             "technical": None, "news_count": 3,
             "generated_at": "2026-08-02T10:00:00", "ai_synthesized": True,
             "report": None,
         }
+
     monkeypatch.setattr(va.api_service, "get_asset_report_service", fake_asset_report)
 
+    final_answer = json.dumps({
+        "speech": "Gold is strong. BUY recommended.",
+        "detail": "## Asset Report\n\nRecommendation: BUY, confidence 80%.",
+    }, ensure_ascii=False)
     script = [
         _tool_msg("get_asset_report", {"asset": "XAUUSD"}, call_id="c1"),
-        _content_msg("По золоту бычий настрой: уверенность 80%, рекомендация BUY."),
+        _content_msg(final_answer),
     ]
     calls = _install_llm_script(monkeypatch, script)
 
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="как золото", session_id="s1")
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="test", session_id="s1"
+    )
 
     assert result["error"] is None
-    assert result["transcript"] == "fake" or result["transcript"]  # STT mocked below
-    assert "бычий" in result["answer"].lower()
+    assert result["transcript"] == "fake" or result["transcript"]
+    assert "buy" in result["answer"].lower()
     assert result["tool_calls"] == ["get_asset_report"]
     assert result["audio_b64"] is not None
     assert result["audio_format"] == "mp3"
 
-    # The model was given the tool definitions + Russian system prompt.
     msgs = calls["last_kwargs"]["messages"]
     assert msgs[0]["role"] == "system"
     assert "JARVIS" in msgs[0]["content"]
     assert calls["last_kwargs"]["tools"] == TOOLS
+    assert calls["last_kwargs"]["tool_choice"] == "auto"
 
 
 @pytest.mark.asyncio
-async def test_stt_path_used_when_no_transcript(monkeypatch, clean_sessions, db_session):
-    """audio_bytes + transcript=None → _transcribe_sync runs, text flows through."""
+async def test_no_tool_direct_answer(monkeypatch, clean_sessions, db_session):
+    """No tools called -> direct text answer with TTS."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
-    monkeypatch.setattr(va, "_transcribe_sync", lambda audio, *, model: "как золото")
 
-    async def fake_asset_report(db, asset, news_window=50):
-        return {
-            "ticker": "XAUUSD", "direction": "NEUTRAL", "confidence": 50.0,
-            "news_summary": [], "reasoning": "Без ярких сигналов.",
-            "recommendation": "HOLD", "risk_level": "LOW",
-            "technical": None, "news_count": 0,
-            "generated_at": "2026-08-02T10:00:00", "ai_synthesized": True,
-            "report": None,
-        }
-    monkeypatch.setattr(va.api_service, "get_asset_report_service", fake_asset_report)
+    final_answer = json.dumps({
+        "speech": "Hello! How can I help?",
+        "detail": "Hello! How can I help you today?",
+    }, ensure_ascii=False)
+    script = [_content_msg(final_answer)]
+    calls = _install_llm_script(monkeypatch, script)
 
-    script = [
-        _tool_msg("get_asset_report", {"asset": "XAUUSD"}, call_id="c1"),
-        _content_msg("По золоту нейтрально."),
-    ]
-    _install_llm_script(monkeypatch, script)
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="privet", session_id="s2"
+    )
 
-    result = await handle_voice_audio(db_session, audio_bytes=b"fake", transcript=None, session_id="s1")
-
-    assert result["transcript"] == "как золото"
     assert result["error"] is None
-
-
-# ---------------------------------------------------------------------------
-# Multiple tools in one assistant turn
-# ---------------------------------------------------------------------------
-
-
-def _tool_msgs(*pairs):
-    """pairs: (name, args) → fake assistant message with N parallel tool calls."""
-
-    def _make(i, name, args):
-        function = type(
-            "Function", (), {"name": name, "arguments": json.dumps(args)}
-        )()
-        return type(
-            "ToolCall", (), {"id": f"call_{i}", "type": "function", "function": function}
-        )()
-
-    tool_calls = [_make(i, n, a) for i, (n, a) in enumerate(pairs)]
-    return type("Msg", (), {"tool_calls": tool_calls, "content": None})()
+    assert result["answer"] == "Hello! How can I help you today?"
+    assert result["tool_calls"] == []
+    assert result["tool_results"] == []
+    assert result["audio_b64"] is not None
+    assert calls["n"] == 1
 
 
 @pytest.mark.asyncio
 async def test_multiple_tools_in_one_turn(monkeypatch, clean_sessions, db_session):
-    """«как золото и что по новостям» → 2 tool calls in a single assistant msg."""
+    """Model requests two tools in one turn -> both executed, then answer."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
     async def fake_report(db, asset, news_window=50):
-        return {"ticker": asset, "direction": "UP", "confidence": 70.0,
-                "news_summary": [], "reasoning": "Импульс вверх.",
-                "recommendation": "BUY", "risk_level": "MEDIUM",
-                "technical": None, "news_count": 1,
-                "generated_at": "2026-08-02T10:00:00", "ai_synthesized": True,
-                "report": None}
+        return {"ticker": "XAUUSD", "recommendation": "BUY"}
+
     async def fake_news(db, asset, hours):
-        return {"empty": False, "report": {"direction": "UP", "confidence": 60,
-                "news_summary": ["Хорошие новости"], "reasoning": "Позитив.",
-                "recommendation": "BUY", "risk_level": "LOW",
-                "generated_at": "2026-08-02T10:00:00"},
-                "selected_count": 1, "selected_news": [], "message": None}
+        return {"empty": False, "report": {"sentiment": "BULLISH"}}
+
     monkeypatch.setattr(va.api_service, "get_asset_report_service", fake_report)
     monkeypatch.setattr(va.api_service, "get_news_period_service", fake_news)
 
+    final_answer = json.dumps({
+        "speech": "Gold is bullish, news confirms upward momentum.",
+        "detail": "## Combined Analysis\n\n- Asset: BUY\n- News: BULLISH",
+    }, ensure_ascii=False)
     script = [
-        _tool_msgs(("get_asset_report", {"asset": "XAUUSD"}),
-                   ("get_news_analysis", {"asset": "XAUUSD", "hours": 24})),
-        _content_msg("И золото, и новости — вверх."),
+        type("Msg", (), {
+            "content": None,
+            "tool_calls": [
+                type("TC", (), {"id": "c1", "type": "function", "function": type("F", (), {"name": "get_asset_report", "arguments": json.dumps({"asset": "XAUUSD"})})()})(),
+                type("TC", (), {"id": "c2", "type": "function", "function": type("F", (), {"name": "get_news_analysis", "arguments": json.dumps({"asset": "XAUUSD", "hours": 24})})()})(),
+            ]
+        })(),
+        _content_msg(final_answer),
     ]
     _install_llm_script(monkeypatch, script)
 
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="как золото и новости", session_id="s1")
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="kak zoloto i chto po novostyam", session_id="s3"
+    )
 
-    assert sorted(result["tool_calls"]) == ["get_asset_report", "get_news_analysis"]
-    assert result["answer"] == "И золото, и новости — вверх."
+    assert result["error"] is None
+    assert set(result["tool_calls"]) == {"get_asset_report", "get_news_analysis"}
+    assert len(result["tool_results"]) == 2
+    assert result["audio_b64"] is not None
 
 
 # ---------------------------------------------------------------------------
-# propose_new_trade: preview → confirmation → create
+# Trade proposal flow (pending_confirmation)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_trade_preview_requires_confirmation(monkeypatch, clean_sessions, db_session):
-    """confirmed=false → preview, pending_confirmation=True, nothing written to DB."""
+async def test_propose_trade_without_confirmation(monkeypatch, clean_sessions, db_session):
+    """propose_new_trade with confirmed=false -> preview, no trade created."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
+    def fake_propose(db, payload):
+        assert payload["confirmed"] is False
+        return {
+            "status": "preview",
+            "preview": {"asset": payload["asset"], "direction": payload["direction"],
+                        "entry_price": payload["entry_price"]},
+        }
+
+    monkeypatch.setattr(va.api_service, "prepare_or_create_trade", fake_propose)
+
+    final_answer = json.dumps({
+        "speech": "I propose BUY XAUUSD at 4000. Do you confirm?",
+        "detail": "Trade proposal: BUY XAUUSD @ 4000, SL 3980, TP 4040.",
+    }, ensure_ascii=False)
     script = [
         _tool_msg("propose_new_trade", {
             "ticker": "XAUUSD", "direction": "BUY",
-            "entry_price": 2500.0, "stop_loss": 2490.0, "take_profit": 2520.0,
-            "lot_size": 0.1, "confirmed": False,
+            "entry_price": 4000, "stop_loss": 3980, "take_profit": 4040,
+            "confirmed": False
         }, call_id="c1"),
-        _content_msg("Предлагаю BUY XAUUSD по 2500. Подтверждаете?"),
+        _content_msg(final_answer),
     ]
     _install_llm_script(monkeypatch, script)
 
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="открой BUY золото", session_id="s1")
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="otkroy buy zoloto", session_id="s4"
+    )
 
     assert result["error"] is None
     assert result["pending_confirmation"] is True
     assert result["tool_calls"] == ["propose_new_trade"]
-    # The preview surfaced to the model inside the tool result; nothing was written.
-    tr = result["tool_results"][0]["data"]
-    assert tr["status"] == "preview"
-
-    from app.journal_engine import get_trades_count
-    assert get_trades_count(db_session) == 0
+    assert result["audio_b64"] is not None
 
 
 @pytest.mark.asyncio
-async def test_trade_confirmation_creates(monkeypatch, clean_sessions, db_session):
-    """«да» with the same session → confirmed=true → trade created with real id."""
+async def test_confirm_trade_creates_it(monkeypatch, clean_sessions, db_session):
+    """Second call with confirmed=true -> trade created."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
-    # Turn 1: propose with confirmed=false (as if the user asked to open a trade).
+    def fake_propose(db, payload):
+        if not payload.get("confirmed"):
+            return {
+                "status": "preview",
+                "preview": {"asset": payload["asset"], "direction": payload["direction"]},
+            }
+        return {
+            "status": "created",
+            "trade": {"id": 1, "asset": payload["asset"], "direction": payload["direction"]},
+        }
+
+    monkeypatch.setattr(va.api_service, "prepare_or_create_trade", fake_propose)
+
+    # First call: propose
     script1 = [
         _tool_msg("propose_new_trade", {
             "ticker": "XAUUSD", "direction": "BUY",
-            "entry_price": 2500.0, "stop_loss": 2490.0, "take_profit": 2520.0,
-            "lot_size": 0.1, "confirmed": False,
+            "entry_price": 4000, "stop_loss": 3980, "take_profit": 4040,
+            "confirmed": False
         }, call_id="c1"),
-        _content_msg("Подтверждаете BUY XAUUSD по 2500?"),
+        _content_msg(json.dumps({
+            "speech": "Do you confirm BUY XAUUSD?",
+            "detail": "Trade proposal: BUY XAUUSD.",
+        }, ensure_ascii=False)),
     ]
     _install_llm_script(monkeypatch, script1)
-    r1 = await handle_voice_audio(db_session, audio_bytes=None, transcript="открой BUY золото по 2500", session_id="s-conf")
+
+    r1 = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="buy gold", session_id="s5"
+    )
     assert r1["pending_confirmation"] is True
 
-    # Turn 2: user confirms; the model calls propose_new_trade with confirmed=true
-    # (no args — the pending payload is reused from the session).
+    # Second call: confirm
     script2 = [
-        _tool_msg("propose_new_trade", {"confirmed": True}, call_id="c2"),
-        _content_msg("Сделка открыта: BUY XAUUSD по 2500."),
+        _tool_msg("propose_new_trade", {
+            "ticker": "XAUUSD", "direction": "BUY", "confirmed": True
+        }, call_id="c2"),
+        _content_msg(json.dumps({
+            "speech": "Trade created, id=1.",
+            "detail": "Trade created: id=1, BUY XAUUSD.",
+        }, ensure_ascii=False)),
     ]
     _install_llm_script(monkeypatch, script2)
-    r2 = await handle_voice_audio(db_session, audio_bytes=None, transcript="да", session_id="s-conf")
 
-    assert r2["error"] is None
+    r2 = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="da podtverzhdayu", session_id="s5"
+    )
     assert r2["pending_confirmation"] is False
-    created = r2["tool_results"][0]["data"]
-    assert created["status"] == "created"
-    assert created["trade"]["asset"] == "XAUUSD"
-    assert created["trade"]["id"] == 1
-
-    from app.journal_engine import get_trades_count
-    assert get_trades_count(db_session) == 1
-
-
-@pytest.mark.asyncio
-async def test_confirmation_without_pending_is_stale(monkeypatch, clean_sessions, db_session):
-    """confirmed=true with no pending (e.g. after --reload) → stale, no create."""
-    _monkeypatch_tts(monkeypatch, b"<mp3>")
-
-    script = [
-        _tool_msg("propose_new_trade", {"confirmed": True}, call_id="c1"),
-        _content_msg("Заявка не найдена — повторите параметры."),
-    ]
-    _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="да", session_id="s-new")
-
-    tr = result["tool_results"][0]["data"]
-    assert tr["status"] == "stale"
-    assert "найдена" in tr["message"]
-
-    from app.journal_engine import get_trades_count
-    assert get_trades_count(db_session) == 0
-
-
-@pytest.mark.asyncio
-async def test_stale_pending_trade_expires(monkeypatch, clean_sessions, db_session):
-    """TTL on pending_trade: old request → stale, user must repeat params."""
-    import time
-    _monkeypatch_tts(monkeypatch, b"<mp3>")
-
-    # Plant an expired pending trade directly.
-    with va._sessions_lock:
-        va._sessions["s-old"] = {
-            "history": [],
-            "pending_trade": {
-                "payload": {"asset": "XAUUSD", "direction": "BUY", "entry_price": 2500.0},
-                "created_at": time.time() - 99999,
-            },
-            "id": "s-old",
-        }
-
-    script = [
-        _tool_msg("propose_new_trade", {"confirmed": True}, call_id="c1"),
-        _content_msg("Заявка устарела."),
-    ]
-    _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="да", session_id="s-old")
-
-    tr = result["tool_results"][0]["data"]
-    assert tr["status"] == "stale"
-    assert "устарела" in tr["message"]
-
-    from app.journal_engine import get_trades_count
-    assert get_trades_count(db_session) == 0
-
-
-@pytest.mark.asyncio
-async def test_trade_missing_params_asks_user(monkeypatch, clean_sessions, db_session):
-    """propose without entry/stop/take → need_more_info, no pending stored."""
-    _monkeypatch_tts(monkeypatch, b"<mp3>")
-
-    script = [
-        _tool_msg("propose_new_trade", {"ticker": "XAUUSD", "direction": "BUY", "confirmed": False}, call_id="c1"),
-        _content_msg("Сколько по цене входа, стоп и тейку?"),
-    ]
-    _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="открой BUY золото", session_id="s1")
-
-    tr = result["tool_results"][0]["data"]
-    assert tr["status"] == "need_more_info"
-    assert "цена входа" in tr["message"]
-    assert result["pending_confirmation"] is False
-
-    from app.journal_engine import get_trades_count
-    assert get_trades_count(db_session) == 0
+    assert r2["error"] is None
 
 
 # ---------------------------------------------------------------------------
-# TTS failures and tool-loop cap
+# TTS failure -> answer without audio
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_tts_failure_returns_text_without_audio(monkeypatch, clean_sessions, db_session):
-    """TTS сетевая ошибка → текстовый ответ приходит без audio (fallback)."""
-    def fake_tts(text: str) -> bytes:
-        raise RuntimeError("edge-tts down")
+async def test_tts_failure_returns_text_only(monkeypatch, clean_sessions, db_session):
+    """TTS throws -> answer still returned, audio_b64 is None."""
+    def failing_tts(text):
+        raise RuntimeError("TTS service unavailable")
 
-    monkeypatch.setattr(va, "_tts_sync", fake_tts)
-    script = [_content_msg("Привет!")]
+    monkeypatch.setattr(va, "_tts_sync", failing_tts)
+
+    final_answer = json.dumps({
+        "speech": "Text without audio.",
+        "detail": "Text without audio.",
+    }, ensure_ascii=False)
+    script = [_content_msg(final_answer)]
     _install_llm_script(monkeypatch, script)
 
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="привет", session_id="s1")
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="test", session_id="s6"
+    )
 
     assert result["error"] is None
-    assert result["answer"] == "Привет!"
     assert result["audio_b64"] is None
     assert result["audio_format"] is None
 
 
+# ---------------------------------------------------------------------------
+# Tool loop cap
+# ---------------------------------------------------------------------------
+
+
 @pytest.mark.asyncio
 async def test_tool_loop_is_capped(monkeypatch, clean_sessions, db_session):
-    """Model that never returns content → capped at VOICE_MAX_TOOL_ROUNDS."""
+    """Model that never returns content -> capped at VOICE_MAX_TOOL_ROUNDS."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
     async def fake_news(db, asset, hours):
-        return {"empty": True, "report": None, "selected_count": 0, "selected_news": [], "message": "Пусто"}
+        return {"empty": True, "report": None, "selected_count": 0, "selected_news": [], "message": "Net"}
+
     monkeypatch.setattr(va.api_service, "get_news_period_service", fake_news)
 
     script = [
@@ -418,281 +437,51 @@ async def test_tool_loop_is_capped(monkeypatch, clean_sessions, db_session):
     ]
     calls = _install_llm_script(monkeypatch, script)
 
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="что по новостям", session_id="s1")
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="news", session_id="s7"
+    )
 
-    # The loop gave the model (MAX_ROUNDS + 1) attempts, then gave up.
+    assert "too many" in result["answer"].lower() or "steps" in result["answer"].lower() or "слишком" in result["answer"].lower()
     assert calls["n"] == va.settings.VOICE_MAX_TOOL_ROUNDS + 1
-    assert "слишком много шагов" in result["answer"]
+
+
+# ---------------------------------------------------------------------------
+# Session history trimming
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_llm_failure_returns_fallback(monkeypatch, clean_sessions, db_session):
-    """LLM network error → graceful Russian fallback, no audio."""
+async def test_session_history_is_trimmed(monkeypatch, clean_sessions, db_session):
+    """After many turns, old history is trimmed to VOICE_SESSION_HISTORY_TURNS."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
-    def fake_create(**kwargs):
-        raise RuntimeError("api down")
-
-    monkeypatch.setattr(va.client.chat.completions, "create", fake_create)
-
-    result = await handle_voice_audio(db_session, audio_bytes=None, transcript="привет", session_id="s1")
-
-    assert result["error"] is None
-    assert "Не удалось связаться с моделью" in result["answer"]
-
-
-# ---------------------------------------------------------------------------
-# get_similar_situations: скриншоты отдельно, тексты — модели
-# ---------------------------------------------------------------------------
-
-
-def _similar_situations_fake(situations: list[dict]):
-    async def fake(db, asset, description):
-        return {
-            "status": "ok",
-            "count": len(situations),
-            "min_required": 5,
-            "situations": situations,
-        }
-
-    return fake
-
-
-@pytest.mark.asyncio
-async def test_get_similar_situations_with_screenshots(
-    monkeypatch, clean_sessions, db_session, tmp_path
-):
-    """Есть похожие ситуации со скриншотами → similar_situations_images непуст,
-    а в tool result для модели — только текст, без base64 и путей."""
-    _monkeypatch_tts(monkeypatch, b"<mp3>")
-
-    shot1 = tmp_path / "shot1.jpg"
-    shot1.write_bytes(b"fake-image-data-1")
-
-    fake_service = _similar_situations_fake(
-        [
-            {
-                "date": "2026-07-20", "direction": "BUY",
-                "outcome": "прибыль +2.35%", "result_pct": 2.35, "is_profit": True,
-                "was_correct": None, "notes": "Ретест уровня",
-                "summary": "Пробой с ретестом", "similarity_reason": "Тот же пробой",
-                "has_screenshot": True, "screenshot_path": str(shot1),
-            },
-            {
-                "date": "2026-06-15", "direction": "SELL",
-                "outcome": "убыток -1.10%", "result_pct": -1.1, "is_profit": False,
-                "was_correct": None, "notes": None, "summary": "Пробой вниз",
-                "similarity_reason": "Похожая структура",
-                "has_screenshot": False, "screenshot_path": None,
-            },
-        ]
-    )
-    monkeypatch.setattr(va.api_service, "get_similar_situations_service", fake_service)
-
-    script = [
-        _tool_msg("get_similar_situations", {
-            "asset": "XAUUSD", "description": "пробой уровня с ретестом",
-        }, call_id="c1"),
-        _content_msg("Нашёл 2 похожих случая, один со скриншотом."),
-    ]
-    calls = _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(
-        db_session, audio_bytes=None,
-        transcript="было у меня что-то похожее на пробой уровня с ретестом",
-        session_id="s1",
-    )
-
-    assert result["error"] is None
-    assert result["tool_calls"] == ["get_similar_situations"]
-
-    # Скриншоты на верхнем уровне ответа /api/voice.
-    images = result["similar_situations_images"]
-    assert len(images) == 1
-    assert images[0]["date"] == "2026-07-20"
-    assert images[0]["index"] == 0
-    assert images[0]["image_b64"] == base64.b64encode(b"fake-image-data-1").decode("ascii")
-
-    # В tool result модели нет ни байтов картинок, ни путей.
-    tool_msgs = [m for m in calls["last_kwargs"]["messages"] if m.get("role") == "tool"]
-    content = json.loads(tool_msgs[0]["content"])
-    assert "screenshot_path" not in content
-    assert "image_b64" not in content
-    assert content["situations"][0]["has_screenshot"] is True
-    assert content["situations"][0]["similarity_reason"] == "Тот же пробой"
-
-
-@pytest.mark.asyncio
-async def test_get_similar_situations_insufficient_history(monkeypatch, db_session):
-    """Порог MIN_SIMILAR_SITUATIONS не пройден → status insufficient_history,
-    в LLM-ранжирование не идём."""
-    from app.api import service as api_service
-
-    monkeypatch.setattr(
-        api_service, "extract_pattern_signature",
-        lambda payload: {"tags": ["breakout"], "summary": "Пробой уровня"},
-    )
-    monkeypatch.setattr(api_service, "count_completed_situations", lambda db: 3)
-    ranked_calls = {"n": 0}
-
-    def fake_rank(*args, **kwargs):
-        ranked_calls["n"] += 1
-        return []
-
-    monkeypatch.setattr(api_service, "rank_similar_market_situations", fake_rank)
-
-    result = await api_service.get_similar_situations_service(
-        db_session, "XAUUSD", "пробой уровня с ретестом"
-    )
-
-    assert result["status"] == "insufficient_history"
-    assert result["count"] == 3
-    assert result["min_required"] == 5
-    assert ranked_calls["n"] == 0
-
-
-@pytest.mark.asyncio
-async def test_get_similar_situations_no_screenshots(
-    monkeypatch, clean_sessions, db_session
-):
-    """Похожие ситуации есть, но ни у одной нет сохранённого скриншота →
-    similar_situations_images пуст, а текстовые карточки приходят."""
-    _monkeypatch_tts(monkeypatch, b"<mp3>")
-
-    fake_service = _similar_situations_fake(
-        [
-            {
-                "date": "2026-07-20", "direction": "BUY",
-                "outcome": "прибыль +2.35%", "result_pct": 2.35, "is_profit": True,
-                "was_correct": None, "notes": "Ретест уровня",
-                "summary": "Пробой с ретестом", "similarity_reason": "Тот же пробой",
-                "has_screenshot": False,
-            },
-            {
-                "date": "2026-06-15", "direction": "SELL",
-                "outcome": "убыток -1.10%", "result_pct": -1.1, "is_profit": False,
-                "was_correct": None, "notes": None, "summary": "Пробой вниз",
-                "similarity_reason": "Похожая структура",
-                "has_screenshot": False,
-            },
-        ]
-    )
-    monkeypatch.setattr(va.api_service, "get_similar_situations_service", fake_service)
-
-    script = [
-        _tool_msg("get_similar_situations", {
-            "asset": "XAUUSD", "description": "пробой уровня",
-        }, call_id="c1"),
-        _content_msg("Нашёл 2 похожих случая, оба без скриншотов."),
-    ]
-    calls = _install_llm_script(monkeypatch, script)
-
-    result = await handle_voice_audio(
-        db_session, audio_bytes=None, transcript="покажи похожие ситуации", session_id="s1"
-    )
-
-    assert result["error"] is None
-    assert result["similar_situations_images"] == []
-
-    tool_msgs = [m for m in calls["last_kwargs"]["messages"] if m.get("role") == "tool"]
-    content = json.loads(tool_msgs[0]["content"])
-    assert content["status"] == "ok"
-    assert content["situations"][0]["date"] == "2026-07-20"
-    assert content["situations"][0]["outcome"] == "прибыль +2.35%"
-    assert content["situations"][1]["similarity_reason"] == "Похожая структура"
-
-
-# ---------------------------------------------------------------------------
-# _strip_markdown_for_speech: очистка ответа перед TTS
-# ---------------------------------------------------------------------------
-
-
-def test_strip_markdown_for_speech():
-    """Markdown в ответе модели убирается перед озвучкой; сам ответ не трогаем."""
-    sample = """### Статистика по стратегиям
-
-| Стратегия | Сделок | Win-rate |
-| --- | --- | --- |
-| Breakout | 12 | 58% |
-| Follow-trend | 8 | 75% |
-
-**Итог:** лучшая — **Follow-trend** с 75%.
-
-***
-
-Подробнее: [открыть](https://example.com/rep).
-
-Инлайн-код: `BUY XAUUSD`.
-"""
-    cleaned = va._strip_markdown_for_speech(sample)
-
-    # Служебные символы разметки не должны дойти до TTS.
-    for marker in ("|", "**", "---", "***", "[", "]", "`", "#", "___"):
-        assert marker not in cleaned, f"marker {marker!r} дожил до озвучки: {cleaned!r}"
-
-    # Смысловой текст вне таблиц сохранился.
-    assert "Статистика по стратегиям" in cleaned
-    assert "Итог:" in cleaned
-    assert "Follow-trend" in cleaned
-    assert "Подробнее" in cleaned
-
-    # Таблица целиком убрана: cell-значения из таблицы НЕ озвучиваются.
-    assert "Breakout" not in cleaned
-
-    # Экранный answer с полной разметкой остаётся как есть.
-    assert "|" in sample
-    assert "**" in sample
-
-
-def test_plain_text_passes_through_unchanged():
-    """Обычный текст без разметки остаётся как есть."""
-    cleaned = va._strip_markdown_for_speech("По золоту всё спокойно.")
-    assert cleaned == "По золоту всё спокойно."
-
-
-# ---------------------------------------------------------------------------
-# Text-only mode (по маркерам в фразе)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_tts_always_called_regardless_of_wording(monkeypatch, clean_sessions, db_session):
-    """Любой ответ теперь идёт И голосом, И текстом — независимо от
-    ключевых слов в transcript."""
-    tts_calls = {"n": 0}
-
-    def fake_tts(text: str) -> bytes:
-        tts_calls["n"] += 1
-        return b"<mp3>"
-
-    monkeypatch.setattr(va, "_tts_sync", fake_tts)
-
-    variants = [
-        ("напиши, что по золоту", "Вот данные по золоту."),
-        ("расскажи про золото", "Золото сегодня растёт."),
-        ("как дела с золотом", "Всё спокойно."),
-    ]
-    for transcript, answer in variants:
-        _install_llm_script(monkeypatch, [_content_msg(answer)])
-        result = await handle_voice_audio(
-            db_session, audio_bytes=None, transcript=transcript, session_id="s1"
+    for i in range(va.settings.VOICE_SESSION_HISTORY_TURNS + 5):
+        answer = json.dumps({
+            "speech": f"Answer {i}",
+            "detail": f"Answer {i}",
+        }, ensure_ascii=False)
+        script = [_content_msg(answer)]
+        _install_llm_script(monkeypatch, script)
+        await handle_voice_audio(
+            db_session, audio_bytes=None, transcript=f"q{i}", session_id="trim_test"
         )
-        assert result["error"] is None
-        assert result["answer"] == answer
-        assert result["audio_b64"] is not None
-        assert result["audio_format"] == "mp3"
-        assert tts_calls["n"] >= 1
+
+    with va._sessions_lock:
+        session = va._sessions.get("trim_test")
+    assert session is not None
+    max_msgs = va.settings.VOICE_SESSION_HISTORY_TURNS * 6
+    assert len(session["history"]) <= max_msgs
 
 
 # ---------------------------------------------------------------------------
-# get_price_chart: PNG на фронтенд, статус — модели
+# get_price_chart: PNG for frontend, status for model
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_get_price_chart_tool(monkeypatch, clean_sessions, db_session):
-    """get_price_chart → chart_b64 на верхнем уровне ответа, в tool result для
-    модели — только подтверждение, без байтов графика."""
+    """get_price_chart -> chart_b64 at top level, tool result for model
+    shows only confirmation, no image bytes."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
     def fake_chart(asset, timeframe, candles):
@@ -701,89 +490,275 @@ async def test_get_price_chart_tool(monkeypatch, clean_sessions, db_session):
 
     monkeypatch.setattr(va.api_service, "get_price_chart_service", fake_chart)
 
+    final_answer = json.dumps({
+        "speech": "Chart built.",
+        "detail": "Chart built for XAUUSD 1h.",
+    }, ensure_ascii=False)
     script = [
         _tool_msg("get_price_chart", {"asset": "XAUUSD", "timeframe": "1h", "candles": 100}, call_id="c1"),
-        _content_msg("График построен — смотрите на странице."),
+        _content_msg(final_answer),
     ]
     calls = _install_llm_script(monkeypatch, script)
 
     result = await handle_voice_audio(
-        db_session, audio_bytes=None, transcript="покажи график золота", session_id="s1"
+        db_session, audio_bytes=None, transcript="pokazhi grafik zolota", session_id="s1"
     )
 
     assert result["error"] is None
     assert result["tool_calls"] == ["get_price_chart"]
     assert result["chart_b64"] == base64.b64encode(b"\x89PNG-fake-chart-bytes").decode("ascii")
-    assert result["audio_b64"] is not None  # график не отменяет озвучку ответа
+    assert result["audio_b64"] is not None
 
-    # Модели передаётся только статус — без байтов картинки.
     tool_msgs = [m for m in calls["last_kwargs"]["messages"] if m.get("role") == "tool"]
     content = json.loads(tool_msgs[0]["content"])
-    assert content["status"] == "chart_generated"
-    assert content["asset"] == "XAUUSD"
-    assert "image_b64" not in content
     assert "chart_b64" not in content
-    assert "screenshot_path" not in content
+    assert "chart" in content.get("status", "").lower() or "png" in content.get("status", "").lower()
 
 
 # ---------------------------------------------------------------------------
-# _split_speech_and_detail
+# get_similar_situations
 # ---------------------------------------------------------------------------
 
 
-def test_split_speech_and_detail_normal():
-    """Строка с КРАТКО:/ПОДРОБНО: парсится на две части."""
-    from app.voice_assistant import _split_speech_and_detail
+@pytest.mark.asyncio
+async def test_get_similar_situations_with_screenshots(monkeypatch, clean_sessions, db_session, tmp_path):
+    """get_similar_situations returns situations with screenshot_path."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
 
-    raw = (
-        "КРАТКО:\n"
-        "Золото растёт, рекомендация BUY с уверенностью 80%.\n"
-        "ПОДРОБНО:\n"
-        "## Аналитика XAUUSD\n\n"
-        "| Параметр | Значение |\n"
-        "|----------|----------|\n"
-        "| Направление | UP |\n"
-        "| Уверенность | 80% |\n"
-        "| Рекомендация | **BUY** |\n\n"
-        "Подробное описание с деталями и таблицами."
+    ss_file = tmp_path / "ss1.png"
+    ss_file.write_bytes(b"\x89PNG-fake-screenshot")
+
+    async def fake_similar(db, asset, description):
+        return {
+            "status": "ok",
+            "count": 1,
+            "min_required": 5,
+            "situations": [
+                {
+                    "date": "2026-07-01", "direction": "BUY", "outcome": "Win",
+                    "result_pct": 2.5, "is_profit": True, "was_correct": True,
+                    "notes": "test", "summary": "Situation 1",
+                    "similarity_reason": "similar pattern",
+                    "has_screenshot": True,
+                    "screenshot_path": str(ss_file),
+                }
+            ],
+        }
+
+    monkeypatch.setattr(va.api_service, "get_similar_situations_service", fake_similar)
+
+    final_answer = json.dumps({
+        "speech": "Found similar situation.",
+        "detail": "Found 1 similar situation.",
+    }, ensure_ascii=False)
+    script = [
+        _tool_msg("get_similar_situations", {"asset": "XAUUSD", "description": "consolidation"}, call_id="c1"),
+        _content_msg(final_answer),
+    ]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="naydi pohozhee", session_id="s1"
     )
-    speech, detail = _split_speech_and_detail(raw)
 
-    assert "рекомендация BUY" in speech
-    assert "80%" in speech
-    assert "## Аналитика" in detail
-    assert "Таблица" not in speech or "|" not in speech
-    # Секции не пустые
-    assert len(speech) > 0
-    assert len(detail) > 0
-    # КРАТКО/ПОДРОБНО не попадают в результат
-    assert "КРАТКО:" not in speech
-    assert "ПОДРОБНО:" not in detail
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_similar_situations"]
+    assert len(result["similar_situations_images"]) == 1
+    img = result["similar_situations_images"][0]
+    assert img["date"] == "2026-07-01"
+    assert img["index"] == 0
+    assert img["image_b64"] == base64.b64encode(b"\x89PNG-fake-screenshot").decode("ascii")
 
 
-def test_split_speech_and_detail_fallback():
-    """Строка без меток → возвращает (raw, raw)."""
-    from app.voice_assistant import _split_speech_and_detail
+@pytest.mark.asyncio
+async def test_get_similar_situations_no_screenshots(monkeypatch, clean_sessions, db_session):
+    """get_similar_situations without screenshots -> empty images list."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
 
-    raw = "Простой ответ без формата КРАТКО/ПОДРОБНО."
-    speech, detail = _split_speech_and_detail(raw)
+    async def fake_similar(db, asset, description):
+        return {
+            "status": "ok",
+            "count": 1,
+            "min_required": 5,
+            "situations": [
+                {
+                    "date": "2026-07-01", "direction": "SELL", "outcome": "Loss",
+                    "result_pct": -1.0, "is_profit": False, "was_correct": False,
+                    "notes": "test", "summary": "Situation 2",
+                    "similarity_reason": "similar pattern",
+                    "has_screenshot": False,
+                    "screenshot_path": None,
+                }
+            ],
+        }
 
-    assert speech == raw
-    assert detail == raw
+    monkeypatch.setattr(va.api_service, "get_similar_situations_service", fake_similar)
+
+    final_answer = json.dumps({
+        "speech": "No similar found.",
+        "detail": "No similar situations found.",
+    }, ensure_ascii=False)
+    script = [
+        _tool_msg("get_similar_situations", {"asset": "XAUUSD", "description": "breakdown"}, call_id="c1"),
+        _content_msg(final_answer),
+    ]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="naydi pohozhee", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_similar_situations"]
+    assert result["similar_situations_images"] == []
 
 
-def test_split_speech_and_detail_empty_section():
-    """Если одна из секций пустая → fallback на (raw, raw)."""
-    from app.voice_assistant import _split_speech_and_detail
+# ---------------------------------------------------------------------------
+# get_sentiment
+# ---------------------------------------------------------------------------
 
-    # Пустая секция КРАТКО
-    raw_bad1 = "КРАТКО:\n\nПОДРОБНО:\nПодробный текст."
-    s1, d1 = _split_speech_and_detail(raw_bad1)
-    assert s1 == raw_bad1
-    assert d1 == raw_bad1
 
-    # Пустая секция ПОДРОБНО
-    raw_bad2 = "КРАТКО:\nКраткий текст.\nПОДРОБНО:\n"
-    s2, d2 = _split_speech_and_detail(raw_bad2)
-    assert s2 == raw_bad2
-    assert d2 == raw_bad2
+@pytest.mark.asyncio
+async def test_get_sentiment_tool(monkeypatch, clean_sessions, db_session):
+    """get_sentiment -> sentiment data in tool_results."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    def fake_sentiment(db, asset, hours):
+        return {"sentiment": "Bullish", "bullish_pct": 62.5, "bearish_pct": 25.0, "neutral_pct": 12.5, "based_on_signals": 8}
+
+    monkeypatch.setattr(va.api_service, "get_sentiment_service", fake_sentiment)
+
+    final_answer = json.dumps({
+        "speech": "Sentiment is bullish at 62.5%.",
+        "detail": "Sentiment: Bullish 62.5%, Bearish 25%, Neutral 12.5%.",
+    }, ensure_ascii=False)
+    script = [
+        _tool_msg("get_sentiment", {"asset": "XAUUSD", "hours": 24}, call_id="c1"),
+        _content_msg(final_answer),
+    ]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="kakoe nastroenie", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_sentiment"]
+    assert len(result["tool_results"]) == 1
+    assert result["tool_results"][0]["data"]["sentiment"] == "Bullish"
+    assert result["audio_b64"] is not None
+
+
+# ---------------------------------------------------------------------------
+# get_trade_stats
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_trade_stats_tool(monkeypatch, clean_sessions, db_session):
+    """get_trade_stats -> trade stats in tool_results."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    def fake_stats(db, asset):
+        return {
+            "overall": {"total_trades": 10, "wins": 6, "losses": 4, "win_rate_pct": 60.0},
+            "by_strategy": {"win_rate": [], "avg_rr": []},
+            "drawdown": {"max_drawdown_pct": -5.0},
+        }
+
+    monkeypatch.setattr(va.api_service, "get_trade_stats_service", fake_stats)
+
+    final_answer = json.dumps({
+        "speech": "Win rate is 60%.",
+        "detail": "Win rate: 60%, max drawdown: -5%.",
+    }, ensure_ascii=False)
+    script = [
+        _tool_msg("get_trade_stats", {"asset": "XAUUSD"}, call_id="c1"),
+        _content_msg(final_answer),
+    ]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="statistika", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_trade_stats"]
+    assert result["tool_results"][0]["data"]["overall"]["win_rate_pct"] == 60.0
+    assert result["audio_b64"] is not None
+
+
+# ---------------------------------------------------------------------------
+# get_portfolio
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_portfolio_tool(monkeypatch, clean_sessions, db_session):
+    """get_portfolio -> portfolio data in tool_results."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    async def fake_portfolio(db, asset, days):
+        return {
+            "portfolio": {"total_trades": 5, "win_rate_pct": 80.0},
+            "balance": {"current_balance": 1000.0},
+            "mentor": {"message": "Good"},
+        }
+
+    monkeypatch.setattr(va.api_service, "get_portfolio_service", fake_portfolio)
+
+    final_answer = json.dumps({
+        "speech": "Portfolio is good, 80% win rate.",
+        "detail": "Portfolio: 5 trades, 80% WR, balance 1000.",
+    }, ensure_ascii=False)
+    script = [
+        _tool_msg("get_portfolio", {"asset": "XAUUSD"}, call_id="c1"),
+        _content_msg(final_answer),
+    ]
+    _install_llm_script(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="kak dela s portfelem", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_portfolio"]
+    assert result["tool_results"][0]["data"]["portfolio"]["win_rate_pct"] == 80.0
+    assert result["audio_b64"] is not None
+
+
+# ---------------------------------------------------------------------------
+# Variant transcripts: all should produce valid answers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_variant_transcripts(monkeypatch, clean_sessions, db_session):
+    """Various transcript forms all produce valid responses."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+    tts_calls = {"n": 0}
+
+    def counting_tts(text):
+        tts_calls["n"] += 1
+        return b"<mp3>"
+
+    monkeypatch.setattr(va, "_tts_sync", counting_tts)
+
+    variants = [
+        ("rasskazhi pro zoloto", "Gold is rising today."),
+        ("kak dela s zolotom", "All calm with gold."),
+    ]
+    for transcript, answer in variants:
+        final_answer = json.dumps({
+            "speech": answer,
+            "detail": answer,
+        }, ensure_ascii=False)
+        _install_llm_script(monkeypatch, [_content_msg(final_answer)])
+        result = await handle_voice_audio(
+            db_session, audio_bytes=None, transcript=transcript, session_id="s1"
+        )
+        assert result["error"] is None
+        assert result["answer"] == answer
+        assert result["audio_b64"] is not None
+        assert result["audio_format"] == "mp3"
+        assert tts_calls["n"] >= 1

@@ -76,17 +76,48 @@ SYSTEM_PROMPT = (
     "этой или предыдущей реплике. Если инструмент вернул ошибку или просьбу "
     "уточнить параметры — спроси пользователя и не создавай сделку.\n"
     "\n"
-    "Формат финального ответа — строго в два раздела через метки на отдельных строках:\n"
-    "КРАТКО:\n"
-    "<1-3 коротких предложения — только самое важное: ключевая цифра, вывод, "
-    "рекомендация. Без markdown, без таблиц, без перечислений. Это будет "
-    "озвучено голосом.>\n"
-    "ПОДРОБНО:\n"
-    "<полный развёрнутый ответ с деталями, таблицами, markdown-форматированием — "
-    "это будет показано на экране текстом.>\n"
-    "Обе секции обязательны в каждом финальном ответе. Секция КРАТКО не должна "
-    "дублировать секцию ПОДРОБНО дословно — это именно сжатая выжимка."
+    "Твой финальный ответ — JSON с двумя полями:\n"
+    "- speech: краткая голосовая сводка (4-7 предложений) связным разговорным "
+    "текстом. Что происходит на рынке, главные факторы, вывод/рекомендация. "
+    "Звучит как слов другу за минуту. Без markdown, таблиц, перечислений — "
+    "это будет озвучено голосом.\n"
+    "- detail: полный развёрнутый ответ с деталями, таблицами, "
+    "markdown-форматированием — для отображения на экране.\n"
+    "speech — самостоятельный, более сжатый пересказ, не дублируй detail "
+    "дословно."
 )
+
+# JSON-схема для structured output: модель ОБЯЗАНА вернуть speech + detail.
+_RESPONSE_FORMAT_SCHEMA: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "jarvis_response",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "speech": {
+                    "type": "string",
+                    "description": (
+                        "Голосовая сводка на 4-7 предложений связным "
+                        "разговорным текстом — что происходит, ключевые "
+                        "факторы, вывод/рекомендация. Без markdown, без таблиц."
+                    ),
+                },
+                "detail": {
+                    "type": "string",
+                    "description": (
+                        "Полный развёрнутый ответ с деталями, "
+                        "таблицами, markdown-форматированием для отображения "
+                        "на экране."
+                    ),
+                },
+            },
+            "required": ["speech", "detail"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 TOOLS: list[dict] = [
     {
@@ -566,6 +597,7 @@ async def _run_tool_loop(
             "tools": TOOLS,
             "tool_choice": "auto",
             "max_tokens": 1500,
+            "response_format": _RESPONSE_FORMAT_SCHEMA,
         }
         # DeepSeek — thinking-модель: для function-calling thinking
         # отключаем (быстрее и стабильнее), как в остальных вызовах проекта.
@@ -576,26 +608,69 @@ async def _run_tool_loop(
         try:
             response = await run_blocking(client.chat.completions.create, **kwargs)
         except Exception as exc:
-            logger.warning(f"LLM tool-loop call failed: {exc}")
-            return (
-                "Не удалось связаться с моделью. Попробуйте ещё раз.",
-                tool_calls,
-                tool_results,
-                similar_images,
-                chart_holder.get("b64"),
+            # response_format с json_schema может не поддерживаться моделью —
+            # повторяем без него (fallback на текстовый парсинг).
+            logger.warning(
+                f"LLM call with response_format failed ({exc}); "
+                f"retrying without structured output"
             )
+            kwargs.pop("response_format", None)
+            try:
+                t_llm = time.monotonic()
+                response = await run_blocking(
+                    client.chat.completions.create, **kwargs
+                )
+            except Exception as exc2:
+                logger.warning(f"LLM tool-loop call failed: {exc2}")
+                return (
+                    "Не удалось связаться с моделью. Попробуйте ещё раз.",
+                    tool_calls,
+                    tool_results,
+                    similar_images,
+                    chart_holder.get("b64"),
+                )
         logger.info(f"[timing]   LLM round {_round}: {(time.monotonic() - t_llm):.1f}s")
 
         msg = response.choices[0].message
 
         if not getattr(msg, "tool_calls", None):
-            return (
-                (msg.content or "").strip(),
-                tool_calls,
-                tool_results,
-                similar_images,
-                chart_holder.get("b64"),
-            )
+            content = (msg.content or "").strip()
+            # Проверяем, вернул ли модель валидный JSON с speech/detail.
+            # Если нет (DeepSeek игнорорует response_format) — один повторный
+            # запрос с явной просьбой переформатировать ответ.
+            try:
+                parsed = json.loads(content)
+                if not (parsed.get("speech") and parsed.get("detail")):
+                    raise ValueError("missing speech/detail")
+            except (json.JSONDecodeError, ValueError):
+                logger.info("[reformat] Model returned non-JSON, requesting reformat")
+                reformat_history = [
+                    {"role": "system", "content": (
+                        "Ты должен ПЕРЕФОРМАТИРОВАТЬ свой предыдущий ответ как JSON "
+                        "с полями speech (краткая голосовая сводка, 4-7 предложений, "
+                        "без markdown) и detail (полный ответ с markdown). "
+                        "Ответь ТОЛЬКО валидным JSON без markdown-обёрток."
+                    )},
+                    {"role": "user", "content": content},
+                ]
+                try:
+                    reformat_resp = await run_blocking(
+                        client.chat.completions.create,
+                        model=model,
+                        messages=reformat_history,
+                        max_tokens=1500,
+                        **({"extra_body": {"reasoning": {"effort": "none"}}} if model.startswith("deepseek/") else {}),
+                    )
+                    reformat_content = (reformat_resp.choices[0].message.content or "").strip()
+                    # Проверяем, получился ли валидный JSON.
+                    parsed2 = json.loads(reformat_content)
+                    if parsed2.get("speech") and parsed2.get("detail"):
+                        logger.info("[reformat] Reformat OK, speech=%d, detail=%d",
+                                    len(parsed2["speech"]), len(parsed2["detail"]))
+                        return reformat_content, tool_calls, tool_results, similar_images, chart_holder.get("b64")
+                except Exception as exc:
+                    logger.warning(f"[reformat] Failed: {exc}")
+            return content, tool_calls, tool_results, similar_images, chart_holder.get("b64")
 
         history.append(
             {
@@ -670,26 +745,24 @@ async def handle_voice_audio(
     return await _handle_text(db, str(transcript).strip(), session_id)
 
 
-def _split_speech_and_detail(raw: str) -> tuple[str, str]:
-    """Разделить ответ модели на краткую выжимку (озвучка) и подробный текст (экран).
+def _parse_structured_response(content: str) -> tuple[str, str]:
+    """Parse LLM response as JSON with speech/detail fields.
 
-    Модель формирует ответ с маркерами КРАТКО:/ПОДРОБНО:. Если формат не
-    соблюдён — fallback: speech = detail = raw (весь текст в обе стороны,
-    как было раньше, чтобы ничего не сломалось молча).
+    Primary path: model returned valid JSON via response_format schema.
+    Fallback: content is plain text → speech = detail = content.
     """
-    import re
-
-    match = re.search(
-        r'КРАТКО:\s*(.+?)\s*ПОДРОБНО:\s*(.+)',
-        raw, re.DOTALL | re.IGNORECASE,
-    )
-    if not match:
-        return raw, raw
-    speech = match.group(1).strip()
-    detail = match.group(2).strip()
-    if not speech or not detail:
-        return raw, raw
-    return speech, detail
+    try:
+        data = json.loads(content)
+        speech = (data.get("speech") or "").strip()
+        detail = (data.get("detail") or "").strip()
+        if speech and detail:
+            logger.debug("[parse] JSON parsed OK, speech=%d chars, detail=%d chars", len(speech), len(detail))
+            return speech, detail
+    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+        logger.debug("[parse] JSON parse failed: %s", exc)
+    # Fallback: response_format wasn't applied or model ignored it.
+    logger.debug("[parse] Fallback: using raw content as both speech and detail (%d chars)", len(content))
+    return content, content
 
 
 async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
@@ -709,13 +782,13 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     ) = await _run_tool_loop(session, history, db)
     logger.info(f"[timing] tool_loop: {(time.monotonic() - t0):.1f}s")
 
-    # Модель формирует ответ в формате КРАТКО:/ПОДРОБНО: — разделяем
-    # на краткую выжимку (озвучка) и подробный текст (экран).
-    speech_text, detail_text = _split_speech_and_detail(raw_answer)
+    # Парсим JSON-ответ модели (response_format с json_schema).
+    # Если модель вернула валидный JSON — speech для озвучки, detail для экрана.
+    # Fallback: невалидный JSON → speech = detail = raw_answer.
+    speech_text, detail_text = _parse_structured_response(raw_answer)
 
-    # В историю кладём ПОЛНЫЙ raw_answer (с КРАТКО/ПОДРОБНО), чтобы модель
-    # видела контекст自己的 ответа и могла продолжить диалог.
-    history.append({"role": "assistant", "content": raw_answer})
+    # В историю кладём detail (полный ответ), чтобы модель видела контекст.
+    history.append({"role": "assistant", "content": detail_text})
     _append_turn(session, [])  # тримминг после реплики
 
     audio_b64: str | None = None
@@ -742,6 +815,8 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         "session_id": session_id,
         "transcript": text,
         "answer": detail_text,
+        "speech": speech_text,
+        "detail": detail_text,
         "audio_b64": audio_b64,
         "audio_format": audio_format,
         "tool_calls": tool_calls,

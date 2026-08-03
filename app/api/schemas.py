@@ -298,6 +298,8 @@ class VoiceResponse(BaseModel):
     session_id: str
     transcript: str
     answer: str
+    speech: Optional[str] = None
+    detail: Optional[str] = None
     audio_b64: Optional[str] = None
     audio_format: Optional[str] = None
     tool_calls: list[str] = []
