@@ -339,6 +339,8 @@
       busy = false;
     }
     _stopPlayback();
+    // Плавно скроллимся к кнопке JARVIS — пользователь видит, что запись началась.
+    pttBtn.scrollIntoView({ behavior: "smooth", block: "center" });
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       chunks = [];
       mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
@@ -377,6 +379,7 @@
   // Обработчики на window — не блокируются фокусом на других элементах.
   window.addEventListener("keydown", function (e) {
     if (e.code === "End" && !isRecording) {
+      e.preventDefault(); // блокируем нативный scroll-to-bottom
       startRecording();
     }
   });
@@ -523,6 +526,14 @@
 
     if (d.chart_b64) {
       toolsEl.appendChild(renderPriceChart(d.chart_b64));
+    }
+
+    // Автоскролл к низу нового контента — пользователь видит конец ответа.
+    // Не конфликтует со скроллом к PTT: этот scroll срабатывает один раз
+    // при рендере, а scroll к PTT — только при начале записи (следующий клик).
+    var lastChild = toolsEl.lastElementChild || answerEl;
+    if (lastChild && lastChild.scrollIntoView) {
+      lastChild.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }
 
