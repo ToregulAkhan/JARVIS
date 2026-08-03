@@ -113,7 +113,7 @@ class Settings:
     # вынесен в настройку, чтобы позже добавить OpenRouter /audio/speech,
     # когда тот заведёт рабочие TTS-модели (сейчас их нет — все 400/404).
     VOICE_TTS_PROVIDER: str = os.getenv("VOICE_TTS_PROVIDER", "edge")
-    VOICE_TTS_EDGE_VOICE: str = os.getenv("VOICE_TTS_EDGE_VOICE", "ru-RU-DmitryNeural")
+    VOICE_TTS_EDGE_VOICE: str = os.getenv("VOICE_TTS_EDGE_VOICE", "ru-RU-SvetlanaNeural")
     VOICE_MAX_TOOL_ROUNDS: int = int(os.getenv("VOICE_MAX_TOOL_ROUNDS", "4"))
     VOICE_SESSION_HISTORY_TURNS: int = int(os.getenv("VOICE_SESSION_HISTORY_TURNS", "8"))
     VOICE_PENDING_TRADE_TTL_SECONDS: int = int(

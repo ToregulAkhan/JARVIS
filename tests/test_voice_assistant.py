@@ -603,6 +603,54 @@ async def test_get_similar_situations_no_screenshots(
 
 
 # ---------------------------------------------------------------------------
+# _strip_markdown_for_speech: очистка ответа перед TTS
+# ---------------------------------------------------------------------------
+
+
+def test_strip_markdown_for_speech():
+    """Markdown в ответе модели убирается перед озвучкой; сам ответ не трогаем."""
+    sample = """### Статистика по стратегиям
+
+| Стратегия | Сделок | Win-rate |
+| --- | --- | --- |
+| Breakout | 12 | 58% |
+| Follow-trend | 8 | 75% |
+
+**Итог:** лучшая — **Follow-trend** с 75%.
+
+***
+
+Подробнее: [открыть](https://example.com/rep).
+
+Инлайн-код: `BUY XAUUSD`.
+"""
+    cleaned = va._strip_markdown_for_speech(sample)
+
+    # Служебные символы разметки не должны дойти до TTS.
+    for marker in ("|", "**", "---", "***", "[", "]", "`", "#", "___"):
+        assert marker not in cleaned, f"marker {marker!r} дожил до озвучки: {cleaned!r}"
+
+    # Смысловой текст вне таблиц сохранился.
+    assert "Статистика по стратегиям" in cleaned
+    assert "Итог:" in cleaned
+    assert "Follow-trend" in cleaned
+    assert "Подробнее" in cleaned
+
+    # Таблица целиком убрана: cell-значения из таблицы НЕ озвучиваются.
+    assert "Breakout" not in cleaned
+
+    # Экранный answer с полной разметкой остаётся как есть.
+    assert "|" in sample
+    assert "**" in sample
+
+
+def test_plain_text_passes_through_unchanged():
+    """Обычный текст без разметки остаётся как есть."""
+    cleaned = va._strip_markdown_for_speech("По золоту всё спокойно.")
+    assert cleaned == "По золоту всё спокойно."
+
+
+# ---------------------------------------------------------------------------
 # Text-only mode (по маркерам в фразе)
 # ---------------------------------------------------------------------------
 

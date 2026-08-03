@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -309,6 +310,32 @@ def _tts_openrouter_sync(text: str) -> bytes:
     )
     resp.raise_for_status()
     return resp.content
+
+
+def _strip_markdown_for_speech(text: str) -> str:
+    # Сначала строковые (line-level) конструкции — ВАЖНО: до эмфазы, иначе
+    # правило \*(.+?)\* съест часть разделителя (*** -> лишняя звёздочка).
+    # Убрать таблицы целиком (строки с | и строки-разделители из - и |)
+    text = re.sub(r'^\|.*\|$', '', text, flags=re.MULTILINE)
+    text = re.sub(r'^[\-\|: ]+$', '', text, flags=re.MULTILINE)
+    # Горизонтальные разделители (---, ***, ___ на отдельной строке)
+    text = re.sub(r'^[\-\*_]{3,}$', '', text, flags=re.MULTILINE)
+    # Заголовки — убрать решётки, оставить текст
+    text = re.sub(r'^#{1,6}\s*', '', text, flags=re.MULTILINE)
+    # Жирный/курсив/зачёркнутый — оставить только текст внутри
+    text = re.sub(r'\*\*\*(.+?)\*\*\*', r'\1', text)
+    text = re.sub(r'\*\*(.+?)\*\*', r'\1', text)
+    text = re.sub(r'\*(.+?)\*', r'\1', text)
+    text = re.sub(r'__(.+?)__', r'\1', text)
+    text = re.sub(r'~~(.+?)~~', r'\1', text)
+    # Ссылки [текст](url) -> текст
+    text = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', text)
+    # Инлайн-код `код` -> код
+    text = re.sub(r'`([^`]+)`', r'\1', text)
+    # Схлопнуть множественные пустые строки/пробелы
+    text = re.sub(r'\n{2,}', '. ', text)
+    text = re.sub(r'\s{2,}', ' ', text)
+    return text.strip()
 
 
 def _tts_sync(text: str) -> bytes:
@@ -659,7 +686,10 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     audio_format: str | None = None
     if answer and not text_only:
         try:
-            audio = await run_blocking(_tts_sync, answer)
+            # На экран уходит полный answer с Markdown (answer выше не меняем);
+            # озвучке отдаём очищенный текст без служебных символов разметки.
+            speak = _strip_markdown_for_speech(answer)
+            audio = await run_blocking(_tts_sync, speak)
         except Exception as exc:
             logger.warning(f"TTS failed: {exc}")
             audio = b""
