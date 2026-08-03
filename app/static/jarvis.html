@@ -321,6 +321,7 @@
   var busy = false;
   var isRecording = false;
   var audioEl = null;
+  var currentRequestController = null;
 
   // ---------------------------------------------------------------- recording
 
@@ -330,7 +331,13 @@
   }
 
   function startRecording() {
-    if (busy || isRecording) return;
+    // Если уже идёт обработка предыдущего запроса — прерываем его,
+    // чтобы пользователь мог начать новую запись немедленно.
+    if (currentRequestController) {
+      currentRequestController.abort();
+      currentRequestController = null;
+      busy = false;
+    }
     _stopPlayback();
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       chunks = [];
@@ -387,15 +394,25 @@
     setStatus("Слушаю…", "listening");
     clearOld();
 
+    // AbortController для прерывания запроса при новом нажатии на круг.
+    if (currentRequestController) {
+      currentRequestController.abort();
+    }
+    var controller = new AbortController();
+    currentRequestController = controller;
+
     var fd = new FormData();
     if (blob) fd.append("audio", blob, "voice.webm");
     if (text) fd.append("text", text);
     fd.append("session_id", SESSION_ID);
 
-    fetch("/api/voice", { method: "POST", body: fd })
+    fetch("/api/voice", { method: "POST", body: fd, signal: controller.signal })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
+        // Если запрос был прерван пользователем — тихо выходим.
+        if (controller.signal.aborted) return;
         busy = false;
+        currentRequestController = null;
         var d = res.d;
         if (!res.ok || d.error) {
           showError(d.error || ("Ошибка сервера: " + (res.statusText || res.status)));
@@ -406,8 +423,15 @@
         if (d.audio_b64) playAudio(d);
         else if (d.answer) setStatus("Готов. Зажмите кнопку и говорите");
       })
-      .catch(function () {
+      .catch(function (err) {
+        // AbortError — пользователь прервал запрос, ничего не показываем.
+        if (err.name === "AbortError") {
+          busy = false;
+          currentRequestController = null;
+          return;
+        }
         busy = false;
+        currentRequestController = null;
         showError("Не удалось связаться с сервером.");
         setStatus("Готов. Зажмите кнопку и говорите");
       });
