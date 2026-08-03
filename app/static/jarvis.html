@@ -324,8 +324,14 @@
 
   // ---------------------------------------------------------------- recording
 
+  function _stopPlayback() {
+    if (audioEl) { audioEl.pause(); audioEl = null; }
+    _stopPulse();
+  }
+
   function startRecording() {
     if (busy || isRecording) return;
+    _stopPlayback();
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       chunks = [];
       mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
@@ -408,13 +414,13 @@
   }
 
   function clearOld() {
+    _stopPlayback();
     userMsg.style.display = "none";
     answerEl.style.display = "none";
     answerEl.innerHTML = "";
     answerEl.classList.remove("text-mode");
     errorEl.style.display = "none";
     toolsEl.innerHTML = "";
-    if (audioEl) { audioEl.pause(); audioEl = null; }
   }
 
   // ------------------------------------------------------------- markdown
