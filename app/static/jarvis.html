@@ -565,7 +565,10 @@
   }
 
   function playAudio(d) {
-    clearOld();
+    // Не вызываем clearOld() — ответ уже отрендерен в render().
+    // Только останавливаем предыдущее аудио и сбрасываем пульсацию.
+    if (audioEl) { audioEl.pause(); audioEl = null; }
+    _stopPulse();
     var src = "data:audio/" + (d.audio_format || "mp3") + ";base64," + d.audio_b64;
     audioEl = document.createElement("audio");
     audioEl.preload = "auto";

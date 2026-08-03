@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
@@ -26,6 +27,7 @@ from app.async_helpers import (
 )
 from app.ai_analyzer import extract_pattern_signature, rank_similar_market_situations
 from app.assets import get_asset, normalize_ticker
+from app.config import settings
 from app.bot.formatters import _similarity_outcome_label
 from app.journal_engine import (
     compute_trade_stats,
@@ -120,13 +122,43 @@ async def get_news_period_service(
 # ---------------------------------------------------------------------------
 
 
+_ASSET_REPORT_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _cache_ttl_seconds() -> int:
+    return settings.ASSET_REPORT_CACHE_TTL_SECONDS
+
+
 async def get_asset_report_service(
     db: Session, asset: str, news_window: int = 50
 ) -> dict:
     ticker = require_asset(asset)
+    now = time.monotonic()
+    ttl = _cache_ttl_seconds()
+
+    # Свежий кэш: вернуть без повторного запуска 3 AI-вызовов.
+    cached = _ASSET_REPORT_CACHE.get(ticker)
+    if cached is not None:
+        cached_at, value = cached
+        if now - cached_at < ttl:
+            cache_age = int(now - cached_at)
+            value = dict(value)
+            value["cached"] = True
+            value["cache_age_seconds"] = cache_age
+            logger.info(f"[cache] asset_report hit for {ticker} (age {cache_age}s)")
+            return value
+
+    logger.info(f"[cache] asset_report miss {ticker} — generating")
     result = await async_generate_asset_report(db, ticker, news_window)
     if result is None:
+        # Просто "пусто" — кэшировать нечего, вернём, как было.
         return {"empty": True, "message": "Нет новостей для анализа по этому активу."}
+
+    # Не кэшируем ошибки: если движок упал, следующий запрос пробует заново.
+    _ASSET_REPORT_CACHE[ticker] = (now, result)
+    result = dict(result)
+    result["cached"] = False
+    result["cache_age_seconds"] = 0
     return result
 
 

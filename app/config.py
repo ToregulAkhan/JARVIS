@@ -120,6 +120,14 @@ class Settings:
         os.getenv("VOICE_PENDING_TRADE_TTL_SECONDS", "600")
     )
 
+    # ---------------- Asset-report cache (service layer) ----------------
+    # get_asset_report_service кэширует результат на уровне service.py, чтобы
+    # не перегонять get_asset_report дважды в одну минуту. Рынок не успеет
+    # измениться за 5 минут.
+    ASSET_REPORT_CACHE_TTL_SECONDS: int = int(
+        os.getenv("ASSET_REPORT_CACHE_TTL_SECONDS", "300")
+    )
+
     # ---------------- Telegram ----------------
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")

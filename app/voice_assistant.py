@@ -561,6 +561,7 @@ async def _run_tool_loop(
         if model.startswith("deepseek/"):
             kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
 
+        t_llm = time.monotonic()
         try:
             response = await run_blocking(client.chat.completions.create, **kwargs)
         except Exception as exc:
@@ -572,6 +573,7 @@ async def _run_tool_loop(
                 similar_images,
                 chart_holder.get("b64"),
             )
+        logger.info(f"[timing]   LLM round {_round}: {(time.monotonic() - t_llm):.1f}s")
 
         msg = response.choices[0].message
 
@@ -609,9 +611,11 @@ async def _run_tool_loop(
                 args = {}
             name = tc.function.name
             tool_calls.append(name)
+            t_tool = time.monotonic()
             result = await _execute_tool(
                 db, session, name, args, similar_images, chart_holder
             )
+            logger.info(f"[timing]   tool {name}: {(time.monotonic() - t_tool):.1f}s")
             tool_results.append({"name": name, "data": result})
             history.append(
                 {
@@ -656,6 +660,8 @@ async def handle_voice_audio(
 
 
 async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
+    t0 = time.monotonic()
+
     session_id, session = _get_session(session_id)
 
     history = session["history"]
@@ -668,6 +674,7 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         similar_images,
         chart_b64,
     ) = await _run_tool_loop(session, history, db)
+    logger.info(f"[timing] tool_loop: {(time.monotonic() - t0):.1f}s")
     # Ответ модели кладём в историю, чтобы следующая реплика («да») видела,
     # что JARVIS спросил подтверждение.
     history.append({"role": "assistant", "content": answer})
@@ -681,12 +688,16 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
             # озвучке отдаём очищенный текст без служебных символов разметки.
             speak = _strip_markdown_for_speech(answer)
             audio = await run_blocking(_tts_sync, speak)
+            logger.info(f"[timing] tts ({len(speak)} chars): {(time.monotonic() - t0):.1f}s")
         except Exception as exc:
             logger.warning(f"TTS failed: {exc}")
             audio = b""
         if audio:
             audio_b64 = base64.b64encode(audio).decode("ascii")
             audio_format = "mp3"
+
+    total = time.monotonic() - t0
+    logger.info(f"[timing] total _handle_text: {total:.1f}s")
 
     return {
         "session_id": session_id,

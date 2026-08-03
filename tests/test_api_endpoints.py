@@ -310,3 +310,128 @@ def test_trade_unknown_asset_422(client):
     }
     r = client.post("/api/trades", json=payload)
     assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# get_asset_report_service cache (in-memory TTL)
+# ---------------------------------------------------------------------------
+
+_REPORT_SAMPLE = {
+    "ticker": "XAUUSD",
+    "direction": "UP",
+    "confidence": 80.0,
+    "news_summary": ["Пробой сопротивления"],
+    "reasoning": "Уверенный импульс.",
+    "recommendation": "BUY",
+    "risk_level": "MEDIUM",
+    "technical": {"price": 2500.0},
+    "news_count": 3,
+    "generated_at": "2026-08-02T10:00:00",
+    "ai_synthesized": True,
+    "report": None,
+}
+
+
+@pytest.fixture(autouse=True)
+def _clear_asset_report_cache():
+    """Гарантированно чистим кэш между тестами."""
+    from app.api.service import _ASSET_REPORT_CACHE
+
+    _ASSET_REPORT_CACHE.clear()
+    yield
+    _ASSET_REPORT_CACHE.clear()
+
+
+def test_asset_report_cache_hit(monkeypatch):
+    """Два вызова подряд в пределах TTL — второй НЕ вызывает движок."""
+    call_count = 0
+
+    async def fake_generate(db, ticker, news_window):
+        nonlocal call_count
+        call_count += 1
+        return dict(_REPORT_SAMPLE)
+
+    import app.api.service as svc
+    monkeypatch.setattr(svc, "async_generate_asset_report", fake_generate)
+    # Фиксируем monotonic: оба вызова в пределах TTL.
+    monkeypatch.setattr(svc.time, "monotonic", lambda: 1000.0)
+
+    import asyncio
+    loop = asyncio.new_event_loop()
+    try:
+        r1 = loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
+        r2 = loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
+    finally:
+        loop.close()
+
+    assert call_count == 1, "async_generate_asset_report should be called only once"
+    assert r1["cached"] is False
+    assert r2["cached"] is True
+    assert r2["cache_age_seconds"] == 0
+
+
+def test_asset_report_cache_expires(monkeypatch):
+    """Между вызовами прошло больше TTL — движок дёргается заново."""
+    call_count = 0
+
+    async def fake_generate(db, ticker, news_window):
+        nonlocal call_count
+        call_count += 1
+        return dict(_REPORT_SAMPLE)
+
+    import app.api.service as svc
+    monkeypatch.setattr(svc, "async_generate_asset_report", fake_generate)
+
+    # Счётчик вызовов: первые 2 (от первого get_asset_report_service) → 0.0,
+    # все последующие (включая asyncio internals) → 400.0 (> TTL 300).
+    call_n = [0]
+
+    def mock_monotonic():
+        call_n[0] += 1
+        return 0.0 if call_n[0] <= 2 else 400.0
+
+    monkeypatch.setattr(svc.time, "monotonic", mock_monotonic)
+
+    import asyncio
+    loop = asyncio.new_event_loop()
+    try:
+        r1 = loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
+        r2 = loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
+    finally:
+        loop.close()
+
+    assert call_count == 2, "Cache expired — engine must be called twice"
+    assert r1["cached"] is False
+    assert r2["cached"] is False
+
+
+def test_asset_report_cache_not_poisoned_by_error(monkeypatch):
+    """Ошибка движка НЕ кэшируется — следующий запрос пробует заново."""
+    call_count = 0
+
+    async def fake_generate_that_fails(db, ticker, news_window):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            raise RuntimeError("LLM connection error")
+        return dict(_REPORT_SAMPLE)
+
+    import app.api.service as svc
+    monkeypatch.setattr(svc, "async_generate_asset_report", fake_generate_that_fails)
+    monkeypatch.setattr(svc.time, "monotonic", lambda: 5000.0)
+
+    import asyncio
+    loop = asyncio.new_event_loop()
+    try:
+        # Первый вызов — исключение, кэш остаётся пустым.
+        with pytest.raises(RuntimeError, match="LLM connection error"):
+            loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
+
+        # Второй вызов — не отдаёт «кэшированную ошибку», а пробует заново.
+        r2 = loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
+    finally:
+        loop.close()
+
+    assert call_count == 2
+    assert r2["cached"] is False
+    assert r2["ticker"] == "XAUUSD"
