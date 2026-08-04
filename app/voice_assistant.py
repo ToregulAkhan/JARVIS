@@ -205,7 +205,7 @@ TOOLS: list[dict] = [
         "type": "function",
         "function": {
             "name": "get_portfolio",
-            "description": "Текущая статистика портфеля: закрытые сделки, баланс, дисциплина. Пример: «как дела с портфелем»",
+            "description": "Баланс и статистика портфеля: текущий баланс счёта, сколько денег на счету, закрытые сделки, P&L, win-rate, дисциплина. ВЫЗЫВАЙ при любом вопросе про баланс, деньги, счёт, состояние или статистику портфеля. Примеры: «как дела с портфелем», «сколько денег на счету», «мой баланс», «состояние портфеля», «проверь счёт»",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -838,8 +838,14 @@ async def _run_tool_loop(
             "tools": TOOLS,
             "tool_choice": "auto",
             "max_tokens": 1500,
-            "response_format": _RESPONSE_FORMAT_SCHEMA,
         }
+        # response_format (strict json_schema) включаем ТОЛЬКО после того,
+        # как модель уже вызвала инструмент(ы). На первом раунде strict
+        # schema заставляет модель возвращать JSON {speech, detail} вместо
+        # вызова тула — это причина placeholder-ответов вроде «Сейчас
+        # посмотрю состояние портфеля» без реальных данных.
+        if tool_calls:
+            kwargs["response_format"] = _RESPONSE_FORMAT_SCHEMA
         # DeepSeek — thinking-модель: для function-calling thinking
         # отключаем (быстрее и стабильнее), как в остальных вызовах проекта.
         if model.startswith("deepseek/"):
