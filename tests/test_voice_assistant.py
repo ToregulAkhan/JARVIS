@@ -147,6 +147,36 @@ def test_parse_structured_response_missing_fields_fallback():
 # Server-side guard: _is_meaningless_transcript skips LLM
 # ---------------------------------------------------------------------------
 
+# Unit-тести для _is_meaningless_transcript напрямую (без сервера)
+parametrize = pytest.mark.parametrize
+
+
+@parametrize("text", [
+    "Мммм...",   # большая М, маленькие, точки
+    "Ааа!",      # разный регистр, восклицание
+    "мм",        # коротко, 1 уникальная буква
+    "Ммм",       # смешанный регистр
+    "мммм",      # все маленькие
+    "ааа",       # одна буква, повтор
+    "э",         # один символ
+    "!",         # только пунктуация
+    "...",       # только точки
+])
+def test_is_meaningless_transcript_catches_mumbling(text):
+    """Мягкое бормотание/тишина — считаем бессмысленным."""
+    assert va._is_meaningless_transcript(text) is True
+
+
+@parametrize("text", [
+    "что по золоту",
+    "привет",
+    "сколько стоит нефть",
+    "ммм, думаю открыть позицию",  # "ммм" в начале + осмысленный текст
+])
+def test_is_meaningless_transcript_allows_real_questions(text):
+    """Осмысленные вопросы — не бессмысленны."""
+    assert va._is_meaningless_transcript(text) is False
+
 
 @pytest.mark.asyncio
 async def test_empty_transcript_skips_llm_call(monkeypatch, clean_sessions, db_session):
@@ -192,8 +222,9 @@ async def test_short_meaningless_transcript_skips_llm(monkeypatch, clean_session
 
     monkeypatch.setattr(va, "_handle_text", counting_handle_text)
 
-    # Whisper artifacts: single char, punctuation only, humming sounds
-    meaningless = ["э", "ммм", "а", "!", "...", "???"]
+    # Whisper artifacts: single char, punctuation only, humming sounds,
+    # including mixed-case mumbling with trailing punctuation ("Мммм...")
+    meaningless = ["э", "ммм", "а", "!", "...", "???", "Мммм...", "Ааа!"]
     for t in meaningless:
         tool_loop_calls["n"] = 0
         result = await handle_voice_audio(
@@ -230,6 +261,19 @@ async def test_normal_transcript_proceeds_to_llm(monkeypatch, clean_sessions, db
     assert result["error"] is None
     assert "gold" in result["answer"].lower()
     assert tool_loop_calls["n"] == 1  # tool loop executed once
+
+
+def test_system_prompt_contains_relevance_guard():
+    """SYSTEM_PROMPT должен содержать инструкцию: вызывать торговые инструменты
+    ТОЛЬКО для вопросов про торговлю/рынок, а не подменять нерелевантные
+    запросы ответом про золото."""
+    prompt = va.SYSTEM_PROMPT
+    # Инструкция о релевантности
+    assert "ТОЛЬКО когда вопрос" in prompt
+    assert "про торговлю" in prompt
+    # Явно запрещено подменять вопросы про другое ответом про золото
+    assert "не подменяй непонятный" in prompt
+    assert "про золото" in prompt
 
 
 # ---------------------------------------------------------------------------
