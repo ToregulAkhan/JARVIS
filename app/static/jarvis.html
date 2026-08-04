@@ -322,6 +322,9 @@
   var isRecording = false;
   var audioEl = null;
   var currentRequestController = null;
+  // Время начала записи и флаг "отменить отправку" (короткое касание < 3с).
+  var recordingStartTime = 0;
+  var discardRecording = false;
 
   // ---------------------------------------------------------------- recording
 
@@ -341,15 +344,57 @@
     _stopPlayback();
     // Плавно скроллимся к кнопке JARVIS — пользователь видит, что запись началась.
     pttBtn.scrollIntoView({ behavior: "smooth", block: "center" });
+    recordingStartTime = Date.now();
+    discardRecording = false;
+    maxVolumeDuringRecording = 0;
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       chunks = [];
       mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+
+      // Подключаем AnalyserNode к микрофонному потоку для измерения громкости.
+      // Используем тот же audioCtx, что и для пульсации (если ещё не создан).
+      // ВАЖНО: НЕ подключаем к destination — иначе микрофон летит в динамики
+      // в реальном времени, создавая эхо (обратную связь). Для getByteFrequencyData
+      // достаточно цепочки source → analyser, выход не нужен.
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx) {
+        audioSource = audioCtx.createMediaStreamSource(stream);
+        recordAnalyser = audioCtx.createAnalyser();
+        recordAnalyser.fftSize = 256;
+        recordAnalyser.smoothingTimeConstant = 0.4;
+        audioSource.connect(recordAnalyser);
+
+        // Цикл сбора громкости каждые ~100мс через requestAnimationFrame.
+        var volumeData = new Uint8Array(recordAnalyser.frequencyBinCount);
+        var _tickVolume = function () {
+          if (!recordAnalyser || !isRecording) return;
+          recordAnalyser.getByteFrequencyData(volumeData);
+          var sum = 0, n = volumeData.length;
+          for (var i = 0; i < n; i++) sum += volumeData[i];
+          var avg = sum / n;
+          if (avg > maxVolumeDuringRecording) maxVolumeDuringRecording = avg;
+          recordRAF = requestAnimationFrame(_tickVolume);
+        };
+        recordRAF = requestAnimationFrame(_tickVolume);
+      } else {
+        console.log("[silence-detect] AudioContext unavailable, skipping volume tracking");
+      }
       mediaRecorder.ondataavailable = function (e) {
         if (e.data && e.data.size) chunks.push(e.data);
       };
       mediaRecorder.onstop = function () {
         stream.getTracks().forEach(function (t) { t.stop(); });
         isRecording = false;
+        // Останавливаем цикл сбора громкости во время записи.
+        if (recordRAF) { cancelAnimationFrame(recordRAF); recordRAF = null; }
+        if (recordAnalyser && audioSource) {
+          try { audioSource.disconnect(); } catch (e) {}
+          try { recordAnalyser.disconnect(); } catch (e) {}
+        }
+        recordAnalyser = null;
+        audioSource = null;
+        // Короткое случайное касание — отменяем без сетевого запроса.
+        if (discardRecording) return;
         var blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
         sendVoice(blob, null);
       };
@@ -362,10 +407,31 @@
     });
   }
 
+  function resetToIdleState() {
+    pttBtn.classList.remove("recording");
+    setStatus("Зажмите кнопку и говорите");
+  }
+
   function stopRecording() {
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      // Запись короче 3 секунд — случайное касание/опечатка, тихо отменяем.
+      var duration = (Date.now() - recordingStartTime) / 1000;
+      if (duration < 3) {
+        console.log("[silence-detect] Discarded: recording too short (" + duration.toFixed(1) + "s < 3s)");
+        discardRecording = true;
+      }
+      // ДОПОЛНИТЕЛЬНАЯ проверка: если за всю запись максимальная громкость
+      // оказалась ниже порога — это тишина, запрос не отправляем вообще
+      // (не тратим даже на STT-вызов). Это покрывает случай "держал долго,
+      // но молчал".
+      if (!discardRecording && maxVolumeDuringRecording < SILENCE_VOLUME_THRESHOLD) {
+        console.log("[silence-detect] Discarded: silence detected " +
+                    "(maxVolume=" + maxVolumeDuringRecording.toFixed(1) +
+                    " < threshold=" + SILENCE_VOLUME_THRESHOLD + ")");
+        discardRecording = true;
+      }
       mediaRecorder.stop();
-      pttBtn.classList.remove("recording");
+      resetToIdleState();
     }
   }
 
@@ -560,6 +626,19 @@
   var analyser = null;
   var pulseRAF = null;
   var pulseFallbackTimer = null;
+
+  // --- Выявление тишины во время записи (до отправки на STT) ---
+  // Whisper на тишине выдаёт "галлюцинации" — связные фразы из-за обучения
+  // на субтитрах YouTube. Ловим тишину по громкости ПРЯМО на клиенте,
+  // чтобы не тратить даже на STT-вызов.
+  var audioSource = null;
+  var recordAnalyser = null;
+  var recordRAF = null;
+  var maxVolumeDuringRecording = 0;
+  // Порог: если максимальная средняя громкость за всю запись ниже этого
+  // значения (0–255) — считаем, что речь не была, запрос не отправляем.
+  // Подбирается эмпирически: тихая реча обычно >30, тишина/фон ~5-10.
+  var SILENCE_VOLUME_THRESHOLD = 18;
 
   function _startPulse() {
     if (!audioCtx || !analyser) return;

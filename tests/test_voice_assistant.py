@@ -144,6 +144,95 @@ def test_parse_structured_response_missing_fields_fallback():
 
 
 # ---------------------------------------------------------------------------
+# Server-side guard: _is_meaningless_transcript skips LLM
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_empty_transcript_skips_llm_call(monkeypatch, clean_sessions, db_session):
+    """Empty/whitespace transcript -> _run_tool_loop NOT called, returns error."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    tool_loop_calls = {"n": 0}
+    original_handle_text = va._handle_text
+
+    async def counting_handle_text(db, text, session_id):
+        tool_loop_calls["n"] += 1
+        return await original_handle_text(db, text, session_id)
+
+    monkeypatch.setattr(va, "_handle_text", counting_handle_text)
+
+    # Empty transcript — hits early "not transcript" check
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="", session_id="s_empty"
+    )
+    assert result["error"] is not None  # "Не удалось распознать речь"
+    assert tool_loop_calls["n"] == 0  # _handle_text never called
+
+    # Whitespace-only transcript
+    tool_loop_calls["n"] = 0
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="   ", session_id="s_ws"
+    )
+    assert result["error"] is not None
+    assert tool_loop_calls["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_short_meaningless_transcript_skips_llm(monkeypatch, clean_sessions, db_session):
+    """Short meaningless transcript (Whisper artifacts) -> skips LLM."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    tool_loop_calls = {"n": 0}
+    original_handle_text = va._handle_text
+
+    async def counting_handle_text(db, text, session_id):
+        tool_loop_calls["n"] += 1
+        return await original_handle_text(db, text, session_id)
+
+    monkeypatch.setattr(va, "_handle_text", counting_handle_text)
+
+    # Whisper artifacts: single char, punctuation only, humming sounds
+    meaningless = ["э", "ммм", "а", "!", "...", "???"]
+    for t in meaningless:
+        tool_loop_calls["n"] = 0
+        result = await handle_voice_audio(
+            db_session, audio_bytes=None, transcript=t, session_id=f"s_{t}"
+        )
+        assert result["speech"] == "Не расслышал, скажи ещё раз."
+        assert tool_loop_calls["n"] == 0, f"tool loop called for transcript: {t!r}"
+
+
+@pytest.mark.asyncio
+async def test_normal_transcript_proceeds_to_llm(monkeypatch, clean_sessions, db_session):
+    """Normal meaningful transcript -> LLM called as usual."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    tool_loop_calls = {"n": 0}
+    original_handle_text = va._handle_text
+
+    async def counting_handle_text(db, text, session_id):
+        tool_loop_calls["n"] += 1
+        return await original_handle_text(db, text, session_id)
+
+    monkeypatch.setattr(va, "_handle_text", counting_handle_text)
+
+    final_answer = json.dumps({
+        "speech": "Gold is up.",
+        "detail": "Gold is up.",
+    }, ensure_ascii=False)
+    _install_llm_script(monkeypatch, [_content_msg(final_answer)])
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="что по золоту", session_id="s_normal"
+    )
+
+    assert result["error"] is None
+    assert "gold" in result["answer"].lower()
+    assert tool_loop_calls["n"] == 1  # tool loop executed once
+
+
+# ---------------------------------------------------------------------------
 # response_format inclusion in LLM kwargs
 # ---------------------------------------------------------------------------
 
@@ -463,7 +552,7 @@ async def test_session_history_is_trimmed(monkeypatch, clean_sessions, db_sessio
         script = [_content_msg(answer)]
         _install_llm_script(monkeypatch, script)
         await handle_voice_audio(
-            db_session, audio_bytes=None, transcript=f"q{i}", session_id="trim_test"
+            db_session, audio_bytes=None, transcript=f"status update number {i}", session_id="trim_test"
         )
 
     with va._sessions_lock:

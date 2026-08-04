@@ -725,6 +725,27 @@ async def _run_tool_loop(
 # ---------------------------------------------------------------------------
 
 
+def _is_meaningless_transcript(text: str) -> bool:
+    """Пуст/бессмысленен ли распознанный текст (тишина, шум, артефакт Whisper).
+
+    Защита от трат токенов: если Whisper на тишине выдал короткий мусор —
+    не гоняем LLM-пайплайн. True = LLM вызывать не нужно.
+    """
+    cleaned = (text or "").strip()
+    if len(cleaned) < 2:
+        return True
+    # Whisper на тишине/шуме иногда выдаёт короткие артефакты — только
+    # пунктуацию или повторы одного символа (напр. "ммм", "ааа").
+    alpha_chars = [c for c in cleaned if c.isalpha()]
+    if not alpha_chars:
+        return True
+    # Если все буквы — одна и та же (с учётом регистра) — тоже артефакт.
+    unique = set(alpha_chars)
+    if len(unique) < 2:
+        return True
+    return False
+
+
 async def handle_voice_audio(
     db: Session,
     audio_bytes: bytes | None,
@@ -739,10 +760,36 @@ async def handle_voice_audio(
             _transcribe_sync, audio_bytes, model=settings.OPENROUTER_TRANSCRIBE_MODEL
         )
 
-    if not transcript or not str(transcript).strip():
+    transcript = str(transcript or "").strip()
+    logger.info("[stt] transcript: %r", transcript[:80])
+    if not transcript:
         return {"error": "Не удалось распознать речь. Попробуйте ещё раз."}
 
-    return await _handle_text(db, str(transcript).strip(), session_id)
+    # Серверная защита от трат токенов: пустой/бессмысленный транскрипт
+    # (тишина или шум при формально прошедшей 3-секундной границе клиента) —
+    # не запускаем tool loop, сразу отвечаем просьбой повторить.
+    # Смотрите в логах "empty_transcript_skipped", чтобы оценить частоту.
+    if _is_meaningless_transcript(transcript):
+        logger.info(
+            "empty_transcript_skipped: transcript=%r", transcript[:40]
+        )
+        return {
+            "session_id": session_id,
+            "transcript": transcript,
+            "answer": "Не расслышал, скажи ещё раз.",
+            "speech": "Не расслышал, скажи ещё раз.",
+            "detail": "Не расслышал, скажи ещё раз.",
+            "audio_b64": None,
+            "audio_format": None,
+            "tool_calls": [],
+            "tool_results": [],
+            "similar_situations_images": [],
+            "chart_b64": None,
+            "pending_confirmation": False,
+            "error": None,
+        }
+
+    return await _handle_text(db, transcript, session_id)
 
 
 def _parse_structured_response(content: str) -> tuple[str, str]:
