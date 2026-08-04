@@ -80,6 +80,14 @@ SYSTEM_PROMPT = (
     "просто потому что это твоя основная тема — по умолчанию, если не "
     "уверен, лучше уточни у пользователя, что он имел в виду, чем угадывай "
     "и отвечай про рынок.\n"
+    "И последнее: если для ответа нужны актуальные данные (новости, цена, "
+    "статистика, портфель) — ты ОБЯЗАН вызвать соответствующий инструмент и "
+    "дождаться результата, прежде чем формировать финальный текстовый ответ. "
+    "Никогда не отвечай фразами вроде «загружаю данные», «сейчас посмотрю», "
+    "«минуту», «подожди» в качестве финального ответа — это не ответ, а "
+    "пустая заглушка. Финальный ответ должен содержать конкретные факты, "
+    "цифры, названия из результата инструмента(ов), а не описание того, "
+    "что ты собираешься сделать.\n"
     "Правила открытия сделок: используй ТОЛЬКО инструмент propose_new_trade. "
     "Сначала вызови его с confirmed=false — получишь предпросмотр сделки. Затем "
     "ОБЯЗАТЕЛЬНО задай пользователю явный вопрос на подтверждение, перечислив "
@@ -130,6 +138,14 @@ _RESPONSE_FORMAT_SCHEMA: dict[str, Any] = {
         },
     },
 }
+
+# Слова-маркеры пустой заглушки: если модель вернула текст без единого
+# вызова инструмента — и текст содержит одно из них — логируем warning
+# для отладки. Не влияет на поведение, только диагностика.
+_PLACEHOLDER_MARKERS: tuple[str, ...] = (
+    "загружаю", "сейчас посмотрю", "минуту",
+    "подожди", "получаю данные",
+)
 
 TOOLS: list[dict] = [
     {
@@ -588,6 +604,28 @@ def _serialize_tool_result(result: dict) -> str:
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
+def _maybe_log_placeholder(content: str, tool_calls: list[str]) -> None:
+    """Логирует warning, если модель вернула текст-заглушку без вызова
+    инструмента. Это диагностика — не влияет на поведение.
+
+    Сценарий: модель вместо реального вызова get_news_analysis и фактов
+    выдала фразу вроде «загружаю данные…» как финальный ответ. Слова
+    сами по себе не критичны (могут встречаться в осмысленном тексте),
+    поэтому смотрим только сочетание «без единого tool_calls + маркер».
+    """
+    if tool_calls:
+        return  # был реальный вызов инструмента — это не заглушка
+    lower = content.lower()
+    hits = [m for m in _PLACEHOLDER_MARKERS if m in lower]
+    if hits:
+        logger.warning(
+            "model_returned_placeholder_without_tool_call: markers=%r "
+            "content_preview=%r",
+            hits,
+            content[:120],
+        )
+
+
 async def _run_tool_loop(
     session: dict[str, Any], history: list[dict], db: Session
 ) -> tuple[str, list[str], list[dict], list[dict], str | None]:
@@ -679,9 +717,11 @@ async def _run_tool_loop(
                     if parsed2.get("speech") and parsed2.get("detail"):
                         logger.info("[reformat] Reformat OK, speech=%d, detail=%d",
                                     len(parsed2["speech"]), len(parsed2["detail"]))
+                        _maybe_log_placeholder(reformat_content, tool_calls)
                         return reformat_content, tool_calls, tool_results, similar_images, chart_holder.get("b64")
                 except Exception as exc:
                     logger.warning(f"[reformat] Failed: {exc}")
+            _maybe_log_placeholder(content, tool_calls)
             return content, tool_calls, tool_results, similar_images, chart_holder.get("b64")
 
         history.append(
