@@ -1029,7 +1029,11 @@ def rank_similar_market_situations(
         system_prompt,
         user_content,
         label="market_history rank candidates",
-        max_tokens=800,
+        # 800 токенов не хватает, когда в candidates 20 сделок + сигналов:
+        # DeepSeek возвращает "Empty model response" (thinking не успевает),
+        # а fallback gpt-4o-mini обрубает JSON на середине ("unterminated string").
+        # 1500 — запас для полного JSON-массива с 5-ю результатами и reasons.
+        max_tokens=1500,
         disable_thinking=True,
     )
     if text is None:

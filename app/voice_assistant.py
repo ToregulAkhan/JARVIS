@@ -32,6 +32,7 @@ from app.api import service as api_service
 from app.async_helpers import run_blocking
 from app.assets import ASSETS
 from app.config import settings
+from app.bot.formatters import format_portfolio_for_telegram
 from app.voice_helpers import _transcribe_sync
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,15 @@ SYSTEM_PROMPT = (
     "пустая заглушка. Финальный ответ должен содержать конкретные факты, "
     "цифры, названия из результата инструмента(ов), а не описание того, "
     "что ты собираешься сделать.\n"
+    "Важно: используй ТОЛЬКО фактические числа из результата инструмента. "
+    "Не меняй, не округляй и не придумывай свои цифры. "
+    "Для get_portfolio результат уже отформатирован — просто включи его в ответ "
+    "с правильными числами.\n"
+    "Ключевой принцип: если ты не вызвала инструмент, но собираешься "
+    "написать, что «сейчас покажу ниже», «сгенерирую», «выведу на экран», "
+    "«жди изображение» — это ошибка. Либо инструмент вызван и результат "
+    "реально получен, либо никаких обещаний будущих действий не должно "
+    "быть в тексте.\n"
     "Правила открытия сделок: используй ТОЛЬКО инструмент propose_new_trade. "
     "Сначала вызови его с confirmed=false — получишь предпросмотр сделки. Затем "
     "ОБЯЗАТЕЛЬНО задай пользователю явный вопрос на подтверждение, перечислив "
@@ -145,6 +155,49 @@ _RESPONSE_FORMAT_SCHEMA: dict[str, Any] = {
 _PLACEHOLDER_MARKERS: tuple[str, ...] = (
     "загружаю", "сейчас посмотрю", "минуту",
     "подожди", "получаю данные",
+    "запросил у системы", "сейчас посмотрим", "сейчас покажу",
+)
+
+# Глаголы в вопросе пользователя, указывающие на запрос визуала
+# (график, изображение, похожие ситуации). Если пользователь сказал
+# "покажи", модель ОБЯЗАНА вызвать визуальный tool, а не отвечать
+# текстом-обещанием.
+_VISUAL_TRIGGER_WORDS: tuple[str, ...] = (
+    "покажи", "показать", "нарисуй", "отобрази",
+    "визуализируй", "визуализировать",
+    "найди похожую", "найди похожие", "похожие ситуации",
+    "похожая ситуация", "было похожее", "похоже на",
+)
+
+# Простые реплики small-talk, на которые модель отвечает текстом БЕЗ вызова
+# инструментов (приветствия, благодарности, простые подтверждения, вопросы
+# о самом ассистенте). Если запрос пользователя НЕ входит в этот список —
+# считаем его содержательным: для ответа, скорее всего, нужны данные из
+# системы, и отсутствие tool_calls — подозрительный признак.
+_SMALL_TALK_PHRASES: frozenset[str] = frozenset({
+    "привет", "здравствуй", "здравствуйте", "салют", "хай", "хелло",
+    "privet", "hello", "hi", "hey", "greetings",
+    "пока", "до свидания", "до встречи", "счастливо", "удачи",
+    "bye", "goodbye",
+    "спасибо", "благодарю", "пасиб", "спс", "спасибки",
+    "thanks", "thank you", "thx",
+    "да", "нет", "ага", "угу", "ок", "окей", "ok", "okay",
+    "ладно", "договорились", "понял", "поняла", "ясно",
+    "отлично", "прекрасно", "нормально", "супер", "замечательно",
+    "всё", "стоп", "хватит",
+    "как дела", "как ты", "как настроение", "как сам", "как жизнь",
+    "извини", "прости", "ничего", "бывает", "не страшно",
+    "кто ты", "что ты умеешь", "расскажи о себе", "представься",
+    "who are you", "what can you do",
+    "помоги", "что ты можешь", "команды", "список команд",
+    "help", "commands",
+})
+
+# Инструменты, возвращающие визуальный контент (chart_b64,
+# similar_situations_images) — их отсутствие при визуальном запросе
+# сигнализирует о placeholder-ответе модели.
+_VISUAL_TOOLS: tuple[str, ...] = (
+    "get_price_chart", "get_similar_situations",
 )
 
 TOOLS: list[dict] = [
@@ -426,14 +479,22 @@ def _read_screenshot_b64(path: str) -> str | None:
     p = Path(path)
     if not p.is_absolute():
         p = _PROJECT_ROOT / p
+    if not p.exists():
+        logger.warning(
+            "Screenshot file missing: stored=%r resolved=%s (project_root=%s)",
+            path, p, _PROJECT_ROOT,
+        )
+        return None
     try:
-        if not p.exists():
-            logger.warning(f"Screenshot file missing: {p}")
-            return None
-        return base64.b64encode(p.read_bytes()).decode("ascii")
+        data = p.read_bytes()
     except OSError:
         logger.warning(f"Screenshot file unreadable: {p}")
         return None
+    logger.info(
+        "[screenshot_diag] read_ok stored=%r resolved=%s bytes=%d",
+        path, p, len(data),
+    )
+    return base64.b64encode(data).decode("ascii")
 
 
 def _extract_similar_images(result: dict) -> list[dict]:
@@ -444,13 +505,25 @@ def _extract_similar_images(result: dict) -> list[dict]:
     утёк ни в LLM, ни на страницу. index — позиция ситуации в списке, чтобы
     фронтенд мог сматчить картинку с текстовой карточкой.
     """
+    situations = result.get("situations") or []
+    logger.info(
+        "[screenshot_diag] _extract_similar_images: %d situations, status=%r",
+        len(situations), result.get("status"),
+    )
     images: list[dict] = []
-    for index, situation in enumerate(result.get("situations") or []):
+    for index, situation in enumerate(situations):
+        has_ss = situation.get("has_screenshot", False)
         path = situation.pop("screenshot_path", None)
+        logger.info(
+            "[screenshot_diag] situation[%d]: has_screenshot=%s path=%r kind=%s date=%s",
+            index, has_ss, path, situation.get("kind"), situation.get("date"),
+        )
         if not path:
+            logger.info("[screenshot_diag]   -> no path, skip")
             continue
         b64 = _read_screenshot_b64(path)
         if b64:
+            logger.info("[screenshot_diag]   -> read OK, %d bytes", len(b64))
             images.append(
                 {
                     "date": situation.get("date"),
@@ -458,6 +531,12 @@ def _extract_similar_images(result: dict) -> list[dict]:
                     "image_b64": b64,
                 }
             )
+        else:
+            logger.info("[screenshot_diag]   -> read FAILED (None returned)")
+    logger.info(
+        "[screenshot_diag] _extract_similar_images done: %d images collected",
+        len(images),
+    )
     return images
 
 
@@ -626,13 +705,125 @@ def _maybe_log_placeholder(content: str, tool_calls: list[str]) -> None:
         )
 
 
+def _user_wants_visual(text: str) -> bool:
+    """Содержит ли запрос пользователя глагол, требующий визуального
+    инструмента (покажи, нарисуй, отобрази)?
+
+    Возвращает True, если хотя бы одно слово из _VISUAL_TRIGGER_WORDS
+    найдено в тексте (без учёта регистра)."""
+    lower = text.lower()
+    return any(w in lower for w in _VISUAL_TRIGGER_WORDS)
+
+
+def _is_small_talk(text: str) -> bool:
+    """Реплика — простой small-talk, не требующий вызова инструментов.
+
+    Точное совпадение (без пунктуации) со списком _SMALL_TALK_PHRASES.
+    Если запрос длиннее или не совпал — считаем содержательным: модель
+    должна была вызвать инструмент для ответа.
+    """
+    cleaned = text.strip().lower().rstrip(".!?")
+    return cleaned in _SMALL_TALK_PHRASES
+
+
+def _maybe_retry_visual(
+    user_text: str,
+    tool_calls: list[str],
+    history: list[dict],
+    tool_retry_done: bool,
+) -> str | None:
+    """Обрабатывает содержательный запрос без вызова инструментов.
+
+    Пользователь задал вопрос, для которого нужны данные из системы,
+    но модель не вызвала ни одного инструмента — вернула текст-заглушку
+    вместо реального вызова. Даём одну попытку: напоминаем о всех
+    доступных инструментах (модель сама выбирает подходящий).
+
+    После повторной попытки:
+      - если запрос был визуальным — возвращаем честную ошибку
+        (не лживое обещание "жду изображение ниже");
+      - иначе — принимаем ответ модели как есть (возможно, инструмент
+        действительно не нужен).
+
+    Возвращает:
+      - None — retry не нужен (small-talk, инструмент уже вызван,
+        или повторная попытка не дала результата);
+      - "retry" — нужно сделать один повторный LLM-раунд с напоминанием
+        списка инструментов;
+      - str (JSON с ошибкой) — повторный раунд не дал вызова, а запрос
+        был визуальным.
+    """
+    if _is_small_talk(user_text):
+        return None  # small-talk — не трогаем
+    if tool_calls:
+        return None  # инструмент уже вызван — всё в порядке
+
+    if not tool_retry_done:
+        # Первая попытка: напоминаем о ВСЕХ инструментах, модель сама
+        # выбирает подходящий.
+        tool_names = ", ".join(
+            t["function"]["name"] for t in TOOLS
+        )
+        history.append(
+            {
+                "role": "system",
+                "content": (
+                    "Ты не вызвала ни одного инструмента, хотя пользователь "
+                    "задал содержательный вопрос. Вот список доступных "
+                    f"инструментов: {tool_names}. "
+                    "Если для ответа нужны данные из системы — выбери "
+                    "подходящий инструмент, вызови его и дождись результата. "
+                    "Если данные не нужны — просто ответь текстом, "
+                    "без вызова инструмента."
+                ),
+            }
+        )
+        logger.warning(
+            "no_tool_call_for_substantive_request: user_text=%r — retrying",
+            user_text[:60],
+        )
+        return "retry"
+
+    # Повторная попытка уже была — модель снова не вызвала инструмент.
+    # Для визуального запроса отдаём честную ошибку; для остальных
+    # принимаем ответ модели как есть.
+    if _user_wants_visual(user_text):
+        logger.warning(
+            "visual_request_failed_after_retry: user_text=%r", user_text[:60]
+        )
+        return json.dumps(
+            {
+                "speech": (
+                    "Не получилось показать запрошенные данные — "
+                    "попробуй переформулировать запрос."
+                ),
+                "detail": (
+                    "Не получилось показать запрошенные данные — "
+                    "попробуй переформулировать запрос."
+                ),
+            },
+            ensure_ascii=False,
+        )
+    # Не визуальный — просто принимаем ответ модели
+    logger.info(
+        "no_tool_after_retry_accepted: user_text=%r", user_text[:60]
+    )
+    return None
+
+
 async def _run_tool_loop(
-    session: dict[str, Any], history: list[dict], db: Session
+    session: dict[str, Any],
+    history: list[dict],
+    db: Session,
+    user_text: str = "",
 ) -> tuple[str, list[str], list[dict], list[dict], str | None]:
     tool_calls: list[str] = []
     tool_results: list[dict] = []
     similar_images: list[dict] = []
     chart_holder: dict[str, str] = {}
+    # Флаг: делали ли принудительный повтор из-за содержательного запроса
+    # без вызова инструмента. Один раз на запрос, чтобы не зациклиться.
+    tool_retry_done = False
 
     # OPENROUTER_TEXT_MODEL — список кандидатов через запятую; берём первый,
     # как делает ai_analyzer._call_completion. Function-calling поддерживают
@@ -717,10 +908,24 @@ async def _run_tool_loop(
                     if parsed2.get("speech") and parsed2.get("detail"):
                         logger.info("[reformat] Reformat OK, speech=%d, detail=%d",
                                     len(parsed2["speech"]), len(parsed2["detail"]))
-                        _maybe_log_placeholder(reformat_content, tool_calls)
-                        return reformat_content, tool_calls, tool_results, similar_images, chart_holder.get("b64")
+                        content = reformat_content
                 except Exception as exc:
                     logger.warning(f"[reformat] Failed: {exc}")
+
+            # Содержательный запрос без вызова инструментов: если
+            # пользователь задал вопрос, требующий данных, а модель не вызвала
+            # tool — даём одну попытку на исправление (напоминаем список
+            # доступных инструментов). После повторной попытки: для визуального
+            # запроса — честная ошибка, для остальных — принимаем ответ.
+            retry = _maybe_retry_visual(
+                user_text, tool_calls, history, tool_retry_done
+            )
+            if retry == "retry":
+                tool_retry_done = True
+                continue
+            if retry is not None:
+                return retry, tool_calls, tool_results, similar_images, chart_holder.get("b64")
+
             _maybe_log_placeholder(content, tool_calls)
             return content, tool_calls, tool_results, similar_images, chart_holder.get("b64")
 
@@ -755,11 +960,17 @@ async def _run_tool_loop(
             )
             logger.info(f"[timing]   tool {name}: {(time.monotonic() - t_tool):.1f}s")
             tool_results.append({"name": name, "data": result})
+            # Для get_portfolio возвращаем pre-formatted текст (не сырой JSON),
+            # чтобы LLM не галлюцинировала цифры — числа уже в читаемом виде.
+            if name == "get_portfolio":
+                content = format_portfolio_for_telegram(result)
+            else:
+                content = _serialize_tool_result(result)
             history.append(
                 {
                     "role": "tool",
                     "tool_call_id": tc.id,
-                    "content": _serialize_tool_result(result),
+                    "content": content,
                 }
             )
 
@@ -881,7 +1092,7 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         tool_results,
         similar_images,
         chart_b64,
-    ) = await _run_tool_loop(session, history, db)
+    ) = await _run_tool_loop(session, history, db, user_text=text)
     logger.info(f"[timing] tool_loop: {(time.monotonic() - t0):.1f}s")
 
     # Парсим JSON-ответ модели (response_format с json_schema).

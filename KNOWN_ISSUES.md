@@ -83,9 +83,33 @@ synthesis itself was only 17.5s). The periods run in the background via
 
 ---
 
+## 4. Portfolio engine — `today_pnl` is `closed_at`-based, test expects 0.0
+**File:** `tests/test_portfolio_engine.py`
+**Test:** `TestGetBalanceStats::test_week_pnl_from_monday`
+
+Ошибка: `assert stats["today_pnl"] == 0.0` → `assert 200.0 == 0.0`.
+
+Тест создаёт две сделки: одна закрыта в этот вторник (result_amount=200.0),
+другая — на прошлой неделе. `today_pnl` считается как сумма `result_amount`
+всех сделок, закрытых сегодня (`closed_at == today`). Но `closed_at` у сделки
+установлен на `week_start + timedelta(days=1)` (вторник), а `today` — это
+реальный текущий день. В день, отличный от вторника, тест падает:
+`today_pnl` то 0.0 (когда сегодня не вторник, а среда-понедельник),
+то 200.0 (когда сегодня вторник).
+
+**Не мой регресс:** подтверждено `git stash` + прогоном — тест падает
+идентично на оригинальном коде без изменений в этой сессии.
+
+**Детерминированность:** падает всегда, когда день недели ≠ вторник.
+Понедельник, среда–воскресенье — `today_pnl` = 0.0, но тест ожидает 200.0.
+Во вторник тест проходит, но по случайности, не по замыслу.
+
+---
+
 ## How to reproduce
 ```bash
 python -m pytest tests/test_calendar_engine.py \
                  tests/test_market_analysis_handler.py \
+                 tests/test_portfolio_engine.py::TestGetBalanceStats::test_week_pnl_from_monday \
                  -v
 ```

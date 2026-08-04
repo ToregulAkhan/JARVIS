@@ -102,6 +102,25 @@ def _install_llm_script(monkeypatch, script):
     return calls
 
 
+def _install_llm_log(monkeypatch, script):
+    """Как _install_llm_script, но дополнительно пишет сообщения
+    каждого вызова в `log` (list[list[dict]]) — для проверки, что между
+    раундами вставлялись системные сообщения (например, при retry визуала)."""
+    calls = {"n": 0}
+    log = []
+
+    def fake_create(**kwargs):
+        calls["last_kwargs"] = kwargs
+        log.append(list(kwargs.get("messages", [])))
+        msg = script[min(calls["n"], len(script) - 1)]
+        calls["n"] += 1
+        return _FakeResponse(msg)
+
+    monkeypatch.setattr(va.client, "chat", AsyncMock())
+    monkeypatch.setattr(va.client.chat.completions, "create", fake_create)
+    return calls, log
+
+
 # ---------------------------------------------------------------------------
 # _parse_structured_response: JSON-based speech/detail split
 # ---------------------------------------------------------------------------
@@ -895,3 +914,222 @@ async def test_variant_transcripts(monkeypatch, clean_sessions, db_session):
         assert result["audio_b64"] is not None
         assert result["audio_format"] == "mp3"
         assert tts_calls["n"] >= 1
+
+
+# ---------------------------------------------------------------------------
+# Визуальный запрос без вызова инструмента: принудительный retry / честная ошибка
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_show_request_without_tool_call_triggers_retry(monkeypatch, clean_sessions, db_session):
+    """«покажи график», но первый round модели — текст без tool_calls.
+
+    Код должен сделать принудительный повторный раунд с напоминанием
+    вызвать визуальный инструмент, и в итоге получить картинку.
+    """
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    def fake_chart(asset, timeframe, candles):
+        return b"\x89PNG-fake-chart-bytes"
+
+    monkeypatch.setattr(va.api_service, "get_price_chart_service", fake_chart)
+
+    placeholder = json.dumps({
+        "speech": "Сейчас генерирую и показываю график, жди ниже 👇",
+        "detail": "Сейчас генерирую и показываю график, жди ниже 👇",
+    }, ensure_ascii=False)
+    final_answer = json.dumps({
+        "speech": "График готов.",
+        "detail": "График золота XAUUSD 1h.",
+    }, ensure_ascii=False)
+    script = [
+        _content_msg(placeholder),  # round 0: placeholder без tool_calls
+        _tool_msg("get_price_chart", {"asset": "XAUUSD", "timeframe": "1h", "candles": 100}, call_id="c1"),  # round 1: retry вызывает tool
+        _content_msg(final_answer),  # round 2: финальный ответ
+    ]
+    calls, log = _install_llm_log(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="покажи график золота", session_id="s1"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_price_chart"]
+    assert result["chart_b64"]  # картинка реально появилась
+    # Было 3 вызова модели: placeholder → retry (tool) → final
+    assert calls["n"] == 3
+    # Во втором вызове (retry) должно быть системное напоминание вызвать tool
+    retry_sys = [
+        m for m in log[1] if m.get("role") == "system"
+    ]
+    assert any("не вызвала ни одного инструмента" in m.get("content", "") for m in retry_sys)
+    assert any("get_price_chart" in m.get("content", "") for m in retry_sys)
+
+
+@pytest.mark.asyncio
+async def test_show_request_retry_still_fails_returns_honest_error(monkeypatch, clean_sessions, db_session):
+    """«покажи график», и первый, и повторный раунд — текст без tool_calls.
+
+    После безуспешного retry пользователь получает ЧЕСТНУЮ ошибку
+    («не получилось показать»), а не лживое обещание «жду изображение ниже».
+    """
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    placeholder1 = json.dumps({
+        "speech": "Сейчас покажу график, жди ниже",
+        "detail": "Сейчас покажу график, жди ниже",
+    }, ensure_ascii=False)
+    placeholder2 = json.dumps({
+        "speech": "Извини, сгенерирую ещё раз, подожди",
+        "detail": "Извини, сгенерирую ещё раз, подожди",
+    }, ensure_ascii=False)
+    script = [
+        _content_msg(placeholder1),  # round 0: placeholder
+        _content_msg(placeholder2),  # round 1: retry тоже без tool_calls
+    ]
+    calls, _log = _install_llm_log(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="покажи график", session_id="s2"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == []
+    assert result["chart_b64"] is None
+    # Честная ошибка, а не обещание "жду изображение ниже"
+    assert "не получилось" in result["answer"].lower()
+    assert "жду" not in result["answer"].lower()
+    assert calls["n"] == 2  # placeholder + retry, оба без tool_calls
+
+
+@pytest.mark.asyncio
+async def test_normal_request_without_show_marker_no_retry(monkeypatch, clean_sessions, db_session):
+    """Обычный вопрос БЕЗ «покажи» в транскрипте + ответ без tool_calls.
+
+    Это нормально (не всякий ответ требует инструмента) — принудительного
+    повтора НЕ делаем, отдаём ответ модели как есть.
+    """
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    plain_answer = json.dumps({
+        "speech": "Привет, чем могу помочь?",
+        "detail": "Привет, чем могу помочь?",
+    }, ensure_ascii=False)
+    script = [_content_msg(plain_answer)]
+    calls, _log = _install_llm_log(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None, transcript="привет", session_id="s3"
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == []
+    assert calls["n"] == 1  # только один вызов, без retry
+    assert "привет" in result["answer"].lower()
+
+
+# ---------------------------------------------------------------------------
+# General retry for substantive requests without tool call
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_find_similar_situation_triggers_retry_and_shows_screenshots(
+    monkeypatch, clean_sessions, db_session, tmp_path
+):
+    """«найди похожую ситуацию» — первый round модели placeholder без
+    tool_calls. Новый general retry должен заметить, что запрос содержательный
+    (не small-talk), напомнить о всех инструментах, и модель вызовет
+    get_similar_situations, после чего появятся скриншоты."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    ss_file = tmp_path / "ss.jpg"
+    ss_file.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 100)  # fake JPEG
+
+    async def fake_similar(db, asset, description):
+        return {
+            "status": "ok",
+            "count": 1,
+            "min_required": 5,
+            "situations": [
+                {
+                    "date": "2026-07-01", "direction": "BUY", "outcome": "Win",
+                    "result_pct": 2.5, "is_profit": True, "was_correct": True,
+                    "notes": "test", "summary": "Situation 1",
+                    "similarity_reason": "similar pattern",
+                    "has_screenshot": True,
+                    "screenshot_path": str(ss_file),
+                }
+            ],
+        }
+
+    monkeypatch.setattr(va.api_service, "get_similar_situations_service", fake_similar)
+
+    placeholder = json.dumps({
+        "speech": "Запросил у системы поиск похожих ситуаций, сейчас посмотрим",
+        "detail": "Запросил у системы поиск похожих ситуаций, сейчас посмотрим",
+    }, ensure_ascii=False)
+    final_answer = json.dumps({
+        "speech": "Нашёл похожую ситуацию.",
+        "detail": "Нашёл похожую ситуацию: BUY 2.5%.",
+    }, ensure_ascii=False)
+    script = [
+        _content_msg(placeholder),  # round 0: placeholder без tool_calls
+        _tool_msg("get_similar_situations", {"asset": "XAUUSD", "description": "похожая ситуация"}, call_id="c1"),  # round 1: retry вызывает tool
+        _content_msg(final_answer),  # round 2: финальный ответ
+    ]
+    calls, log = _install_llm_log(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None,
+        transcript="найди похожую ситуацию на рынке золота",
+        session_id="s_retry_ss",
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == ["get_similar_situations"]
+    assert len(result["similar_situations_images"]) == 1
+    img = result["similar_situations_images"][0]
+    assert img["date"] == "2026-07-01"
+    assert img["index"] == 0
+    assert calls["n"] == 3  # placeholder → retry (tool) → final
+    # Во втором вызове (retry) должно быть системное сообщение со списком инструментов
+    retry_sys = [m for m in log[1] if m.get("role") == "system"]
+    assert any("get_similar_situations" in m.get("content", "") for m in retry_sys)
+
+
+@pytest.mark.asyncio
+async def test_non_visual_substantive_request_accepted_after_retry(
+    monkeypatch, clean_sessions, db_session,
+):
+    """Содержательный НЕ визуальный запрос без вызова инструмента.
+    После retry модель снова не вызывает инструмент — принимаем ответ
+    как есть, без честной ошибки (инструмент действительно не нужен)."""
+    _monkeypatch_tts(monkeypatch, b"<mp3>")
+
+    answer1 = json.dumps({
+        "speech": "Я работаю как торговый ассистент.",
+        "detail": "Я работаю как торговый ассистент.",
+    }, ensure_ascii=False)
+    answer2 = json.dumps({
+        "speech": "Я могу анализировать портфель и давать рекомендации.",
+        "detail": "Я могу анализировать портфель и давать рекомендации.",
+    }, ensure_ascii=False)
+    script = [
+        _content_msg(answer1),  # round 0: без tool_calls -> retry
+        _content_msg(answer2),  # round 1: снова без tool_calls -> принимаем
+    ]
+    calls, _log = _install_llm_log(monkeypatch, script)
+
+    result = await handle_voice_audio(
+        db_session, audio_bytes=None,
+        transcript="расскажи про свою архитектуру",
+        session_id="s_nonvis",
+    )
+
+    assert result["error"] is None
+    assert result["tool_calls"] == []
+    # Два вызова: первый -> retry, второй -> принят (не ошибка)
+    assert calls["n"] == 2
+    assert "ассистент" in result["answer"].lower() or "анализировать" in result["answer"].lower()

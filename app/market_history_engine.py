@@ -198,6 +198,10 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
     merge_ranked_candidates(). Each candidate carries a short summary of what
     happened and a trade_context block with the outcome (result_pct for trades,
     was_correct for signals) and notes.
+
+    Когда у сделки нет текстового reason/notes — summary формируется
+    из направления, результата и тегов, чтобы ранкеру было на что
+    опереться при поиске сходства.
     """
     candidates: list[dict] = []
 
@@ -217,7 +221,16 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
                 tags = []
         summary = (trade.reason or trade.notes or "").strip()
         if not summary:
-            summary = f"{trade.direction} {trade.asset} @ {trade.entry_price}"
+            # Когда нет текстового описания — собираем информативный summary
+            # из направления, результата и тегов, чтобы ранкер мог найти
+            # сходство по движению цены, а не только по тексту.
+            parts = [f"{trade.direction} {trade.asset}"]
+            if trade.result_pct is not None:
+                prefix = "+" if trade.result_pct >= 0 else ""
+                parts.append(f"результат {prefix}{trade.result_pct:.2f}%")
+            if tags:
+                parts.append(f"паттерн: {', '.join(tags)}")
+            summary = "; ".join(parts)
         date_field = trade.closed_at or trade.opened_at
         candidates.append({
             "id": trade.id,

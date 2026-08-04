@@ -399,14 +399,40 @@ async def get_similar_situations_service(
         signature["tags"],
         candidates,
     )
-    if not ranked:
-        return {
-            "status": "no_results",
-            "count": 0,
-            "message": "Похожих ситуаций в истории не найдено.",
-        }
 
-    merged = merge_ranked_candidates(ranked, candidates)
+    # Если LLM-ранкер не нашёл совпадений — пробуем fallback по тегам:
+    # некоторые кандидаты могут иметь пересекающиеся паттерн-теги, которые
+    # ранкер пропустил из-за строгой инструкции "return empty if none similar".
+    # Fallback сортирует кандидатов по числу совпадающих тегов.
+    if not ranked:
+        query_tags = set(signature.get("tags", []) or [])
+        if query_tags:
+            scored = []
+            for c in candidates:
+                c_tags = set(c.get("tags", []) or [])
+                overlap = len(query_tags & c_tags)
+                if overlap > 0:
+                    scored.append((overlap, c))
+        else:
+            scored = []
+        if not scored:
+            return {
+                "status": "no_results",
+                "count": 0,
+                "message": "Похожих ситуаций в истории не найдено.",
+            }
+        scored.sort(key=lambda x: -x[0])
+        merged = [
+            {
+                **c,
+                "similarity_reason": (
+                    f"Похоже по паттерну: {', '.join(query_tags & set(c.get('tags', [])))}"
+                ),
+            }
+            for _, c in scored
+        ]
+    else:
+        merged = merge_ranked_candidates(ranked, candidates)
 
     # Для trade-ситуаций (id > 0) достаём сохранённый скриншот, если он есть.
     trade_ids = [m["id"] for m in merged if m.get("kind") == "trade"]
