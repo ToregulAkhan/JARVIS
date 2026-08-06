@@ -260,7 +260,200 @@
   .answer pre code { background: none; padding: 0; }
   .answer a { color: var(--blue); }
   .answer blockquote { border-left: 3px solid var(--border); margin: .6em 0; padding-left: 12px; color: var(--muted); }
+
+  /* ---------- Вкладка «Меню» — кнопочный интерфейс без LLM ---------- */
+  .tabs {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .tab {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 8px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .tab:hover { border-color: var(--accent); color: var(--text); }
+  .tab.active {
+    background: var(--panel-2);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .menu-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .menu-card {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: inherit;
+    cursor: pointer;
+    transition: transform .1s, border-color .15s, background .15s;
+    min-height: 40px;
+  }
+  .menu-card:hover { border-color: var(--accent); background: var(--panel-2); }
+  .menu-card:active { transform: scale(.97); }
+  .menu-card .mc-emoji { font-size: 16px; line-height: 1; flex-shrink: 0; }
+  .menu-card .mc-label { font-size: 12px; font-weight: 600; text-align: left; line-height: 1.2; }
+
+  .menu-loading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 14px;
+    padding: 12px 14px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 12px;
+  }
+
+  .menu-trade-btn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-family: inherit;
+    cursor: pointer;
+    margin-bottom: 8px;
+    transition: border-color .15s;
+  }
+  .menu-trade-btn:hover { border-color: var(--accent); }
+
+  @media (max-width: 480px) {
+    .menu-grid { grid-template-columns: 1fr; }
+  }
+
+  /* ══ Страницы меню (SPA) ══ */
+  .screen { display: none; }
+  .screen.active { display: block; }
+
+  .page-title {
+    text-align: center;
+    font-size: 17px;
+    color: var(--accent);
+    font-weight: 600;
+    margin-bottom: 16px;
+  }
+
+  .back-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .back-btn {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color .15s, color .15s;
+  }
+  .back-btn:hover { border-color: var(--accent); color: var(--text); }
+  .back-btn:active { transform: scale(.97); }
+
+  .form-field {
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-family: inherit;
+    margin-bottom: 8px;
+  }
+  .form-field:focus { outline: none; border-color: var(--accent); }
+
+  .form-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .form-btn {
+    background: var(--accent);
+    color: #000;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 13px;
+  }
+  .form-btn:disabled { opacity: .5; cursor: not-allowed; }
+  .form-btn.secondary {
+    background: var(--panel-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .form-btn:hover:not(:disabled) { opacity: .85; }
+
+  .quote {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 10px;
+    padding: 16px 20px;
+    font-size: 16px;
+    line-height: 1.6;
+    text-align: center;
+    color: var(--text);
+  }
+
+  .chat-form {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .chat-form input {
+    flex: 1;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+  .chat-form input:focus { outline: none; border-color: var(--accent); }
+  .chat-form button {
+    background: var(--accent);
+    color: #000;
+    border: none;
+    border-radius: 8px;
+    padding: 0 18px;
+    font-weight: 600;
+    cursor: pointer;
+  }
 </style>
+
 </head>
 <body>
 <div class="wrap">
@@ -270,30 +463,282 @@
     <p>Голосовой помощник по твоему торговому журналу · локально · 127.0.0.1</p>
   </header>
 
-  <div class="ptt-wrap">
-    <button id="ptt" class="ptt" title="Зажмите, чтобы говорить">🎙</button>
-    <div id="ptt-status" class="ptt-status">Зажмите кнопку и говорите</div>
-  </div>
+  <nav class="tabs">
+    <button type="button" class="tab active" data-tab="voice">🎙 Голос</button>
+    <button type="button" class="tab" data-tab="menu">☰ Меню</button>
+  </nav>
 
-  <div id="user-msg" class="user-msg">
-    <div class="label">Вы</div>
-    <div id="user-text"></div>
-  </div>
+  <section id="voice-panel">
+    <div class="ptt-wrap">
+      <button id="ptt" class="ptt" title="Зажмите, чтобы говорить">🎙</button>
+      <div id="ptt-status" class="ptt-status">Зажмите кнопку и говорите</div>
+    </div>
 
-  <div id="answer" class="answer"></div>
-  <div id="error" class="error" style="display:none"></div>
+    <div id="user-msg" class="user-msg">
+      <div class="label">Вы</div>
+      <div id="user-text"></div>
+    </div>
 
-  <div id="tools" class="tools"></div>
+    <div id="answer" class="answer"></div>
+    <div id="error" class="error" style="display:none"></div>
 
-  <p class="hint">
-    Или напишите фразу в поле ниже и нажмите Enter
-    <br>Примеры: «как дела с золотом сегодня» · «покажи статистику по стратегиям» · «что по новостям за сутки»
-  </p>
-  <div style="display:flex; gap:8px; margin-top:12px;">
-    <input id="text-input" type="text" placeholder="Введите сообщение для JARVIS…"
-           style="flex:1; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px;">
-    <button id="text-send" style="background:var(--accent); color:#000; border:none; border-radius:8px; padding:0 18px; font-weight:600; cursor:pointer;">→</button>
-  </div>
+    <div id="tools" class="tools"></div>
+
+    <p class="hint">
+      Или напишите фразу в поле ниже и нажмите Enter
+      <br>Примеры: «как дела с золотом сегодня» · «покажи статистику по стратегиям» · «что по новостям за сутки»
+    </p>
+    <div style="display:flex; gap:8px; margin-top:12px;">
+      <input id="text-input" type="text" placeholder="Введите сообщение для JARVIS…"
+             style="flex:1; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px;">
+      <button id="text-send" style="background:var(--accent); color:#000; border:none; border-radius:8px; padding:0 18px; font-weight:600; cursor:pointer;">→</button>
+    </div>
+  </section>
+
+  <section id="menu-panel" style="display:none">
+
+    <!-- ══ Главное меню ══ -->
+    <div id="screen-main" class="screen active">
+      <div class="page-title">Главное меню</div>
+      <div class="menu-grid">
+        <button type="button" class="menu-card" data-screen="jarvis">
+          <span class="mc-emoji">🤖</span><span class="mc-label">JARVIS</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="news">
+          <span class="mc-emoji">📰</span><span class="mc-label">AI News Analysis</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="ai-jarvis">
+          <span class="mc-emoji">💬</span><span class="mc-label">AI JARVIS</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="analysis">
+          <span class="mc-emoji">📈</span><span class="mc-label">Market Analysis</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="calendar">
+          <span class="mc-emoji">📅</span><span class="mc-label">Economic Calendar</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="similar">
+          <span class="mc-emoji">🧠</span><span class="mc-label">Похожие ситуации</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="portfolio">
+          <span class="mc-emoji">💼</span><span class="mc-label">Portfolio</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="trades">
+          <span class="mc-emoji">📈</span><span class="mc-label">Trades</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ══ 🤖 JARVIS ══ -->
+    <div id="screen-jarvis" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">🤖 JARVIS</div>
+      <div id="jarvis-quote" class="quote">Загрузка…</div>
+    </div>
+
+    <!-- ══ 📰 AI News Analysis ══ -->
+    <div id="screen-news" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">📰 AI News Analysis</div>
+      <div class="menu-grid">
+        <button type="button" class="menu-card" data-action="news" data-hours="24">
+          <span class="mc-emoji">🕐</span><span class="mc-label">24h</span>
+        </button>
+        <button type="button" class="menu-card" data-action="news" data-hours="120">
+          <span class="mc-emoji">📅</span><span class="mc-label">5d</span>
+        </button>
+        <button type="button" class="menu-card" data-action="news" data-hours="360">
+          <span class="mc-emoji">📅</span><span class="mc-label">15d</span>
+        </button>
+        <button type="button" class="menu-card" data-action="news" data-hours="720">
+          <span class="mc-emoji">📅</span><span class="mc-label">30d</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ══ 📰 News Result ══ -->
+    <div id="screen-news-result" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="news">⬅️ Back</button>
+      </div>
+      <div class="page-title">📰 AI News Analysis</div>
+      <div id="news-result-content"></div>
+    </div>
+
+    <!-- ══ 💬 AI JARVIS ═─> -->
+    <div id="screen-ai-jarvis" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">💬 AI JARVIS</div>
+      <div id="ai-jarvis-content"></div>
+    </div>
+
+    <!-- ══ 📈 Market Analysis ══ -->
+    <div id="screen-analysis" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">📈 Market Analysis</div>
+      <div id="analysis-content"></div>
+    </div>
+
+    <!-- ══ 📅 Economic Calendar ══ -->
+    <div id="screen-calendar" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">📅 Economic Calendar</div>
+      <div id="calendar-content"></div>
+    </div>
+
+    <!-- ══ 🧠 Похожие ситуации ══ -->
+    <div id="screen-similar" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">🧠 Похожие ситуации</div>
+      <div id="similar-content"></div>
+    </div>
+
+    <!-- ══ 💼 Portfolio ══ -->
+    <div id="screen-portfolio" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">💼 Portfolio</div>
+      <div class="menu-grid">
+        <button type="button" class="menu-card" data-screen="portfolio-deposit">
+          <span class="mc-emoji">💰</span><span class="mc-label">Пополнить</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="portfolio-withdraw">
+          <span class="mc-emoji">💸</span><span class="mc-label">Снять</span>
+        </button>
+        <button type="button" class="menu-card back-btn" data-back="main">
+          <span class="mc-emoji">❌</span><span class="mc-label">Cancel</span>
+        </button>
+      </div>
+      <div id="portfolio-content" class="answer"></div>
+    </div>
+
+    <!-- ══ 💰 Пополнить ══ -->
+    <div id="screen-portfolio-deposit" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="portfolio">⬅️ Back</button>
+      </div>
+      <div class="page-title">💰 Пополнить</div>
+      <p style="margin-bottom:8px">Введите сумму пополнения:</p>
+      <input id="deposit-amount" type="number" step="any" class="form-field" placeholder="Сумма в $">
+      <div class="form-actions">
+        <button type="button" class="form-btn" id="deposit-submit">Пополнить</button>
+        <button type="button" class="form-btn secondary" data-back="portfolio">❌ Cancel</button>
+      </div>
+      <div id="deposit-result" class="answer"></div>
+    </div>
+
+    <!-- ══ 💸 Снять ═─> -->
+    <div id="screen-portfolio-withdraw" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="portfolio">⬅️ Back</button>
+      </div>
+      <div class="page-title">💸 Снять</div>
+      <p style="margin-bottom:8px">Введите сумму снятия:</p>
+      <input id="withdraw-amount" type="number" step="any" class="form-field" placeholder="Сумма в $">
+      <div class="form-actions">
+        <button type="button" class="form-btn" id="withdraw-submit">Снять</button>
+        <button type="button" class="form-btn secondary" data-back="portfolio">❌ Cancel</button>
+      </div>
+      <div id="withdraw-result" class="answer"></div>
+    </div>
+
+    <!-- ══ 📈 Trades ══ -->
+    <div id="screen-trades" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">📈 Trades</div>
+      <div class="menu-grid">
+        <button type="button" class="menu-card" data-screen="trades-new">
+          <span class="mc-emoji">➕</span><span class="mc-label">New Trade</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="trades-history">
+          <span class="mc-emoji">📜</span><span class="mc-label">Trade History</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="trades-stats">
+          <span class="mc-emoji">📊</span><span class="mc-label">Statistics</span>
+        </button>
+        <button type="button" class="menu-card" data-screen="trades-screenshot">
+          <span class="mc-emoji">📷</span><span class="mc-label">Analyze Screenshot</span>
+        </button>
+      </div>
+      <div id="trades-content"></div>
+    </div>
+
+    <!-- ══ ➕ New Trade ══ -->
+    <div id="screen-trades-new" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
+      </div>
+      <div class="page-title">➕ New Trade</div>
+      <div id="new-trade-form">
+        <select id="new-trade-direction" class="form-field">
+          <option value="BUY">BUY</option>
+          <option value="SELL">SELL</option>
+        </select>
+        <input id="new-trade-entry" type="number" step="any" class="form-field" placeholder="Цена входа" required>
+        <input id="new-trade-sl" type="number" step="any" class="form-field" placeholder="Стоп-лосс (необязательно)">
+        <input id="new-trade-tp" type="number" step="any" class="form-field" placeholder="Тейк-профит (необязательно)">
+        <input id="new-trade-lot" type="number" step="any" class="form-field" placeholder="Лот (необязательно)">
+        <input id="new-trade-strategy" type="text" class="form-field" placeholder="Стратегия (необязательно)">
+        <div class="form-actions">
+          <button type="button" class="form-btn" id="new-trade-submit">Создать</button>
+          <button type="button" class="form-btn secondary" data-back="trades">❌ Cancel</button>
+        </div>
+      </div>
+      <div id="new-trade-result" class="answer"></div>
+    </div>
+
+    <!-- ══ 📜 Trade History ══ -->
+    <div id="screen-trades-history" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
+      </div>
+      <div class="page-title">📜 Trade History</div>
+      <div id="trade-history-content" class="answer">Загрузка…</div>
+    </div>
+
+    <!-- ══ 📊 Statistics ══ -->
+    <div id="screen-trades-stats" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
+      </div>
+      <div class="page-title">📊 Statistics</div>
+      <div id="trade-stats-content" class="answer">Загрузка…</div>
+    </div>
+
+    <!-- ══ 📷 Analyze Screenshot ══ -->
+    <div id="screen-trades-screenshot" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
+      </div>
+      <div class="page-title">📷 Analyze Screenshot</div>
+      <p style="margin-bottom:8px">Введите описание сделки или ситуации:</p>
+      <input id="screenshot-desc" type="text" class="form-field" placeholder="Например: пробой сопротивления 2450 с ретестом">
+      <div class="form-actions">
+        <button type="button" class="form-btn" id="screenshot-submit">Найти похожие</button>
+        <button type="button" class="form-btn secondary" data-back="trades">❌ Cancel</button>
+      </div>
+      <div id="screenshot-result" class="answer"></div>
+    </div>
+
+    <!-- ══ Общие элементы загрузки и ошибки ══ -->
+    <div id="menu-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю…</div>
+    <div id="menu-error" class="error" style="display:none"></div>
+  </section>
+
 
 </div>
 
@@ -521,6 +966,13 @@
   function renderMarkdown(src) {
     if (window.marked && typeof window.marked.parse === "function") {
       return window.marked.parse(src);
+    }
+    return null;
+  }
+  // markdown для меню-ответов: переносы строк важны (trade history, portfolio).
+  function renderMenuMarkdown(src) {
+    if (window.marked && typeof window.marked.parse === "function") {
+      return window.marked.parse(src, { breaks: true, gfm: true });
     }
     return null;
   }
@@ -944,6 +1396,10 @@
       body.innerHTML = '<span class="muted">' + (data.message || "Опишите ситуацию словами.") + "</span>";
       return;
     }
+    if (data.status === "ai_error") {
+      body.innerHTML = '<span class="muted">⚠️ ' + (data.message || "AI-сервис сейчас недоступен. Попробуйте позже.") + "</span>";
+      return;
+    }
     (data.situations || []).forEach(function (s) {
       var card = document.createElement("div");
       card.style.cssText = "border-bottom:1px solid var(--border); padding:8px 0;";
@@ -1056,6 +1512,646 @@
   }
   textSend.addEventListener("click", sendText);
   textInput.addEventListener("keydown", function (e) { if (e.key === "Enter") sendText(); });
+
+  // ---------------------------------------------------------------- Меню
+  // Кнопочный интерфейс без LLM: каждый клик — прямой fetch() к REST-эндпоинту.
+  // Ни один обработчик здесь не заходит в /api/voice.
+
+  var MENU_ASSET = "XAUUSD";
+
+  var tabButtons = document.querySelectorAll(".tab");
+  var voicePanel = document.getElementById("voice-panel");
+  var menuPanel = document.getElementById("menu-panel");
+  var menuLoading = document.getElementById("menu-loading");
+  var menuError = document.getElementById("menu-error");
+
+  // Контейнеры результатов на отдельных экранах (SPA-страницы)
+  var resultContainers = {
+    "jarvis":        document.getElementById("jarvis-quote"),
+    "ai-jarvis":     document.getElementById("ai-jarvis-content"),
+    "news-result":   document.getElementById("news-result-content"),
+    "analysis":      document.getElementById("analysis-content"),
+    "calendar":      document.getElementById("calendar-content"),
+    "similar":       document.getElementById("similar-content"),
+    "portfolio":     document.getElementById("portfolio-content"),
+    "deposit":       document.getElementById("deposit-result"),
+    "withdraw":      document.getElementById("withdraw-result"),
+    "trades":        document.getElementById("trades-content"),
+    "new-trade":     document.getElementById("new-trade-result"),
+    "trade-history": document.getElementById("trade-history-content"),
+    "trade-stats":   document.getElementById("trade-stats-content"),
+    "screenshot":    document.getElementById("screenshot-result")
+  };
+
+  // ------------------------------------------------------- Страницы меню
+  // SPA-навигация: каждая кнопка открывает отдельный экран (screen).
+  // Back возвращает на предыдущий экран. Результаты НЕ выводятся в
+  // главное меню — они появляются только на экранах-результатах.
+
+  var NAV_STACK = ["main"];
+  var SCREENS = {
+    "main":          document.getElementById("screen-main"),
+    "jarvis":        document.getElementById("screen-jarvis"),
+    "ai-jarvis":     document.getElementById("screen-ai-jarvis"),
+    "news":          document.getElementById("screen-news"),
+    "news-result":   document.getElementById("screen-news-result"),
+    "analysis":      document.getElementById("screen-analysis"),
+    "calendar":      document.getElementById("screen-calendar"),
+    "similar":       document.getElementById("screen-similar"),
+    "portfolio":     document.getElementById("screen-portfolio"),
+    "portfolio-deposit":  document.getElementById("screen-portfolio-deposit"),
+    "portfolio-withdraw": document.getElementById("screen-portfolio-withdraw"),
+    "trades":        document.getElementById("screen-trades"),
+    "trades-new":    document.getElementById("screen-trades-new"),
+    "trades-history":document.getElementById("screen-trades-history"),
+    "trades-stats":  document.getElementById("screen-trades-stats"),
+    "trades-screenshot": document.getElementById("screen-trades-screenshot")
+  };
+
+  function showScreen(id) {
+    for (var k in SCREENS) {
+      if (!SCREENS[k]) continue;
+      SCREENS[k].classList.toggle("active", k === id);
+    }
+    // Скрываем общие индикаторы загрузки/ошибки при смене экрана.
+    setMenuLoading(false);
+    setMenuError(null);
+  }
+
+  function navigate(id) {
+    if (NAV_STACK.length && NAV_STACK[NAV_STACK.length - 1] === id) return;
+    NAV_STACK.push(id);
+    showScreen(id);
+    // Автозагрузка данных для экранов-результатов
+    if (id === "analysis") { menuAnalysis(); }
+    else if (id === "calendar") { menuCalendar(); }
+    else if (id === "trades-stats") { menuStats(); }
+    else if (id === "trades-history") { menuTradeHistory(); }
+    else if (id === "portfolio") { menuPortfolio(); }
+    else if (id === "jarvis") { showJarvisQuote(); }
+    else if (id === "ai-jarvis") { menuAiJarvis(); }
+    else if (id === "trades") { menuTradesOverview(); }
+    else if (id === "similar") { initSimilarForm(); }
+  }
+
+  function goBack() {
+    if (NAV_STACK.length > 1) {
+      NAV_STACK.pop();
+      showScreen(NAV_STACK[NAV_STACK.length - 1]);
+    }
+  }
+
+  function switchTab(name) {
+    tabButtons.forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-tab") === name);
+    });
+    var isVoice = name === "voice";
+    voicePanel.style.display = isVoice ? "" : "none";
+    menuPanel.style.display = isVoice ? "none" : "";
+  }
+  tabButtons.forEach(function (b) {
+    b.addEventListener("click", function () { switchTab(b.getAttribute("data-tab")); });
+  });
+
+  function setMenuLoading(on) {
+    menuLoading.style.display = on ? "flex" : "none";
+  }
+  function setMenuError(msg) {
+    if (msg) { menuError.textContent = msg; menuError.style.display = "block"; }
+    else { menuError.style.display = "none"; }
+  }
+
+  function clearResultEl(el) {
+    if (!el) return;
+    el.style.display = "none";
+    el.innerHTML = "";
+  }
+  function showText(el, text) {
+    if (!el) return;
+    var md = renderMenuMarkdown(text);
+    if (md !== null) el.innerHTML = sanitizeHtml(md);
+    else el.textContent = text;
+    el.style.display = "block";
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+
+  // fetch → { ok, status, data }. Сеть отвечает JSON всегда (даже ошибки —
+  // FastAPI detail), но на случай пустого тела не роняемся.
+  function menuRequest(url, options) {
+    return fetch(url, options).then(function (r) {
+      return r.json().then(function (d) {
+        return { ok: r.ok, status: r.status, data: d };
+      }).catch(function () {
+        return { ok: r.ok, status: r.status, data: null };
+      });
+    });
+  }
+
+  // Общий прогон запроса: спиннер → запрос → рендер/ошибка в контейнер экрана.
+  function menuRun(containerKey, request, render) {
+    var el = resultContainers[containerKey];
+    if (!el) return;
+    clearResultEl(el);
+    setMenuLoading(true);
+    request().then(function (res) {
+      setMenuLoading(false);
+      if (!res.ok) {
+        setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
+        return;
+      }
+      try { render(res.data); }
+      catch (e) { setMenuError("Не удалось отобразить результат."); }
+    }).catch(function () {
+      setMenuLoading(false);
+      setMenuError("Не удалось связаться с сервером.");
+    });
+  }
+
+  // --- 🤖 JARVIS (цитата) ---
+  function showJarvisQuote() {
+    var el = resultContainers["jarvis"];
+    if (!el) return;
+    clearResultEl(el);
+    el.textContent = "JARVIS — голосовой AI-ассистент. Используйте 🎙 Голос или вкладку ☰ Меню для торговой аналитики.";
+    el.style.display = "block";
+  }
+
+  // --- 💬 AI JARVIS ---
+  function menuAiJarvis() {
+    var el = resultContainers["ai-jarvis"];
+    if (!el) return;
+    clearResultEl(el);
+    showText(el, "💬 **AI JARVIS**\n\nЭто интерактивный чат с моделью. Перейдите на вкладку **🎙 Голос** и задайте вопрос голосом или текстом — JARVIS подскажет по портфелю, новостям и сделкам.");
+  }
+
+  // --- 📈 Market Analysis (полный технический анализ как в Telegram-боте) ---
+  function menuAnalysis() {
+    menuRun("analysis", function () { return menuRequest("/api/market-analysis?asset=" + MENU_ASSET); }, function (d) {
+      var el = resultContainers["analysis"];
+      var a = d.analysis || {};
+      var s = "";
+      s += "══════════════════════════════════════════════════════════════\n\n";
+      s += "🔍 **Market Analysis**\n\n";
+      s += "══════════════════════════════════════════════════════════════\n\n";
+      s += "🎯 **Verdict**\n\n";
+      s += (a.verdict_label || "—") + " — " + (a.verdict_reason || "") + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "📈 **Market Structure**\n\n";
+      var tfs = ["Daily", "4H", "1H", "15M"];
+      tfs.forEach(function (tf) {
+        var label = (a.structures && a.structures[tf]) || "Range";
+        var ago = (a.recency && a.recency[tf]) || 0;
+        s += tf + ": " + label + " (structure shifted " + ago + " candles ago)\n\n";
+      });
+      s += "\nTimeframe Alignment: " + (a.alignment_text || "—") + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "📍 **Liquidity**\n";
+      s += "Buy Side Liquidity: " + (a.buy_liquidity || "—") + "\n\n";
+      s += "Sell Side Liquidity: " + (a.sell_liquidity || "—") + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "🏦 **Order Blocks**\n";
+      s += "Bullish Order Block: " + (a.bullish_ob || "—") + "\n";
+      s += "Bearish Order Block: " + (a.bearish_ob || "—") + "\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "⚡ **Fair Value Gap**\n";
+      s += "Bullish FVG: " + (a.bullish_fvg || "—") + "\n\n";
+      s += "Bearish FVG: " + (a.bearish_fvg || "—") + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "⭐ **Confluence**\n";
+      s += (a.confluence_text || "No significant confluence detected") + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "💰 **Premium / Discount**\n\n";
+      s += "Current Price: " + (a.premium_discount || "—") + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "📈 **Momentum**\n\n";
+      s += (a.momentum_label || "—") + "\n\n";
+      if (a.divergence_text) s += a.divergence_text + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "⚠ **News Risk**\n\n";
+      s += (a.news_risk || "—") + "\n\n";
+      s += "──────────────────────────────────────────────────────────────\n\n";
+      s += "🧠 **AI Technical Summary**\n\n";
+      s += (a.ai_summary || "—") + "\n\n";
+      showText(el, s);
+      // Показать график золота (PDF/PNG из generate_overview_chart)
+      if (d.chart_b64) {
+        var img = document.createElement("div");
+        img.style.cssText = "margin-top:14px; text-align:center;";
+        var im = document.createElement("img");
+        im.src = "data:image/png;base64," + d.chart_b64;
+        im.style.cssText = "width:70%; border-radius:8px; border:1px solid var(--border);";
+        im.alt = "📈 Market Analysis — " + (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " (Price: " + (a.price !== undefined ? a.price : "—") + ")";
+        img.appendChild(im);
+        el.appendChild(img);
+      }
+    });
+  }
+
+  // --- 📰 AI News Analysis (период) ---
+  function menuNews(hours) {
+    hours = hours || 24;
+    var label = (hours === 24 ? "24ч" : (hours === 120 ? "5д" : (hours === 360 ? "15д" : "30д")));
+    menuRun("news-result", function () { return menuRequest("/api/news/period?asset=" + MENU_ASSET + "&hours=" + hours); }, function (d) {
+      if (d.empty) { showText(resultContainers["news-result"], d.message || "Новостей за период нет."); return; }
+      var rep = d.report || {};
+      var s = "### 📰 Новости (" + label + ")\n\n";
+      s += "**Фон:** " + (rep.sentiment || "—") + "\n\n";
+      if (rep.main_reasons && rep.main_reasons.length) {
+        s += "**Основные причины:**\n";
+        rep.main_reasons.forEach(function (r) { s += "- " + r + "\n"; });
+        s += "\n";
+      }
+      if (rep.positive_factors && rep.positive_factors.length) {
+        s += "**Позитив:**\n";
+        rep.positive_factors.forEach(function (r) { s += "- " + r + "\n"; });
+        s += "\n";
+      }
+      if (rep.negative_factors && rep.negative_factors.length) {
+        s += "**Негатив:**\n";
+        rep.negative_factors.forEach(function (r) { s += "- " + r + "\n"; });
+        s += "\n";
+      }
+      if (rep.general_analysis) s += "**Анализ:** " + rep.general_analysis + "\n\n";
+      (d.selected_news || []).slice(0, 6).forEach(function (n) {
+        s += "- " + (n.title || "") + (n.source ? " · " + n.source : "") + "\n";
+      });
+      showText(resultContainers["news-result"], s);
+    });
+  }
+
+  // --- 💼 Portfolio статистика (формат как в Telegram-боте) ---
+  function menuPortfolio() {
+    menuRun("portfolio", function () { return menuRequest("/api/portfolio?asset=" + MENU_ASSET + "&days=30"); }, function (d) {
+      var p = d.portfolio || {}, b = d.balance || {}, m = d.mentor || {};
+      var s = "### 📊 Portfolio Statistics\n\n";
+      s += "💰 Balance: **" + money(b.current_balance) + "$**\n\n";
+      s += "━━━━━━━━━━━━━━\n";
+      s += "• Total Trades: **" + (p.total_trades || 0) + "**\n";
+      s += "• Win Rate: **" + pct(p.win_rate_pct, 1) + "**\n";
+      if (b.today_pnl !== undefined) s += "• Today's P&L: **" + (b.today_pnl >= 0 ? "+" : "") + money(b.today_pnl) + "$**\n";
+      if (b.week_pnl !== undefined) s += "• Weekly P&L: **" + (b.week_pnl >= 0 ? "+" : "") + money(b.week_pnl) + "$**\n";
+      if (p.best_hour_utc !== null && p.best_hour_utc !== undefined) s += "• Best Hour (UTC): **" + p.best_hour_utc + "**\n";
+      s += "━━━━━━━━━━━━━━\n\n";
+      if (m.message) {
+        s += "### 🤖 JARVIS Mentor\n";
+        s += m.message + "\n";
+      }
+      showText(resultContainers["portfolio"], s);
+    });
+  }
+
+  // --- 💼 Пополнить / Снять (балансовые транзакции через существующий движок) ---
+  function bindDepositWithdraw() {
+    var depBtn = document.getElementById("deposit-submit");
+    var depInput = document.getElementById("deposit-amount");
+    if (depBtn && depInput) depBtn.addEventListener("click", function () {
+      submitBalanceTx("DEPOSIT", depInput, "deposit");
+    });
+    var wdBtn = document.getElementById("withdraw-submit");
+    var wdInput = document.getElementById("withdraw-amount");
+    if (wdBtn && wdInput) wdBtn.addEventListener("click", function () {
+      submitBalanceTx("WITHDRAWAL", wdInput, "withdraw");
+    });
+  }
+  function submitBalanceTx(txType, input, containerKey) {
+    var el = resultContainers[containerKey];
+    if (!el) return;
+    var amount = parseFloat(input.value);
+    if (isNaN(amount) || amount <= 0) {
+      setMenuError("Введите корректную сумму больше 0.");
+      return;
+    }
+    clearResultEl(el);
+    setMenuLoading(true);
+    menuRequest("/api/portfolio/balance", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ asset: MENU_ASSET, tx_type: txType, amount: amount })
+    }).then(function (res) {
+      setMenuLoading(false);
+      if (!res.ok) {
+        setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
+        return;
+      }
+      showText(el, "✅ Операция выполнена.\n\nТекущий баланс: **" + money(res.data.current_balance) + "**");
+    }).catch(function () {
+      setMenuLoading(false);
+      setMenuError("Не удалось связаться с сервером.");
+    });
+  }
+
+  // --- 📈 Trades страница (открытые сделки) ---
+  function menuTradesOverview() {
+    var el = resultContainers["trades"];
+    if (!el) return;
+    clearResultEl(el);
+    menuRun("trades", function () { return menuRequest("/api/trades/open?asset=" + MENU_ASSET); }, function (d) {
+      if (!d.count || !d.trades || !d.trades.length) {
+        showText(el, "Открытых сделок по " + MENU_ASSET + " нет.");
+        return;
+      }
+      var s = "### 📈 Открытые сделки\n\n";
+      d.trades.forEach(function (t) {
+        var dir = (t.direction || "").toUpperCase();
+        s += "- **#" + t.id + "** " + dir + " · вход " + t.entry_price +
+             (t.strategy_tag ? " · " + t.strategy_tag : "") + "\n";
+      });
+      showText(el, s);
+    });
+  }
+
+  // --- 📜 Trade History (пагинация — как в Telegram-боте: Page N / M + Prev/Next) ---
+  function menuTradeHistory(page) {
+    page = page || 0;
+    var el = resultContainers["trade-history"];
+    menuRun("trade-history", function () { return menuRequest("/api/trades?asset=" + MENU_ASSET + "&page=" + page + "&limit=5"); }, function (d) {
+      if (!el) return;
+      var lines = ["📜 **Trade History**"];
+      if (!d.count || !d.trades || !d.trades.length) {
+        lines.push("");
+        lines.push("Сделок по " + MENU_ASSET + " пока нет.");
+        showText(el, lines.join("\n"));
+        return;
+      }
+      lines.push("");
+      lines.push("Всего сделок: " + d.count);
+      lines.push("");
+      (d.trades).forEach(function (t) {
+        var date_str = _fmtDate(t.closed_at || t.opened_at);
+        var lot_str = (t.lot_size !== null && t.lot_size !== undefined) ? String(t.lot_size) : "—";
+        if ((t.status || "OPEN") === "OPEN") {
+          lines.push("🟡 " + (t.direction || "") + " (OPEN)");
+          lines.push("Entry: " + t.entry_price + "  •  Exit: —  •  Lot: " + lot_str);
+          lines.push("P/L: —  •  " + date_str);
+          lines.push("");
+        } else {
+          var emoji, sign;
+          if (t.result_pct !== null && t.result_pct !== undefined && t.result_pct > 0) { emoji = "🟢"; sign = "+"; }
+          else { emoji = "🔴"; sign = ""; }
+          var pnl = "—";
+          if (t.result_pct !== null && t.result_pct !== undefined) {
+            pnl = sign + Number(t.result_pct).toFixed(2) + "%";
+            if (t.result_amount !== null && t.result_amount !== undefined) {
+              pnl += " (" + sign + Number(t.result_amount).toFixed(2) + ")";
+            }
+          }
+          lines.push(emoji + " " + (t.direction || ""));
+          lines.push("Entry: " + t.entry_price + "  •  Exit: " + (t.exit_price != null ? t.exit_price : "—") + "  •  Lot: " + lot_str);
+          lines.push("P/L: " + pnl + "  •  " + date_str);
+          lines.push("");
+        }
+      });
+      if (lines[lines.length - 1] === "") lines.pop();
+      lines.push("");
+      lines.push("Всего сделок: " + d.count);
+      showText(el, lines.join("\n"));
+      // Пагинация — как в Telegram-боте: Page N / M + Prev/Next
+      var info = document.createElement("div");
+      info.style.cssText = "margin-top:12px; text-align:center; color:var(--muted); font-size:13px;";
+      info.textContent = "Page " + ((d.page || 0) + 1) + " / " + (d.total_pages || 1);
+      el.appendChild(info);
+      var nav = document.createElement("div");
+      nav.style.cssText = "display:flex; justify-content:center; gap:8px; margin-top:8px;";
+      if (d.has_prev) {
+        var pb = document.createElement("button");
+        pb.type = "button";
+        pb.textContent = "⬅️ Prev";
+        pb.className = "back-btn";
+        pb.onclick = function () { menuTradeHistory((d.page || 0) - 1); };
+        nav.appendChild(pb);
+      }
+      if (d.has_next) {
+        var nb = document.createElement("button");
+        nb.type = "button";
+        nb.textContent = "Next ➡️";
+        nb.className = "back-btn";
+        nb.onclick = function () { menuTradeHistory((d.page || 0) + 1); };
+        nav.appendChild(nb);
+      }
+      el.appendChild(nav);
+    });
+  }
+  // Форматировать ISO-дату/время как DD.MM.YYYY (как в боте).
+  function _fmtDate(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "—";
+    var day = String(d.getDate()).padStart(2, "0");
+    var month = String(d.getMonth() + 1).padStart(2, "0");
+    var year = d.getFullYear();
+    return day + "." + month + "." + year;
+  }
+
+  // --- ➕ New Trade (открытие сделки) ---
+  function bindNewTrade() {
+    var btn = document.getElementById("new-trade-submit");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var el = resultContainers["new-trade"];
+      var direction = document.getElementById("new-trade-direction").value;
+      var entry = parseFloat(document.getElementById("new-trade-entry").value);
+      if (isNaN(entry) || entry <= 0) { setMenuError("Укажите корректную цену входа."); return; }
+      var body = {
+        asset: MENU_ASSET,
+        direction: direction,
+        entry_price: entry,
+        confirmed: true
+      };
+      var sl = document.getElementById("new-trade-sl").value;
+      var tp = document.getElementById("new-trade-tp").value;
+      var lot = document.getElementById("new-trade-lot").value;
+      var strategy = document.getElementById("new-trade-strategy").value;
+      if (sl) body.stop_loss = parseFloat(sl);
+      if (tp) body.take_profit = parseFloat(tp);
+      if (lot) body.lot_size = parseFloat(lot);
+      if (strategy) body.strategy_tag = strategy;
+      clearResultEl(el);
+      setMenuLoading(true);
+      menuRequest("/api/trades", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (res) {
+        setMenuLoading(false);
+        if (!res.ok) {
+          setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
+          return;
+        }
+        var t = res.data.trade || {};
+        var s = "### ✅ Сделка создана\n\n";
+        s += "**#" + t.id + "** " + (t.direction || "") + " " + (t.asset || "") + "\n\n";
+        s += "Вход: **" + t.entry_price + "**\n";
+        if (t.stop_loss) s += "Стоп: " + t.stop_loss + "\n";
+        if (t.take_profit) s += "Тейк: " + t.take_profit + "\n";
+        if (t.lot_size) s += "Лот: " + t.lot_size + "\n";
+        if (t.strategy_tag) s += "Стратегия: " + t.strategy_tag + "\n";
+        showText(el, s);
+      }).catch(function () {
+        setMenuLoading(false);
+        setMenuError("Не удалось связаться с сервером.");
+      });
+    });
+  }
+
+  // --- 📊 Statistics ---
+  function menuStats() {
+    menuRun("trade-stats", function () { return menuRequest("/api/trades/stats?asset=" + MENU_ASSET); }, function (d) {
+      var o = d.overall || {};
+      var s = "### 📊 Статистика сделок\n\n";
+      s += "| Показатель | Значение |\n|---|---|\n";
+      s += "| Всего сделок | " + (o.total_trades || 0) + " |\n";
+      s += "| Win-rate | " + pct(o.win_rate_pct, 1) + " |\n";
+      s += "| Чистый результат | " + pct(o.net_profit_pct) + " |\n";
+      s += "| Средний RR | " + (o.avg_rr === null || o.avg_rr === undefined ? "—" : o.avg_rr.toFixed(2)) + " |\n";
+      if (o.current_streak) s += "| Серия | " + o.current_streak + " |\n";
+      var dd = d.drawdown || {};
+      if (dd.max_drawdown_pct !== undefined) s += "| Max просадка | " + pct(dd.max_drawdown_pct) + " |\n";
+      var wr = (d.by_strategy && d.by_strategy.win_rate) || [];
+      if (wr.length) {
+        s += "\n**По стратегиям:**\n\n";
+        s += "| Стратегия | Сделок | Win-rate |\n|---|---|---|\n";
+        wr.forEach(function (r) {
+          s += "| " + (r.strategy_tag || "—") + " | " + (r.trades || 0) + " | " + pct(r.win_rate_pct, 1) + " |\n";
+        });
+      }
+      showText(resultContainers["trade-stats"], s);
+    });
+  }
+
+  // --- 🧠 Похожие ситуации ---
+  function initSimilarForm() {
+    var el = resultContainers["similar"];
+    if (!el) return;
+    clearResultEl(el);
+    var p = document.createElement("p");
+    p.style.marginBottom = "8px";
+    p.textContent = "Опишите словами текущую ситуацию на рынке:";
+    el.appendChild(p);
+    var ta = document.createElement("textarea");
+    ta.style.cssText = "width:100%; background:var(--panel-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px; resize:vertical; min-height:70px; font-family:inherit;";
+    ta.placeholder = "Например: золото пробило сопротивление 2450 и держится выше него…";
+    el.appendChild(ta);
+    var btn = document.createElement("button");
+    btn.textContent = "🔎 Найти похожие";
+    btn.style.cssText = "background:var(--accent); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; margin-top:8px;";
+    el.appendChild(btn);
+    el.style.display = "block";
+    ta.focus();
+
+    btn.addEventListener("click", function () {
+      var desc = ta.value.trim();
+      var q = "/api/similar-situations?asset=" + encodeURIComponent(MENU_ASSET) + "&description=" + encodeURIComponent(desc);
+      menuRun("similar", function () { return menuRequest(q); }, function (d) {
+        if (d.status === "need_description") { showText(el, d.message || "Опишите ситуацию словами."); return; }
+        if (d.status === "insufficient_history") {
+          showText(el, "Пока недостаточно истории: нужно минимум " + (d.min_required || 5) + " завершённых ситуаций, сейчас " + (d.count || 0) + ".");
+          return;
+        }
+        if (d.status === "ai_error") { setMenuError(d.message || "AI-сервис сейчас недоступен. Попробуйте позже."); return; }
+        if (d.status === "no_results") { showText(el, d.message || "Похожих ситуаций не найдено."); return; }
+        var s = "### 🧠 Похожие ситуации\n\n";
+        if (!d.situations || !d.situations.length) {
+          s += "Ничего не найдено.";
+        } else {
+          d.situations.forEach(function (sit, i) {
+            s += "**" + (i + 1) + ". " + (sit.date || "—") + "** " + (sit.direction || "") + "\n";
+            if (sit.outcome) s += "- Итог: " + sit.outcome + "\n";
+            if (sit.result_pct !== null && sit.result_pct !== undefined) s += "- Результат: " + pct(sit.result_pct) + "\n";
+            if (sit.similarity_reason) s += "- 💡 " + sit.similarity_reason + "\n";
+            if (sit.notes) s += "- 📌 " + sit.notes + "\n";
+            s += "\n";
+          });
+        }
+        showText(el, s);
+      });
+    });
+  }
+
+  // --- 📅 Economic Calendar ---
+  function menuCalendar() {
+    menuRun("calendar", function () { return menuRequest("/api/calendar/today"); }, function (d) {
+      var s = "### 📅 Экономический календарь\n\n";
+      s += "Таймзона: **" + (d.tz_label || "GMT") + "**\n\n";
+      if (!d.events || !d.events.length) {
+        s += "Событий на сегодня нет.";
+      } else {
+        s += "| Время | Валюта | Событие | Важность |\n|---|---|---|---|\n";
+        d.events.forEach(function (e) {
+          s += "| " + (e.time || "—") + " | " + (e.currency || "—") + " | " + (e.event || "—") + " | " + (e.importance || "—") + " |\n";
+        });
+        s += "\n**Влияние на золото:**\n";
+        d.events.forEach(function (e) {
+          if (e.impact) s += "- **" + (e.event || "") + "**: " + e.impact + "\n";
+        });
+      }
+      showText(resultContainers["calendar"], s);
+    });
+  }
+
+  // --- 📷 Analyze Screenshot (анализ через /api/similar-situations) ---
+  function bindScreenshot() {
+    var btn = document.getElementById("screenshot-submit");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var el = resultContainers["screenshot"];
+      var desc = document.getElementById("screenshot-desc").value.trim();
+      if (!desc) { setMenuError("Опишите сделку или ситуацию."); return; }
+      var q = "/api/similar-situations?asset=" + encodeURIComponent(MENU_ASSET) + "&description=" + encodeURIComponent(desc);
+      menuRun("screenshot", function () { return menuRequest(q); }, function (d) {
+        if (d.status === "need_description") { showText(el, d.message || "Опишите ситуацию словами."); return; }
+        if (d.status === "insufficient_history") {
+          showText(el, "Пока недостаточно истории: нужно минимум " + (d.min_required || 5) + " завершённых ситуаций, сейчас " + (d.count || 0) + ".");
+          return;
+        }
+        if (d.status === "ai_error") { setMenuError(d.message || "AI-сервис сейчас недоступен. Попробуйте позже."); return; }
+        if (d.status === "no_results") { showText(el, d.message || "Похожих ситуаций не найдено."); return; }
+        var s = "### 📷 Анализ скриншота — похожие ситуации\n\n";
+        if (!d.situations || !d.situations.length) {
+          s += "Ничего не найдено.";
+        } else {
+          d.situations.forEach(function (sit, i) {
+            s += "**" + (i + 1) + ". " + (sit.date || "—") + "** " + (sit.direction || "") + "\n";
+            if (sit.outcome) s += "- Итог: " + sit.outcome + "\n";
+            if (sit.result_pct !== null && sit.result_pct !== undefined) s += "- Результат: " + pct(sit.result_pct) + "\n";
+            if (sit.similarity_reason) s += "- 💡 " + sit.similarity_reason + "\n";
+            if (sit.notes) s += "- 📌 " + sit.notes + "\n";
+            s += "\n";
+          });
+        }
+        showText(el, s);
+      });
+    });
+  }
+
+  // ------------------------------------------------------- Навигация
+  // Делегируем клики по menu-panel:
+  //  - .menu-card с data-screen → открыть экран
+  //  - .menu-card/.back-btn с data-back → вернуться на экран
+  //  - .menu-card с data-action="news" и data-hours → запустить News Analysis
+  menuPanel.addEventListener("click", function (e) {
+    var card = e.target.closest("[data-screen]");
+    if (card && card.getAttribute("data-screen")) {
+      navigate(card.getAttribute("data-screen"));
+      return;
+    }
+    var back = e.target.closest("[data-back]");
+    if (back && back.getAttribute("data-back")) {
+      navigate(back.getAttribute("data-back"));
+      return;
+    }
+    var act = e.target.closest("[data-action]");
+    if (act && act.getAttribute("data-action") === "news") {
+      navigate("news-result");
+      menuNews(parseInt(act.getAttribute("data-hours"), 10) || 24);
+      return;
+    }
+  });
+
+  // Инициализация форм (однажды при старте)
+  bindDepositWithdraw();
+  bindNewTrade();
+  bindScreenshot();
 })();
 </script>
 </body>

@@ -11,19 +11,26 @@ REST-роутер локального сайта JARVIS.
 from __future__ import annotations
 
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api import service as api_service
 from app.api.schemas import (
     AssetReportResponse,
+    CalendarResponse,
     NewsPeriodResponse,
+    OpenTradesResponse,
     PortfolioResponse,
     SentimentResponse,
+    SimilarSituationsResponse,
+    TradeCloseRequest,
+    TradeCloseResponse,
     TradeCreateRequest,
     TradeCreateResponse,
+    TradeHistoryResponse,
     TradeStatsResponse,
     VoiceResponse,
 )
@@ -137,6 +144,133 @@ def create_trade(payload: TradeCreateRequest, db: Db = None):
         raise _not_found_ticker(exc)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# GET /api/calendar/today
+# ---------------------------------------------------------------------------
+
+
+@router.get("/calendar/today", response_model=CalendarResponse)
+async def calendar_today(
+    min_importance: str = Query("medium", pattern="^(medium|high)$"),
+):
+    """Экономический календарь на сегодня по таймзоне пользователя."""
+    try:
+        return await api_service.get_calendar_service(min_importance)
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades/open  +  POST /api/trades/{trade_id}/close
+# ---------------------------------------------------------------------------
+
+
+@router.get("/trades/open", response_model=OpenTradesResponse)
+def trades_open(asset: str = Query("XAUUSD"), db: Db = None):
+    """Открытые сделки по активу."""
+    try:
+        return api_service.get_open_trades_service(db, asset)
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
+
+
+@router.post("/trades/{trade_id}/close", response_model=TradeCloseResponse)
+def trades_close(trade_id: int, payload: TradeCloseRequest, db: Db = None):
+    """Закрыть открытую сделку. 404 — сделка не найдена или уже закрыта."""
+    try:
+        data = payload.model_dump()
+        return api_service.close_trade_service(
+            db,
+            trade_id,
+            data["exit_price"],
+            data.get("notes"),
+            data.get("result_amount"),
+            data.get("is_profit"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# POST /api/portfolio/balance  (пополнение/снятие через существующий движок)
+# ---------------------------------------------------------------------------
+
+
+class BalanceTxRequest(BaseModel):
+    asset: str = "XAUUSD"
+    tx_type: Literal["DEPOSIT", "WITHDRAWAL"]
+    amount: float
+
+
+class BalanceTxResponse(BaseModel):
+    status: Literal["ok"]
+    current_balance: float
+
+
+@router.post("/portfolio/balance", response_model=BalanceTxResponse)
+def portfolio_balance(payload: BalanceTxRequest, db: Db = None):
+    """Пополнить/снять баланс — тонкая обёртка portfolio_engine."""
+    try:
+        return api_service.record_balance_tx_service(
+            db, payload.asset, payload.tx_type, payload.amount
+        )
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades  (история сделок — тонкая обёртка)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/trades", response_model=TradeHistoryResponse)
+def trades_history(
+    asset: str = Query("XAUUSD"),
+    page: int = Query(0, ge=0),
+    limit: int = Query(5, ge=1, le=100),
+    db: Db = None,
+):
+    """Пагинированная история сделок — Trade History (page/limit)."""
+    try:
+        return api_service.get_trades_history_service(db, asset, page, limit)
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
+
+
+# ---------------------------------------------------------------------------
+# GET /api/market-analysis  (полный технический анализ + график)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/market-analysis")
+def market_analysis(asset: str = Query("XAUUSD")):
+    """Полный Market Analysis как в Telegram-боте + PNG-график (base64)."""
+    try:
+        return api_service.get_market_analysis_service(asset)
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
+
+
+# ---------------------------------------------------------------------------
+# GET /api/similar-situations
+# ---------------------------------------------------------------------------
+
+
+@router.get("/similar-situations", response_model=SimilarSituationsResponse)
+async def similar_situations(
+    asset: str = Query("XAUUSD"),
+    description: str = Query(""),
+    db: Db = None,
+):
+    """Поиск похожих ситуаций в истории (Market History по тексту)."""
+    try:
+        return await api_service.get_similar_situations_service(db, asset, description)
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
 
 
 # ---------------------------------------------------------------------------

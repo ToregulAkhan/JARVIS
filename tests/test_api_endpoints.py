@@ -435,3 +435,300 @@ def test_asset_report_cache_not_poisoned_by_error(monkeypatch):
     assert call_count == 2
     assert r2["cached"] is False
     assert r2["ticker"] == "XAUUSD"
+
+
+# ---------------------------------------------------------------------------
+# GET /api/calendar/today
+# ---------------------------------------------------------------------------
+
+
+def test_calendar_today_shape(monkeypatch, client):
+    async def fake_calendar(min_importance):
+        assert min_importance == "high"
+        return {
+            "tz_label": "GMT+5",
+            "events": [
+                {
+                    "time": "15:30",
+                    "currency": "USD",
+                    "event": "Non-Farm Payrolls",
+                    "importance": "High",
+                    "impact": "Рост доллара давит на золото.",
+                }
+            ],
+        }
+
+    from app.api import service as api_service
+    monkeypatch.setattr(api_service, "get_calendar_service", fake_calendar)
+
+    r = client.get("/api/calendar/today?min_importance=high")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["tz_label"] == "GMT+5"
+    assert body["events"][0]["currency"] == "USD"
+    assert body["events"][0]["importance"] == "High"
+    assert "золото" in body["events"][0]["impact"]
+
+
+def test_calendar_today_importance_pattern(client):
+    # Валидация query-параметра: только medium/high.
+    r = client.get("/api/calendar/today?min_importance=low")
+    assert r.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades/open
+# ---------------------------------------------------------------------------
+
+
+def test_trades_open_shape(monkeypatch, client):
+    def fake_open(db, asset):
+        return {
+            "count": 1,
+            "trades": [
+                {
+                    "id": 7,
+                    "asset": "XAUUSD",
+                    "direction": "BUY",
+                    "entry_price": 2500.0,
+                    "exit_price": None,
+                    "stop_loss": 2490.0,
+                    "take_profit": 2520.0,
+                    "opened_at": "2026-08-06T09:00:00",
+                    "closed_at": None,
+                    "result_pct": None,
+                    "result_amount": None,
+                    "is_profit": None,
+                    "lot_size": 0.1,
+                    "strategy_tag": "scalp",
+                    "notes": None,
+                    "reason": None,
+                    "status": "OPEN",
+                }
+            ],
+        }
+
+    from app.api import service as api_service
+    monkeypatch.setattr(api_service, "get_open_trades_service", fake_open)
+
+    r = client.get("/api/trades/open?asset=XAUUSD")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 1
+    assert body["trades"][0]["status"] == "OPEN"
+    assert body["trades"][0]["entry_price"] == 2500.0
+
+
+# ---------------------------------------------------------------------------
+# POST /api/trades/{trade_id}/close  (реальная БД, без AI)
+# ---------------------------------------------------------------------------
+
+
+def _open_trade(client, entry, direction="BUY"):
+    r = client.post(
+        "/api/trades",
+        json={
+            "asset": "XAUUSD",
+            "direction": direction,
+            "entry_price": entry,
+            "stop_loss": 2490.0,
+            "take_profit": 2520.0,
+            "lot_size": 0.1,
+            "strategy_tag": "scalp",
+            "confirmed": True,
+        },
+    )
+    assert r.status_code == 200
+    return r.json()["trade"]["id"]
+
+
+def test_trades_close_computes_result_pct(client, db_session):
+    trade_id = _open_trade(client, 2500.0, direction="BUY")
+
+    r = client.post(f"/api/trades/{trade_id}/close", json={"exit_price": 2550.0})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "closed"
+    assert body["trade"]["status"] == "CLOSED"
+    # (2550 - 2500) / 2500 * 100
+    assert body["trade"]["result_pct"] == 2.0
+
+    # В БД сделка действительно закрыта.
+    from app.journal_engine import get_recent_trades
+    trade = get_recent_trades(db_session, limit=1)[0]
+    assert trade.status == "CLOSED"
+    assert trade.result_pct == 2.0
+
+
+def test_trades_close_sell_direction_sign(client, db_session):
+    trade_id = _open_trade(client, 2500.0, direction="SELL")
+
+    r = client.post(f"/api/trades/{trade_id}/close", json={"exit_price": 2450.0})
+    assert r.status_code == 200
+    body = r.json()
+    # SELL: (2500 - 2450) / 2500 * 100 = +2.0 — закрытие в прибыль.
+    assert body["trade"]["result_pct"] == 2.0
+
+
+def test_trades_close_not_found_404(client):
+    r = client.post("/api/trades/9999/close", json={"exit_price": 2550.0})
+    assert r.status_code == 404
+    assert "не найдена" in r.json()["detail"].lower()
+
+
+def test_trades_close_already_closed_404(client):
+    trade_id = _open_trade(client, 2500.0)
+    client.post(f"/api/trades/{trade_id}/close", json={"exit_price": 2550.0})
+
+    # Повторное закрытие той же сделки — 404.
+    r = client.post(f"/api/trades/{trade_id}/close", json={"exit_price": 2560.0})
+    assert r.status_code == 404
+
+
+def test_trades_close_notes_and_amount(client, db_session):
+    trade_id = _open_trade(client, 2500.0)
+
+    r = client.post(
+        f"/api/trades/{trade_id}/close",
+        json={"exit_price": 2550.0, "notes": "Пробой вверх", "result_amount": 50.0},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["trade"]["notes"] == "Пробой вверх"
+    assert body["trade"]["result_amount"] == 50.0
+
+
+def test_trades_close_exit_price_zero_422(client):
+    trade_id = _open_trade(client, 2500.0)
+    r = client.post(f"/api/trades/{trade_id}/close", json={"exit_price": 0})
+    assert r.status_code == 422
+
+
+def test_trades_close_exit_price_negative_422(client):
+    trade_id = _open_trade(client, 2500.0)
+    r = client.post(f"/api/trades/{trade_id}/close", json={"exit_price": -100})
+    assert r.status_code == 422
+
+
+def test_trades_close_exit_price_non_numeric_422(client):
+    trade_id = _open_trade(client, 2500.0)
+    r = client.post(f"/api/trades/{trade_id}/close", json={"exit_price": "abc"})
+    assert r.status_code == 422
+
+
+def test_trades_close_exit_price_required_422(client):
+    # Поле exit_price обязательное — без него 422.
+    trade_id = _open_trade(client, 2500.0)
+    r = client.post(f"/api/trades/{trade_id}/close", json={"notes": "без цены"})
+    assert r.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# GET /api/similar-situations
+# ---------------------------------------------------------------------------
+
+
+def test_similar_situations_shape(monkeypatch, client):
+    async def fake_similar(db, asset, description):
+        return {
+            "status": "ok",
+            "count": 1,
+            "min_required": 5,
+            "situations": [
+                {
+                    "date": "2026-07-01",
+                    "direction": "BUY",
+                    "outcome": "Прибыль",
+                    "result_pct": 1.2,
+                    "is_profit": True,
+                    "was_correct": True,
+                    "notes": "Пробой сопротивления",
+                    "summary": "Импульс после консолидации",
+                    "similarity_reason": "Похожая консолидация",
+                    "has_screenshot": False,
+                }
+            ],
+        }
+
+    from app.api import service as api_service
+    monkeypatch.setattr(api_service, "get_similar_situations_service", fake_similar)
+
+    r = client.get("/api/similar-situations?asset=XAUUSD&description=пробой")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["count"] == 1
+    assert body["situations"][0]["direction"] == "BUY"
+
+
+def test_similar_situations_need_description(monkeypatch, client):
+    async def fake_similar(db, asset, description):
+        return {"status": "need_description", "message": "Опишите ситуацию словами."}
+
+    from app.api import service as api_service
+    monkeypatch.setattr(api_service, "get_similar_situations_service", fake_similar)
+
+    r = client.get("/api/similar-situations")
+    assert r.status_code == 200
+    assert r.json()["status"] == "need_description"
+
+
+def test_similar_situations_ai_error_when_ai_down(monkeypatch, db_session):
+    """OpenRouter 402/429: описание дано, но AI вернул None (quota/сеть).
+
+    Раньше это превращалось в need_description — «опишите ситуацию», хотя
+    пользователь её уже описал. Теперь — честный ai_error.
+    """
+    import asyncio
+
+    import app.api.service as svc
+
+    monkeypatch.setattr(svc, "extract_pattern_signature", lambda payload: None)
+
+    resp = asyncio.run(
+        svc.get_similar_situations_service(
+            db_session, asset="XAUUSD", description="золото пробило сопротивление 2450"
+        )
+    )
+    assert resp["status"] == "ai_error"
+    assert "OpenRouter" in resp["message"]
+
+    # Без описания и без сохранённого анализа — по-прежнему need_description.
+    resp2 = asyncio.run(
+        svc.get_similar_situations_service(db_session, asset="XAUUSD", description="")
+    )
+    assert resp2["status"] == "need_description"
+
+
+def test_similar_situations_ai_error_route(monkeypatch, client):
+    """ai_error проходит через роут и схему без искажения."""
+
+    async def fake_similar(db, asset, description):
+        return {"status": "ai_error", "message": "AI-сервис сейчас недоступен."}
+
+    from app.api import service as api_service
+    monkeypatch.setattr(api_service, "get_similar_situations_service", fake_similar)
+
+    r = client.get("/api/similar-situations?asset=XAUUSD&description=пробой")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ai_error"
+    assert "AI-сервис" in body["message"]
+
+
+def test_similar_situations_insufficient_history_route(monkeypatch, client):
+    async def fake_similar(db, asset, description):
+        return {
+            "status": "insufficient_history",
+            "count": 2,
+            "min_required": 5,
+            "message": "Пока недостаточно данных в истории.",
+        }
+
+    from app.api import service as api_service
+    monkeypatch.setattr(api_service, "get_similar_situations_service", fake_similar)
+
+    r = client.get("/api/similar-situations?asset=XAUUSD&description=пробой")
+    assert r.status_code == 200
+    assert r.json()["status"] == "insufficient_history"
+    assert r.json()["count"] == 2

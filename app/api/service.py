@@ -27,12 +27,15 @@ from app.async_helpers import (
 )
 from app.ai_analyzer import extract_pattern_signature, rank_similar_market_situations
 from app.assets import get_asset, normalize_ticker
+from app.calendar_engine import explain_gold_impact, get_today_events
 from app.config import settings
 from app.bot.formatters import _similarity_outcome_label
 from app.journal_engine import (
+    close_trade,
     compute_trade_stats,
     get_avg_rr_by_strategy,
     get_max_drawdown_by_balance,
+    get_open_trades,
     get_win_rate_by_strategy,
     log_trade,
 )
@@ -43,9 +46,14 @@ from app.market_history_engine import (
     insufficient_history_message,
     merge_ranked_candidates,
 )
+from app.market_analysis import build_market_analysis
 from app.market_overview import generate_overview_chart
-from app.models import ScreenshotAnalysis
+from app.models import ScreenshotAnalysis, Trade
 from app.sentiment_engine import get_sentiment_summary
+from app.portfolio_engine import (
+    get_balance_stats,
+    record_balance_transaction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -370,6 +378,18 @@ async def get_similar_situations_service(
     else:
         signature = _latest_analysis_signature(db, ticker)
     if signature is None or not signature.get("summary"):
+        # Пользователь дал описание, но AI не смог его разобрать (402/429 —
+        # баланс OpenRouter, сеть, квота; _call_completion возвращает None).
+        # Это НЕ "пустое описание": показываем внятную ошибку, а не просьбу
+        # описать заново, которая выглядит как «результат: ничего не найдено».
+        if description and description.strip():
+            return {
+                "status": "ai_error",
+                "message": (
+                    "AI-сервис сейчас недоступен: не удалось разобрать описание "
+                    "ситуации. Проверьте баланс OpenRouter и попробуйте ещё раз."
+                ),
+            }
         return {
             "status": "need_description",
             "message": (
@@ -404,6 +424,9 @@ async def get_similar_situations_service(
     # некоторые кандидаты могут иметь пересекающиеся паттерн-теги, которые
     # ранкер пропустил из-за строгой инструкции "return empty if none similar".
     # Fallback сортирует кандидатов по числу совпадающих тегов.
+    # Важно: ranked is None (AI недоступен, _call_completion вернул None) —
+    # это не то же самое, что ranked == [] (AI честно не нашёл похожих).
+    ai_rank_failed = ranked is None
     if not ranked:
         query_tags = set(signature.get("tags", []) or [])
         if query_tags:
@@ -416,6 +439,14 @@ async def get_similar_situations_service(
         else:
             scored = []
         if not scored:
+            if ai_rank_failed:
+                return {
+                    "status": "ai_error",
+                    "message": (
+                        "AI-сервис сейчас недоступен: не удалось сравнить "
+                        "текущую ситуацию с историей. Попробуйте позже."
+                    ),
+                }
             return {
                 "status": "no_results",
                 "count": 0,
@@ -454,4 +485,161 @@ async def get_similar_situations_service(
         "count": len(situations),
         "min_required": MIN_SIMILAR_SITUATIONS,
         "situations": situations,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /api/calendar/today
+# ---------------------------------------------------------------------------
+
+
+async def get_calendar_service(min_importance: str = "medium") -> dict:
+    """Экономический календарь на сегодня — та же логика, что в Telegram.
+
+    get_today_events блокирующий (сеть: ForexFactory) — оборачиваем через
+    run_blocking, как остальные сетевые сервисы. К каждому событию добавляем
+    краткое влияние на золото (explain_gold_impact) и подпись таймзоны.
+    """
+    offset_hours = settings.USER_TIMEZONE_OFFSET_HOURS
+    events = await run_blocking(
+        get_today_events,
+        min_importance=min_importance,
+        offset_hours=offset_hours,
+    )
+    decorated = []
+    for event in events:
+        decorated.append(
+            {
+                "time": event["time"],
+                "currency": event["currency"],
+                "event": event["event"],
+                "importance": event["importance"],
+                "impact": explain_gold_impact(event["event"], event["currency"]),
+            }
+        )
+    return {
+        "tz_label": f"GMT{offset_hours:+d}",
+        "events": decorated,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades/open  +  POST /api/trades/{trade_id}/close
+# ---------------------------------------------------------------------------
+
+
+def get_open_trades_service(db: Session, asset: str = "XAUUSD") -> dict:
+    """Открытые сделки — get_open_trades + та же сериализация, что у журнала."""
+    ticker = require_asset(asset)
+    trades = get_open_trades(db, ticker)
+    return {
+        "count": len(trades),
+        "trades": [_serialize_trade(t) for t in trades],
+    }
+
+
+def close_trade_service(
+    db: Session,
+    trade_id: int,
+    exit_price: float,
+    notes: str | None = None,
+    result_amount: float | None = None,
+    is_profit: bool | None = None,
+) -> dict:
+    """Закрыть сделку. None из движка -> ValueError (роут мапит в 404)."""
+    trade = close_trade(
+        db,
+        trade_id=trade_id,
+        exit_price=exit_price,
+        notes=notes,
+        result_amount=result_amount,
+        is_profit=is_profit,
+    )
+    if trade is None:
+        raise ValueError("Сделка не найдена или уже закрыта")
+    return {"status": "closed", "trade": _serialize_trade(trade)}
+
+
+# ---------------------------------------------------------------------------
+# POST /api/portfolio/balance  (пополнение/снятие — тонкая обёртка движка)
+# ---------------------------------------------------------------------------
+
+
+def record_balance_tx_service(
+    db: Session,
+    asset: str,
+    tx_type: str,
+    amount: float,
+) -> dict:
+    """Пополнить/снять баланс. Та же функция, что у Portfolio в Telegram-боте
+    (portfolio_engine.record_balance_transaction). Никакой новой бизнес-логики."""
+    ticker = require_asset(asset)
+    record_balance_transaction(db, ticker, tx_type, float(amount))
+    balance = get_balance_stats(db, ticker)
+    return {"status": "ok", "current_balance": balance["current_balance"]}
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades  (история сделок — тонкая обёртка)
+# ---------------------------------------------------------------------------
+
+
+# Размер страницы Trade History — зеркалирует TRADE_HISTORY_PAGE_SIZE = 5
+# из Telegram-бота (app/bot/bot.py).
+TRADE_HISTORY_PAGE_SIZE = 5
+
+
+def get_trades_history_service(
+    db: Session, asset: str = "XAUUSD", page: int = 0, limit: int = TRADE_HISTORY_PAGE_SIZE
+) -> dict:
+    """Пагинированная история сделок — та же логика, что show_trade_history_handler.
+
+    page — 0-based номер страницы; limit = TRADE_HISTORY_PAGE_SIZE (=5, как в боте).
+    """
+    ticker = require_asset(asset)
+    base_query = (
+        db.query(Trade)
+        .filter(Trade.asset == ticker)
+        .order_by(Trade.opened_at.desc())
+    )
+    total = base_query.count()
+    trades = (
+        base_query
+        .offset(page * limit)
+        .limit(limit)
+        .all()
+    )
+    total_pages = max(1, -(-total // limit)) if limit > 0 else 1
+    return {
+        "count": total,
+        "page": page,
+        "limit": limit,
+        "total_pages": total_pages,
+        "has_prev": page > 0,
+        "has_next": (page + 1) * limit < total,
+        "trades": [_serialize_trade(t) for t in trades],
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /api/market-analysis  (полный технический анализ + график)
+# ---------------------------------------------------------------------------
+
+
+def get_market_analysis_service(asset: str = "XAUUSD") -> dict:
+    """Полный Market Analysis как в Telegram-боте + PNG-график.
+
+    Тонкая обёртка над существующими функциями движка:
+    build_market_analysis() + generate_overview_chart(). Никакой новой логики.
+    """
+    ticker = require_asset(asset)
+    analysis = build_market_analysis()
+    chart_bytes = generate_overview_chart(ticker)
+
+    import base64
+    chart_b64 = base64.b64encode(chart_bytes).decode("ascii")
+    return {
+        "analysis": analysis,
+        "chart_b64": chart_b64,
+        "ticker": ticker,
     }

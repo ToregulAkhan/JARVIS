@@ -12,7 +12,7 @@ PeriodReport), чтобы не дублировать валидацию.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -202,6 +202,100 @@ class SentimentResponse(BaseModel):
     bearish_pct: float
     neutral_pct: float
     based_on_signals: int
+
+
+# ---------------------------------------------------------------------------
+# GET /api/calendar/today
+# ---------------------------------------------------------------------------
+
+
+class CalendarEvent(BaseModel):
+    """One row of calendar_engine.get_today_events + gold impact."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    time: str
+    currency: str
+    event: str
+    importance: str
+    impact: Optional[str] = None
+
+
+class CalendarResponse(BaseModel):
+    """Return of api_service.get_calendar_service."""
+
+    tz_label: str
+    events: list[CalendarEvent]
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades/open  +  POST /api/trades/{trade_id}/close
+# ---------------------------------------------------------------------------
+
+
+class OpenTradesResponse(BaseModel):
+    """Return of api_service.get_open_trades_service."""
+
+    count: int
+    trades: list[TradeOut]
+
+
+class TradeHistoryResponse(BaseModel):
+    """Return of api_service.get_trades_history_service (пагинированная история).
+
+    Зеркалирует логику show_trade_history_handler из Telegram-бота:
+    TRADE_HISTORY_PAGE_SIZE = 5, page * limit offset, has_prev/has_next.
+    """
+
+    count: int                       # total trades
+    page: int = 0                    # 0-based current page
+    limit: int = 5                   # page size (TRADE_HISTORY_PAGE_SIZE)
+    total_pages: int = 1
+    has_prev: bool = False
+    has_next: bool = False
+    trades: list[TradeOut]
+
+
+class TradeCloseRequest(BaseModel):
+    """Тело запроса на закрытие сделки.
+
+    exit_price обязан быть строго положительным: 0 и отрицательные цены —
+    это валидационная ошибка (422), а не попытка закрыть сделку по мусорной
+    цене (иначе result_pct посчитается от бессмысленного значения).
+    """
+
+    exit_price: float = Field(gt=0)
+    notes: Optional[str] = None
+    result_amount: Optional[float] = None
+    is_profit: Optional[bool] = None
+
+
+class TradeCloseResponse(BaseModel):
+    """Return of api_service.close_trade_service."""
+
+    status: Literal["closed"]
+    trade: TradeOut
+
+
+# ---------------------------------------------------------------------------
+# GET /api/similar-situations
+# ---------------------------------------------------------------------------
+
+
+class SimilarSituationsResponse(BaseModel):
+    """Return of api_service.get_similar_situations_service (5 статусов).
+
+    `ai_error` — OpenRouter/LLM недоступен (402/429/сеть): это не «ничего не
+    найдено», а временная недоступность сервиса.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: Literal["need_description", "insufficient_history", "no_results", "ai_error", "ok"]
+    message: Optional[str] = None
+    count: Optional[int] = None
+    min_required: Optional[int] = None
+    situations: Optional[list[dict[str, Any]]] = None
 
 
 # ---------------------------------------------------------------------------
