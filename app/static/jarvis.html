@@ -166,6 +166,12 @@
   .pill.buy { background: rgba(63,185,80,.15); color: var(--green); }
   .pill.sell { background: rgba(248,81,73,.15); color: var(--red); }
   .pill.hold { background: rgba(139,148,158,.15); color: var(--muted); }
+  /* Severity новостей (CRITICAL/HIGH/MEDIUM/LOW) — цвета по аналогии с
+     🔴/🟠/🟡 из Telegram-версии (_PRIORITY_LABEL в app/bot/formatters.py). */
+  .pill.critical { background: rgba(248,81,73,.15); color: var(--red); }
+  .pill.high     { background: rgba(219,109,40,.15); color: #db6d28; }
+  .pill.medium   { background: rgba(210,153,34,.15); color: #d29922; }
+  .pill.low      { background: rgba(139,148,158,.15); color: var(--muted); }
 
   ul.dots { margin: 0; padding-left: 18px; }
   ul.dots li { margin-bottom: 4px; }
@@ -287,31 +293,54 @@
     border-color: var(--accent);
   }
 
+  /* Главное меню: крупные тайлы с цветной иконкой + заголовок + подзаголовок.
+     Подменю (сетки с .menu-grid--compact) используют те же карточки компактнее. */
   .menu-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-bottom: 16px;
+    gap: 12px;
+    margin-bottom: 18px;
   }
   .menu-card {
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    gap: 8px;
-    padding: 8px 12px;
+    gap: 12px;
+    padding: 14px 14px;
+    min-height: 66px;
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 12px;
     color: var(--text);
     font-family: inherit;
+    text-align: left;
     cursor: pointer;
-    transition: transform .1s, border-color .15s, background .15s;
-    min-height: 40px;
+    transition: border-color .15s, background .15s, transform .1s;
   }
   .menu-card:hover { border-color: var(--accent); background: var(--panel-2); }
-  .menu-card:active { transform: scale(.97); }
-  .menu-card .mc-emoji { font-size: 16px; line-height: 1; flex-shrink: 0; }
-  .menu-card .mc-label { font-size: 12px; font-weight: 600; text-align: left; line-height: 1.2; }
+  .menu-card:active { transform: scale(.985); }
+  .mc-icon {
+    flex-shrink: 0;
+    width: 38px; height: 38px;
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; line-height: 1;
+    background: rgba(240,185,11,.12);
+    border: 1px solid rgba(240,185,11,.25);
+  }
+  .mc-icon.gold   { background: rgba(240,185,11,.12); border-color: rgba(240,185,11,.28); }
+  .mc-icon.green  { background: rgba(63,185,80,.12);  border-color: rgba(63,185,80,.28); }
+  .mc-icon.blue   { background: rgba(88,166,255,.12); border-color: rgba(88,166,255,.28); }
+  .mc-icon.red    { background: rgba(248,81,73,.12);  border-color: rgba(248,81,73,.28); }
+  .mc-icon.purple { background: rgba(188,140,255,.12); border-color: rgba(188,140,255,.28); }
+  .mc-icon.muted { background: rgba(139,148,158,.12); border-color: rgba(139,148,158,.28); }
+  .mc-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .mc-title { font-size: 14px; font-weight: 600; line-height: 1.25; }
+  .mc-sub { font-size: 11px; color: var(--muted); line-height: 1.3; }
+  /* Компактные подменю (24h/5d/15d/30d, Пополнить/Снять, действия Trades) */
+  .menu-grid--compact { gap: 8px; }
+  .menu-grid--compact .menu-card { min-height: 50px; padding: 9px 12px; gap: 10px; }
+  .menu-grid--compact .mc-icon { width: 30px; height: 30px; font-size: 15px; border-radius: 8px; }
+  .menu-grid--compact .mc-sub { display: none; }
 
   .menu-loading {
     display: flex;
@@ -345,7 +374,257 @@
 
   @media (max-width: 480px) {
     .menu-grid { grid-template-columns: 1fr; }
+    .factors-grid { grid-template-columns: 1fr; }
+    .tf-grid { grid-template-columns: 1fr; }
+    .stat-grid { grid-template-columns: 1fr 1fr; }
+    .trade-card { flex-direction: column; gap: 8px; }
+    .trade-card .tc-pnl { align-items: flex-start; min-width: 0; text-align: left; }
   }
+
+  /* ══ Компоненты результата «Меню» (карточки вместо markdown-текста) ══ */
+  .result-wrap { display: flex; flex-direction: column; gap: 14px; }
+  .panel-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .sb-title {
+    font-size: 11px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .5px;
+    color: var(--muted); margin-bottom: 8px;
+  }
+  .sb-text { font-size: 13.5px; line-height: 1.5; color: var(--text); white-space: pre-line; word-break: break-word; }
+
+  /* Meta-чипы (период / новостей / время) */
+  .meta-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 5px 11px;
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .chip b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* Sentiment banner — крупный блок настроения рынка */
+  .sentiment-banner {
+    display: flex; align-items: center; gap: 14px;
+    border-radius: 12px;
+    padding: 16px 18px;
+    border: 1px solid;
+  }
+  .sentiment-banner .s-icon { font-size: 28px; line-height: 1; }
+  .sentiment-banner .s-title { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; opacity: .8; }
+  .sentiment-banner .s-text { font-size: 19px; font-weight: 700; line-height: 1.2; }
+  .sentiment-banner.bullish { background: rgba(63,185,80,.12); border-color: rgba(63,185,80,.4); color: var(--green); }
+  .sentiment-banner.bearish { background: rgba(248,81,73,.12); border-color: rgba(248,81,73,.4); color: var(--red); }
+  .sentiment-banner.neutral { background: rgba(139,148,158,.1); border-color: rgba(139,148,158,.35); color: var(--muted); }
+
+  /* Факторы — блоки с цветной левой полосой */
+  .factors-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .factor-block {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--blue);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .factor-block.green { border-left-color: var(--green); }
+  .factor-block.red { border-left-color: var(--red); }
+  .factor-block h4 {
+    font-size: 12px; font-weight: 600; margin-bottom: 8px;
+    text-transform: uppercase; letter-spacing: .4px;
+    color: var(--muted);
+  }
+  .factor-block li { font-size: 13px; margin-bottom: 5px; line-height: 1.45; }
+
+  /* Общий анализ — выделенная цитата */
+  .analysis-quote {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--text);
+  }
+
+  /* Market Analysis: секции */
+  .section-block {
+    display: flex; gap: 12px; align-items: flex-start;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .section-block .sb-icon { font-size: 17px; line-height: 1.3; flex-shrink: 0; }
+  .section-block .sb-body { flex: 1; min-width: 0; }
+  .section-block .sb-title { margin-bottom: 3px; }
+
+  .verdict-banner {
+    border-radius: 12px;
+    padding: 14px 16px;
+    border: 1px solid;
+  }
+  .verdict-banner .vb-title { font-size: 17px; font-weight: 700; }
+  .verdict-banner .vb-reason { font-size: 13px; margin-top: 4px; color: var(--text); opacity: .9; line-height: 1.45; }
+  .verdict-banner.good { background: rgba(63,185,80,.12); border-color: rgba(63,185,80,.45); }
+  .verdict-banner.good .vb-title { color: var(--green); }
+  .verdict-banner.warn { background: rgba(210,153,34,.12); border-color: rgba(210,153,34,.45); }
+  .verdict-banner.warn .vb-title { color: #d29922; }
+
+  .tf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tf-tile {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px;
+  }
+  .tf-tile .tf-name { font-size: 11px; font-weight: 700; color: var(--muted); min-width: 28px; }
+  .tf-tile .tf-structure {
+    font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
+    background: rgba(139,148,158,.12); color: var(--muted);
+  }
+  .tf-tile .tf-structure.bull { background: rgba(63,185,80,.15); color: var(--green); }
+  .tf-tile .tf-structure.bear { background: rgba(248,81,73,.15); color: var(--red); }
+  .tf-tile .tf-ago { font-size: 11px; color: var(--muted); margin-left: auto; white-space: nowrap; }
+
+  /* Stat-плитки (Portfolio / Statistics) */
+  .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .stat-tile {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .stat-tile .st-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: 6px; }
+  .stat-tile .st-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .stat-tile .st-value.pos { color: var(--green); }
+  .stat-tile .st-value.neg { color: var(--red); }
+  .stat-tile .st-value.muted { color: var(--muted); }
+
+  /* Таблица со стилизованными строками */
+  .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .data-table th {
+    text-align: left; padding: 7px 10px;
+    color: var(--muted); font-weight: 500; font-size: 11px;
+    text-transform: uppercase; letter-spacing: .4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .data-table tbody tr:nth-child(even) { background: rgba(255,255,255,.02); }
+  .data-table tbody tr:hover { background: rgba(88,166,255,.06); }
+  .data-table tr:last-child td { border-bottom: none; }
+
+  /* Карточка сделки (Trade History) */
+  .trade-card {
+    position: relative;
+    display: flex; gap: 12px; align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px 12px 18px;
+    overflow: hidden;
+  }
+  .trade-card::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+    background: var(--muted);
+  }
+  .trade-card.win::before { background: var(--green); }
+  .trade-card.loss::before { background: var(--red); }
+  .trade-card.open::before { background: #d29922; }
+  .trade-card .tc-main { flex: 1; min-width: 0; }
+  .trade-card .tc-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .trade-card .tc-dir { font-size: 15px; font-weight: 700; }
+  .trade-card .tc-status { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
+  .trade-card .tc-date { font-size: 11px; color: var(--muted); margin-left: auto; }
+  .trade-card .tc-kv { display: flex; gap: 16px; margin-top: 8px; flex-wrap: wrap; }
+  .trade-card .tc-kv .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
+  .trade-card .tc-kv .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .trade-card .tc-pnl {
+    display: flex; flex-direction: column; align-items: flex-end; justify-content: center;
+    min-width: 84px; text-align: right;
+  }
+  .trade-card .tc-pnl .p { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .trade-card .tc-pnl .p.pos { color: var(--green); }
+  .trade-card .tc-pnl .p.neg { color: var(--red); }
+  .trade-card .tc-pnl .a { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  /* Пагинация */
+  .pager {
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    margin-top: 16px;
+  }
+  .pager .page-info { font-size: 12px; color: var(--muted); }
+  .pager .page-info b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* Economic Calendar — таймлайн */
+  .timeline { position: relative; padding-left: 22px; }
+  .timeline::before { content: ""; position: absolute; left: 7px; top: 6px; bottom: 6px; width: 2px; background: var(--border); border-radius: 1px; }
+  .tl-item { position: relative; padding: 0 0 16px 4px; }
+  .tl-item:last-child { padding-bottom: 0; }
+  .tl-item::before {
+    content: ""; position: absolute; left: -16px; top: 5px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--bg);
+  }
+  .tl-item .tl-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tl-item .tl-time { font-size: 12px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; min-width: 44px; }
+  .tl-item .tl-currency { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .tl-item .tl-event { font-size: 13.5px; font-weight: 500; }
+  .tl-item .tl-impact { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+
+  .imp-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; padding: 2px 8px; border-radius: 10px; }
+  .imp-badge.high { background: rgba(248,81,73,.15); color: var(--red); }
+  .imp-badge.medium { background: rgba(210,153,34,.15); color: #d29922; }
+
+  /* Пустые / ошибочные состояния */
+  .empty-card {
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    text-align: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 26px 18px;
+  }
+  .empty-card .ec-icon { font-size: 30px; line-height: 1; }
+  .empty-card .ec-title { font-size: 14px; font-weight: 600; color: var(--text); }
+  .empty-card .ec-text { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+
+  /* Отобранные новости */
+  .news-list { display: flex; flex-direction: column; gap: 8px; }
+  .news-item { display: flex; gap: 10px; align-items: flex-start; }
+  .news-item .n-sev { flex-shrink: 0; padding-top: 1px; }
+  .news-item .n-title { font-size: 12.5px; line-height: 1.45; }
+  .news-item .n-source { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .news-item a { color: var(--blue); text-decoration: none; }
+  .news-item a:hover { text-decoration: underline; }
+
+  /* Источники — чипы */
+  .src-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .src-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 12.5px; color: var(--text);
+    max-width: 100%;
+  }
+  .src-chip .sc-icon { font-size: 13px; flex-shrink: 0; }
+  .src-chip a { color: var(--blue); text-decoration: none; word-break: break-all; }
+  .src-chip a:hover { text-decoration: underline; }
+
+  /* Карточка похожей ситуации */
+  .situation-card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .situation-card .sc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .situation-card .sc-date { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .situation-card .sc-outcome { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .situation-card .sc-result { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .situation-card .sc-result.pos { color: var(--green); }
+  .situation-card .sc-result.neg { color: var(--red); }
+  .situation-card .sc-meta { font-size: 12px; color: var(--muted); margin-top: 7px; line-height: 1.5; }
+  .situation-card .sc-notes { font-size: 12px; color: var(--muted); margin-top: 3px; }
 
   /* ══ Страницы меню (SPA) ══ */
   .screen { display: none; }
@@ -452,6 +731,171 @@
     font-weight: 600;
     cursor: pointer;
   }
+
+  /* ══ Скриншоты: выбор файла, превью, галерея, модалка ══ */
+  .file-label {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin: 10px 0 6px;
+    font-weight: 500;
+  }
+  input[type="file"].form-field { padding: 7px 10px; cursor: pointer; }
+
+  .file-preview-box:empty { display: none; }
+
+  .file-preview {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin: 6px 0 10px;
+  }
+  .file-preview img {
+    height: 54px; width: auto; max-width: 96px;
+    object-fit: cover;
+    border-radius: 6px; border: 1px solid var(--border);
+  }
+  .file-preview .fp-name {
+    flex: 1; min-width: 0;
+    font-size: 12px; color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .file-preview .fp-remove {
+    background: transparent; border: none; color: var(--muted);
+    font-size: 14px; cursor: pointer; padding: 2px 8px; border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .file-preview .fp-remove:hover { color: var(--red); background: rgba(248,81,73,.12); }
+
+  /* Галерея скриншотов */
+  .shot-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 12px;
+  }
+  .shot-card {
+    position: relative;
+    display: flex; flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color .15s, transform .15s, box-shadow .15s;
+  }
+  .shot-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 18px rgba(0,0,0,.35);
+  }
+  /* Обёртка превью держит высоту 16:9 сама — карточка не «плющится»,
+     даже если <img> не загрузилась и схлопнулась в 0 (бывший баг: текст
+     наезжал на место картинки). */
+  .shot-thumb-wrap {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    min-height: 96px;
+    background: var(--panel-2);
+    overflow: hidden;
+  }
+  .shot-thumb {
+    display: block; width: 100%; height: 100%;
+    object-fit: cover;
+    transition: transform .25s ease;
+  }
+  .shot-card:hover .shot-thumb { transform: scale(1.03); }
+  .shot-thumb-fallback {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px;
+    background: var(--panel-2);
+    color: var(--muted);
+  }
+  .shot-thumb-fallback .stf-icon { font-size: 26px; line-height: 1; }
+  .shot-thumb-fallback .stf-text { font-size: 11px; }
+  /* Оверлей-бейдж источника поверх картинки: голубой Анализ, зелёный Журнал,
+     золотой История. */
+  .shot-badge {
+    position: absolute; top: 8px; right: 8px; z-index: 2;
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
+    padding: 2px 8px; border-radius: 10px;
+    border: 1px solid;
+    pointer-events: none;
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+  .shot-badge--analyze { color: var(--blue);   background: rgba(88,166,255,.16);  border-color: rgba(88,166,255,.35); }
+  .shot-badge--journal { color: var(--green);  background: rgba(63,185,80,.16);   border-color: rgba(63,185,80,.35); }
+  .shot-badge--history { color: var(--accent); background: rgba(240,185,11,.16);  border-color: rgba(240,185,11,.35); }
+  .shot-body {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 10px 12px;
+    flex: 1;
+  }
+  .shot-summary {
+    font-size: 12px; color: var(--text); line-height: 1.45;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    line-clamp: 2; overflow: hidden;
+    min-height: 34px;  /* две строки — карточки в ряду одной высоты */
+  }
+  .shot-date {
+    margin-top: auto;  /* прижимаем дату к низу карточки */
+    font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  /* Чип «сделка #N» — кликабельный, переводит на Trade History */
+  .shot-trade {
+    display: inline-flex; align-items: center; gap: 4px;
+    align-self: flex-start;
+    font-size: 11px;
+    color: var(--purple);
+    background: rgba(188,140,255,.12);
+    border: 1px solid rgba(188,140,255,.28);
+    border-radius: 10px; padding: 3px 8px;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .shot-trade:hover { border-color: var(--purple); background: rgba(188,140,255,.2); }
+
+  /* Лёгкий лайтбокс поверх экрана */
+  .shot-modal {
+    position: fixed; inset: 0; z-index: 1000;
+    background: rgba(0,0,0,.78);
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .shot-modal-box { position: relative; max-width: 92vw; max-height: 90vh; }
+  .shot-modal-box img {
+    display: block; max-width: 100%; max-height: 88vh;
+    border-radius: 8px; border: 1px solid var(--border);
+  }
+  .shot-modal-fallback {
+    padding: 20px 24px;
+    color: var(--muted); font-size: 14px;
+    background: var(--panel);
+    border: 1px dashed var(--border); border-radius: 8px;
+  }
+  .shot-modal-close {
+    position: absolute; top: -14px; right: -14px;
+    width: 30px; height: 30px;
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 50%;
+    cursor: pointer; font-size: 14px; line-height: 1;
+    z-index: 2;
+  }
+  .shot-modal-close:hover { border-color: var(--red); color: var(--red); }
+
+  /* Подсветка найденной по скриншоту сделки в Trade History */
+  .flash-highlight { animation: shotFlash 1.6s ease; }
+  @keyframes shotFlash {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(188,140,255,0); }
+    30%      { box-shadow: 0 0 0 4px rgba(188,140,255,.55); }
+  }
+
+  @media (max-width: 480px) {
+    .shot-grid { grid-template-columns: 1fr; }
+  }
 </style>
 
 </head>
@@ -502,28 +946,40 @@
       <div class="page-title">Главное меню</div>
       <div class="menu-grid">
         <button type="button" class="menu-card" data-screen="jarvis">
-          <span class="mc-emoji">🤖</span><span class="mc-label">JARVIS</span>
+          <span class="mc-icon gold">🤖</span>
+          <span class="mc-body"><span class="mc-title">JARVIS</span><span class="mc-sub">Голосовой AI-ассистент по рынку</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="news">
-          <span class="mc-emoji">📰</span><span class="mc-label">AI News Analysis</span>
+          <span class="mc-icon blue">📰</span>
+          <span class="mc-body"><span class="mc-title">AI News Analysis</span><span class="mc-sub">Что за 24ч / 5д / 15д / 30д влияет на золото</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="ai-jarvis">
-          <span class="mc-emoji">💬</span><span class="mc-label">AI JARVIS</span>
+          <span class="mc-icon purple">💬</span>
+          <span class="mc-body"><span class="mc-title">AI JARVIS</span><span class="mc-sub">Чат-вопросы по портфелю и рынку</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="analysis">
-          <span class="mc-emoji">📈</span><span class="mc-label">Market Analysis</span>
+          <span class="mc-icon green">📈</span>
+          <span class="mc-body"><span class="mc-title">Market Analysis</span><span class="mc-sub">Структура, ликвидность, FVG, вердикт</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="calendar">
-          <span class="mc-emoji">📅</span><span class="mc-label">Economic Calendar</span>
+          <span class="mc-icon red">📅</span>
+          <span class="mc-body"><span class="mc-title">Economic Calendar</span><span class="mc-sub">События дня и влияние на золото</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="similar">
-          <span class="mc-emoji">🧠</span><span class="mc-label">Похожие ситуации</span>
+          <span class="mc-icon blue">🧠</span>
+          <span class="mc-body"><span class="mc-title">Похожие ситуации</span><span class="mc-sub">Поиск по истории рынка по описанию</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="portfolio">
-          <span class="mc-emoji">💼</span><span class="mc-label">Portfolio</span>
+          <span class="mc-icon gold">💼</span>
+          <span class="mc-body"><span class="mc-title">Portfolio</span><span class="mc-sub">Баланс, P&amp;L, дисциплина</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="trades">
-          <span class="mc-emoji">📈</span><span class="mc-label">Trades</span>
+          <span class="mc-icon purple">📊</span>
+          <span class="mc-body"><span class="mc-title">Trades</span><span class="mc-sub">Сделки, история, статистика</span></span>
+        </button>
+        <button type="button" class="menu-card" data-screen="screenshots">
+          <span class="mc-icon red">🖼</span>
+          <span class="mc-body"><span class="mc-title">Скриншоты</span><span class="mc-sub">Галерея сохранённых анализов графиков</span></span>
         </button>
       </div>
     </div>
@@ -543,18 +999,22 @@
         <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
       </div>
       <div class="page-title">📰 AI News Analysis</div>
-      <div class="menu-grid">
+      <div class="menu-grid menu-grid--compact">
         <button type="button" class="menu-card" data-action="news" data-hours="24">
-          <span class="mc-emoji">🕐</span><span class="mc-label">24h</span>
+          <span class="mc-icon blue">🕐</span>
+          <span class="mc-body"><span class="mc-title">Последние 24 часа</span></span>
         </button>
         <button type="button" class="menu-card" data-action="news" data-hours="120">
-          <span class="mc-emoji">📅</span><span class="mc-label">5d</span>
+          <span class="mc-icon green">📅</span>
+          <span class="mc-body"><span class="mc-title">Последние 5 дней</span></span>
         </button>
         <button type="button" class="menu-card" data-action="news" data-hours="360">
-          <span class="mc-emoji">📅</span><span class="mc-label">15d</span>
+          <span class="mc-icon red">📅</span>
+          <span class="mc-body"><span class="mc-title">Последние 15 дней</span></span>
         </button>
         <button type="button" class="menu-card" data-action="news" data-hours="720">
-          <span class="mc-emoji">📅</span><span class="mc-label">30d</span>
+          <span class="mc-icon gold">📅</span>
+          <span class="mc-body"><span class="mc-title">Последние 30 дней</span></span>
         </button>
       </div>
     </div>
@@ -610,15 +1070,18 @@
         <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
       </div>
       <div class="page-title">💼 Portfolio</div>
-      <div class="menu-grid">
+      <div class="menu-grid menu-grid--compact">
         <button type="button" class="menu-card" data-screen="portfolio-deposit">
-          <span class="mc-emoji">💰</span><span class="mc-label">Пополнить</span>
+          <span class="mc-icon green">💰</span>
+          <span class="mc-body"><span class="mc-title">Пополнить</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="portfolio-withdraw">
-          <span class="mc-emoji">💸</span><span class="mc-label">Снять</span>
+          <span class="mc-icon red">💸</span>
+          <span class="mc-body"><span class="mc-title">Снять</span></span>
         </button>
         <button type="button" class="menu-card back-btn" data-back="main">
-          <span class="mc-emoji">❌</span><span class="mc-label">Cancel</span>
+          <span class="mc-icon muted">❌</span>
+          <span class="mc-body"><span class="mc-title">Cancel</span></span>
         </button>
       </div>
       <div id="portfolio-content" class="answer"></div>
@@ -660,18 +1123,22 @@
         <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
       </div>
       <div class="page-title">📈 Trades</div>
-      <div class="menu-grid">
+      <div class="menu-grid menu-grid--compact">
         <button type="button" class="menu-card" data-screen="trades-new">
-          <span class="mc-emoji">➕</span><span class="mc-label">New Trade</span>
+          <span class="mc-icon green">➕</span>
+          <span class="mc-body"><span class="mc-title">New Trade</span><span class="mc-sub">Записать сделку</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="trades-history">
-          <span class="mc-emoji">📜</span><span class="mc-label">Trade History</span>
+          <span class="mc-icon blue">📜</span>
+          <span class="mc-body"><span class="mc-title">Trade History</span><span class="mc-sub">Журнал сделок</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="trades-stats">
-          <span class="mc-emoji">📊</span><span class="mc-label">Statistics</span>
+          <span class="mc-icon gold">📊</span>
+          <span class="mc-body"><span class="mc-title">Statistics</span><span class="mc-sub">Win-rate, RR, просадка</span></span>
         </button>
         <button type="button" class="menu-card" data-screen="trades-screenshot">
-          <span class="mc-emoji">📷</span><span class="mc-label">Analyze Screenshot</span>
+          <span class="mc-icon purple">📷</span>
+          <span class="mc-body"><span class="mc-title">Analyze Screenshot</span><span class="mc-sub">Описание сделки → похожие</span></span>
         </button>
       </div>
       <div id="trades-content"></div>
@@ -693,6 +1160,9 @@
         <input id="new-trade-tp" type="number" step="any" class="form-field" placeholder="Тейк-профит (необязательно)">
         <input id="new-trade-lot" type="number" step="any" class="form-field" placeholder="Лот (необязательно)">
         <input id="new-trade-strategy" type="text" class="form-field" placeholder="Стратегия (необязательно)">
+        <label class="file-label">📷 Скриншот входа (необязательно)</label>
+        <input id="new-trade-shot" type="file" accept="image/*" class="form-field">
+        <div id="new-trade-shot-preview" class="file-preview-box"></div>
         <div class="form-actions">
           <button type="button" class="form-btn" id="new-trade-submit">Создать</button>
           <button type="button" class="form-btn secondary" data-back="trades">❌ Cancel</button>
@@ -725,13 +1195,25 @@
         <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
       </div>
       <div class="page-title">📷 Analyze Screenshot</div>
-      <p style="margin-bottom:8px">Введите описание сделки или ситуации:</p>
+      <label class="file-label">Скриншот графика (анализ AI) — необязательно</label>
+      <input id="screenshot-file" type="file" accept="image/*" class="form-field">
+      <div id="screenshot-file-preview" class="file-preview-box"></div>
+      <p style="margin:10px 0 4px">Или опишите ситуацию текстом (поиск похожих):</p>
       <input id="screenshot-desc" type="text" class="form-field" placeholder="Например: пробой сопротивления 2450 с ретестом">
       <div class="form-actions">
-        <button type="button" class="form-btn" id="screenshot-submit">Найти похожие</button>
+        <button type="button" class="form-btn" id="screenshot-submit">Анализировать</button>
         <button type="button" class="form-btn secondary" data-back="trades">❌ Cancel</button>
       </div>
       <div id="screenshot-result" class="answer"></div>
+    </div>
+
+    <!-- ══ 🖼 Скриншоты (галерея) ══ -->
+    <div id="screen-screenshots" class="screen">
+      <div class="back-row">
+        <button type="button" class="back-btn" data-back="main">⬅️ Back</button>
+      </div>
+      <div class="page-title">🖼 Скриншоты</div>
+      <div id="screenshots-content" class="answer">Загрузка…</div>
     </div>
 
     <!-- ══ Общие элементы загрузки и ошибки ══ -->
@@ -1264,44 +1746,75 @@
     if (dd.max_drawdown_pct !== undefined) kv(body, "Max просадка", pct(dd.max_drawdown_pct), "neg");
   }
 
+  // Секция «заголовок + маркированный список» (main_reasons / позитив / негатив).
+  function bullets(body, label, items) {
+    items = items || [];
+    if (label) {
+      var h = document.createElement("div");
+      h.style.cssText = "font-weight:600; margin:10px 0 4px;";
+      h.textContent = label;
+      body.appendChild(h);
+    }
+    if (!items.length) {
+      var empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "• —";
+      body.appendChild(empty);
+      return;
+    }
+    var ul = document.createElement("ul");
+    ul.className = "dots";
+    items.forEach(function (s) {
+      var li = document.createElement("li");
+      li.textContent = s;
+      ul.appendChild(li);
+    });
+    body.appendChild(ul);
+  }
+
+  // PeriodReport (app/ai_schemas.py): sentiment / main_reasons / positive_factors
+  // / negative_factors / general_analysis. Полей direction/confidence/reasoning/
+  // news_summary в этом отчёте НЕТ — они у AssetReport.
   function renderNews(body, data) {
     if (data.empty) { body.innerHTML = '<span class="muted">' + (data.message || "Новостей за период нет.") + "</span>"; return; }
     var rep = data.report || {};
-    if (rep.direction) {
-      var d = document.createElement("div");
-      d.style.marginBottom = "8px";
-      var badge = document.createElement("span");
-      badge.className = "badge " + String(rep.direction).toLowerCase();
-      badge.textContent = rep.direction === "NEUTRAL" ? "Нейтрально" : (rep.direction === "UP" ? "Бычий фон" : "Медвежий фон");
-      d.appendChild(badge);
-      if (rep.confidence !== undefined) {
-        var span = document.createElement("span");
-        span.className = "muted";
-        span.textContent = "  ·  уверенность " + rep.confidence + "%";
-        d.appendChild(span);
-      }
-      body.appendChild(d);
+
+    // Бейдж настроения — как в format_news_period_report(): эмодзи + русская подпись.
+    var sentiment = String(rep.sentiment || "NEUTRAL").toUpperCase();
+    var sentimentIcon = { BULLISH: "🟢", NEUTRAL: "🟡", BEARISH: "🔴" }[sentiment] || "🟡";
+    var sentimentLabel = { BULLISH: "Бычье", NEUTRAL: "Нейтральное", BEARISH: "Медвежье" }[sentiment] || "Нейтральное";
+    var d = document.createElement("div");
+    d.style.marginBottom = "8px";
+    var badge = document.createElement("span");
+    badge.className = "badge " + sentiment.toLowerCase();
+    badge.textContent = sentimentIcon + " " + sentimentLabel;
+    d.appendChild(badge);
+    body.appendChild(d);
+
+    bullets(body, "📌 Основные причины", rep.main_reasons);
+    bullets(body, "🟢 Позитивные факторы", rep.positive_factors);
+    bullets(body, "🔴 Негативные факторы", rep.negative_factors);
+
+    if (rep.general_analysis) {
+      var h = document.createElement("div");
+      h.style.cssText = "font-weight:600; margin:10px 0 4px;";
+      h.textContent = "🧠 Общий анализ новостей";
+      body.appendChild(h);
+      var p = document.createElement("p");
+      p.style.marginBottom = "8px";
+      p.textContent = rep.general_analysis;
+      body.appendChild(p);
     }
-    if (rep.reasoning) {
-      var r = document.createElement("p");
-      r.style.marginBottom = "8px";
-      r.textContent = rep.reasoning;
-      body.appendChild(r);
-    }
-    (rep.news_summary || []).forEach(function (s) {
-      var ul = document.createElement("ul"); ul.className = "dots";
-      var li = document.createElement("li"); li.textContent = s;
-      ul.appendChild(li); body.appendChild(ul);
-    });
+
     (data.selected_news || []).slice(0, 6).forEach(function (n) {
       var li = document.createElement("div");
       li.style.cssText = "font-size:13px; margin-top:6px;";
       var sev = document.createElement("span");
-      sev.className = "pill " + ((n.severity || "low").toLowerCase());
+      sev.className = "pill " + String(n.severity || "MEDIUM").toLowerCase();
       sev.textContent = n.severity || "—";
       li.appendChild(sev);
       var span = document.createElement("span");
-      span.textContent = n.title || "";
+      span.textContent = n.translated_title || n.title || "";
       li.appendChild(span);
       body.appendChild(li);
     });
@@ -1368,7 +1881,7 @@
     body.appendChild(p);
     kv(body, "Вход", prev.entry_price);
     if (prev.stop_loss) kv(body, "Стоп", prev.stop_loss);
-    if (prev.take_profit) kv(body, "Тейк", prev.take_profit);
+    if (prev.take_profit) kv(body, "Тейк", prev.take_profit); 
     if (prev.lot_size) kv(body, "Лот", prev.lot_size);
     if (prev.strategy_tag) kv(body, "Стратегия", prev.strategy_tag);
     if (prev.reason) kv(body, "Причина", prev.reason);
@@ -1540,7 +2053,8 @@
     "new-trade":     document.getElementById("new-trade-result"),
     "trade-history": document.getElementById("trade-history-content"),
     "trade-stats":   document.getElementById("trade-stats-content"),
-    "screenshot":    document.getElementById("screenshot-result")
+    "screenshot":    document.getElementById("screenshot-result"),
+    "screenshots":   document.getElementById("screenshots-content")
   };
 
   // ------------------------------------------------------- Страницы меню
@@ -1565,7 +2079,8 @@
     "trades-new":    document.getElementById("screen-trades-new"),
     "trades-history":document.getElementById("screen-trades-history"),
     "trades-stats":  document.getElementById("screen-trades-stats"),
-    "trades-screenshot": document.getElementById("screen-trades-screenshot")
+    "trades-screenshot": document.getElementById("screen-trades-screenshot"),
+    "screenshots":   document.getElementById("screen-screenshots")
   };
 
   function showScreen(id) {
@@ -1592,6 +2107,7 @@
     else if (id === "ai-jarvis") { menuAiJarvis(); }
     else if (id === "trades") { menuTradesOverview(); }
     else if (id === "similar") { initSimilarForm(); }
+    else if (id === "screenshots") { menuScreenshots(); }
   }
 
   function goBack() {
@@ -1633,6 +2149,273 @@
     else el.textContent = text;
     el.style.display = "block";
     el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // ── DOM-хелперы карточек «Меню» ─────────────────────────────────────────
+  // Динамические значения (новости, отчёты, даты) вставляются через textContent,
+  // поэтому innerHTML-санитайзер не требуется для статичных обёрток.
+  function mkEl(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+  function panelCard() { return mkEl("div", "panel-card"); }
+
+  // Отрисовать корневой узел в контейнер результата вместо markdown-строки.
+  function renderInto(container, node) {
+    container.innerHTML = "";
+    container.appendChild(node);
+    container.style.display = "block";
+    container.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // Meta-чип: [🕒 Анализ] [b]08.08.2026 14:30 GMT+5[/b]
+  function chip(labelText, valueText) {
+    var c = mkEl("div", "chip");
+    c.appendChild(document.createTextNode(labelText + " "));
+    c.appendChild(mkEl("b", null, valueText));
+    return c;
+  }
+
+  // Однородная секция Market Analysis: иконка + заголовок + значение.
+  function sectionBlock(icon, title, text) {
+    var blk = mkEl("div", "section-block");
+    if (icon) blk.appendChild(mkEl("span", "sb-icon", icon));
+    var body = mkEl("div", "sb-body");
+    if (title) body.appendChild(mkEl("div", "sb-title", title));
+    body.appendChild(mkEl("div", "sb-text", text || "—"));
+    blk.appendChild(body);
+    return blk;
+  }
+
+  // Stat-плитка: label мелким серым сверху, крупное число снизу, цвет по знаку.
+  function statTile(label, value, cls) {
+    var t = mkEl("div", "stat-tile");
+    t.appendChild(mkEl("div", "st-label", label));
+    var v = mkEl("div", "st-value", value);
+    if (cls) v.classList.add(cls);
+    t.appendChild(v);
+    return t;
+  }
+
+  // Пустое/ошибочное состояние: аккуратная карточка с иконкой и текстом.
+  function emptyCard(icon, title, text) {
+    var c = mkEl("div", "empty-card");
+    c.appendChild(mkEl("div", "ec-icon", icon || "📭"));
+    c.appendChild(mkEl("div", "ec-title", title || "Нет данных"));
+    if (text) c.appendChild(mkEl("div", "ec-text", text));
+    return c;
+  }
+
+  // ── Скриншоты: выбор файла, превью, галерея ──────────────────────────────
+  // Клиентский лимит дублирует MAX_SCREENSHOT_BYTES из app/api/service.py.
+  var MAX_SCREENSHOT_MB = 8;
+
+  // Привязывает <input type="file" accept="image/*"> к блоку превью.
+  // Возвращает { getFile(), clear() }. Ошибки (размер/тип) — в setMenuError.
+  function bindFileInput(input, previewBox) {
+    var current = null;
+    input.addEventListener("change", function () {
+      var f = input.files && input.files[0];
+      if (!f) { clear(); return; }
+      if (f.size > MAX_SCREENSHOT_MB * 1024 * 1024) {
+        setMenuError("Файл слишком большой: максимум " + MAX_SCREENSHOT_MB + " MB.");
+        input.value = ""; clear(); return;
+      }
+      if (f.type && f.type.indexOf("image/") !== 0) {
+        setMenuError("Выберите изображение (PNG, JPG…).");
+        input.value = ""; clear(); return;
+      }
+      current = f;
+      previewBox.innerHTML = "";
+      var wrap = mkEl("div", "file-preview");
+      var im = document.createElement("img");
+      im.src = URL.createObjectURL(f);
+      im.alt = "Превью";
+      wrap.appendChild(im);
+      wrap.appendChild(mkEl("span", "fp-name", f.name));
+      var rm = mkEl("button", "fp-remove", "✕");
+      rm.type = "button";
+      rm.title = "Убрать выбор";
+      rm.addEventListener("click", function () {
+        input.value = ""; clear();
+      });
+      wrap.appendChild(rm);
+      previewBox.appendChild(wrap);
+    });
+    function clear() {
+      current = null;
+      previewBox.innerHTML = "";
+    }
+    return {
+      getFile: function () { return current; },
+      clear: clear
+    };
+  }
+
+  // Рендер ответа POST /api/screenshots/analyze карточками (не markdown).
+  function renderScreenshotAnalysis(container, d) {
+    if (!container) return;
+    var wrap = mkEl("div", "result-wrap");
+    if (d.status === "ai_error") {
+      wrap.appendChild(emptyCard("⚠️", "Анализ не удался",
+        d.message || "AI-сервис недоступен или изображение не распознано. Попробуйте позже."));
+      renderInto(container, wrap);
+      return;
+    }
+    var a = d.analysis || {};
+    var card = panelCard();
+    card.appendChild(mkEl("div", "sb-title", "📷 Chart Screenshot Analysis"));
+    [
+      ["📈", "Trend", a.trend],
+      ["🏗", "Market Structure", a.market_structure],
+      ["💧", "Liquidity", a.liquidity],
+      ["🧱", "Order Blocks", a.order_blocks],
+      ["⚡", "Fair Value Gaps", a.fair_value_gaps],
+      ["🎯", "Entry Idea", a.entry_idea],
+      ["🛑", "Stop Loss", a.stop_loss],
+      ["✅", "Take Profit", a.take_profit],
+      ["⚠️", "Risk", a.risk]
+    ].forEach(function (f) {
+      card.appendChild(sectionBlock(f[0], f[1], f[2]));
+    });
+    wrap.appendChild(card);
+    renderInto(container, wrap);
+  }
+
+  // Короткая подпись анализа для карточки галереи.
+  function screenshotSummary(raw) {
+    if (!raw) return "";
+    return raw.market_structure || raw.trend || "";
+  }
+
+  // Лёгкий лайтбокс: картинка поверх экрана, закрытие по клику/✕/Esc.
+  function openScreenshotModal(url, title) {
+    var overlay = mkEl("div", "shot-modal");
+    var box = mkEl("div", "shot-modal-box");
+    var close = mkEl("button", "shot-modal-close", "✕");
+    close.type = "button";
+    close.title = "Закрыть (Esc)";
+    var onKey = function (e) {
+      if (e.key === "Escape" || e.key === "Esc") closeModal();
+    };
+    function closeModal() {
+      document.removeEventListener("keydown", onKey);
+      overlay.remove();
+    }
+    close.addEventListener("click", closeModal);
+    var im = document.createElement("img");
+    im.src = url;
+    im.alt = title || "Скриншот";
+    im.addEventListener("error", function () {
+      if (im.parentNode) im.remove();
+      box.appendChild(mkEl("div", "shot-modal-fallback", "🖼 Не удалось загрузить изображение."));
+    });
+    box.appendChild(close);
+    box.appendChild(im);
+    overlay.appendChild(box);
+    overlay.addEventListener("click", function (e) {
+      if (e.target === overlay) closeModal();
+    });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(overlay);
+  }
+
+  // --- 🖼 Галерея сохранённых скриншотов ---
+  function menuScreenshots() {
+    menuRun("screenshots", function () { return menuRequest("/api/screenshots?limit=20"); }, function (d) {
+      var el0 = resultContainers["screenshots"];
+      if (!el0) return;
+      var wrap = mkEl("div", "result-wrap");
+      var items = d.items || [];
+      if (!items.length) {
+        wrap.appendChild(emptyCard("📷", "Пока нет сохранённых скриншотов",
+          "Добавить скриншот можно через «📷 Analyze Screenshot», «🧠 Похожие ситуации» или приложив его к новой сделке в «➕ New Trade»."));
+        renderInto(el0, wrap);
+        return;
+      }
+      var grid = mkEl("div", "shot-grid");
+      items.forEach(function (it) { grid.appendChild(screenshotCard(it)); });
+      wrap.appendChild(grid);
+      renderInto(el0, wrap);
+    });
+  }
+
+  function screenshotCard(it) {
+    var card = mkEl("div", "shot-card");
+    var imgUrl = "/api/screenshots/" + it.id + "/image";
+
+    // Превью в обёртке 16:9: высоту держит обёртка (min-height + aspect-ratio),
+    // поэтому при ошибке загрузки карточка не «плющится», а показывает заглушку.
+    var wrap = mkEl("div", "shot-thumb-wrap");
+    var im = document.createElement("img");
+    im.className = "shot-thumb";
+    im.src = imgUrl;
+    im.alt = "Скриншот #" + it.id;
+    im.loading = "lazy";
+    im.addEventListener("error", function () {
+      if (im.parentNode) im.remove();
+      var fb = mkEl("div", "shot-thumb-fallback");
+      fb.appendChild(mkEl("div", "stf-icon", "🖼"));
+      fb.appendChild(mkEl("div", "stf-text", "Не удалось загрузить"));
+      wrap.appendChild(fb);
+    });
+    wrap.appendChild(im);
+
+    // Оверлей-бейдж источника поверх картинки (а не строкой под датой).
+    var srcKey = it.source === "trade_journal" ? "journal"
+      : (it.source === "market_history" ? "history" : "analyze");
+    var srcText = it.source === "trade_journal" ? "Журнал"
+      : (it.source === "market_history" ? "История" : "Анализ");
+    wrap.appendChild(mkEl("span", "shot-badge shot-badge--" + srcKey, srcText));
+    card.appendChild(wrap);
+
+    var body = mkEl("div", "shot-body");
+    var summary = it.pattern_summary || screenshotSummary(it.raw_analysis);
+    if (summary) body.appendChild(mkEl("div", "shot-summary", summary));
+
+    // Кликабельный чип сделки — переводит на Trade History и подсвечивает сделку.
+    if (it.trade_id) {
+      (function (tid) {
+        var chip = mkEl("button", "shot-trade", "🔗 Сделка #" + tid);
+        chip.type = "button";
+        chip.title = "Открыть сделку в журнале";
+        chip.addEventListener("click", function (e) {
+          e.stopPropagation();
+          openTradeFromScreenshot(tid);
+        });
+        body.appendChild(chip);
+      })(it.trade_id);
+    }
+
+    body.appendChild(mkEl("div", "shot-date", fmtDateTime(it.created_at)));
+    card.appendChild(body);
+
+    // Клик по карточке (не по чипу сделки) — лайтбокс с полным изображением.
+    card.addEventListener("click", function () {
+      openScreenshotModal(imgUrl, "Скриншот #" + it.id);
+    });
+    return card;
+  }
+
+  // Перейти на Trade History и подсветить сделку #id, если она на текущей странице
+  // (пока история грузится, опрашиваем DOM пару секунд).
+  function openTradeFromScreenshot(tradeId) {
+    navigate("trades-history");
+    var attempts = 0;
+    var timer = setInterval(function () {
+      attempts += 1;
+      var el = document.querySelector('.trade-card[data-trade-id="' + tradeId + '"]');
+      if (el) {
+        clearInterval(timer);
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.classList.add("flash-highlight");
+        setTimeout(function () { el.classList.remove("flash-highlight"); }, 1700);
+      } else if (attempts >= 15) {
+        clearInterval(timer);
+      }
+    }, 150);
   }
 
 
@@ -1685,119 +2468,277 @@
     showText(el, "💬 **AI JARVIS**\n\nЭто интерактивный чат с моделью. Перейдите на вкладку **🎙 Голос** и задайте вопрос голосом или текстом — JARVIS подскажет по портфелю, новостям и сделкам.");
   }
 
+  // Тон структуры: "Bullish Trend/Pullback" → зелёный, "Bearish ..." → красный.
+  function structureTone(label) {
+    if (/bullish/i.test(label || "")) return "bull";
+    if (/bearish/i.test(label || "")) return "bear";
+    return "";
+  }
+
   // --- 📈 Market Analysis (полный технический анализ как в Telegram-боте) ---
   function menuAnalysis() {
     menuRun("analysis", function () { return menuRequest("/api/market-analysis?asset=" + MENU_ASSET); }, function (d) {
-      var el = resultContainers["analysis"];
+      var el0 = resultContainers["analysis"];
+      if (!el0) return;
       var a = d.analysis || {};
-      var s = "";
-      s += "══════════════════════════════════════════════════════════════\n\n";
-      s += "🔍 **Market Analysis**\n\n";
-      s += "══════════════════════════════════════════════════════════════\n\n";
-      s += "🎯 **Verdict**\n\n";
-      s += (a.verdict_label || "—") + " — " + (a.verdict_reason || "") + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "📈 **Market Structure**\n\n";
+      var wrap = mkEl("div", "result-wrap");
+
+      // 1. Verdict — акцентный баннер (зелёный для Favorable, жёлтый для Wait)
+      var favorable = String(a.verdict_label || "").indexOf("Favorable") !== -1;
+      var verdict = mkEl("div", "verdict-banner " + (favorable ? "good" : "warn"));
+      verdict.appendChild(mkEl("div", "vb-title", a.verdict_label || "—"));
+      if (a.verdict_reason) verdict.appendChild(mkEl("div", "vb-reason", a.verdict_reason));
+      wrap.appendChild(verdict);
+
+      // 2. Market Structure — плитки по таймфреймам + alignment
       var tfs = ["Daily", "4H", "1H", "15M"];
+      var tfCard = panelCard();
+      tfCard.appendChild(mkEl("div", "sb-title", "📈 Market Structure"));
+      var tfGrid = mkEl("div", "tf-grid");
       tfs.forEach(function (tf) {
         var label = (a.structures && a.structures[tf]) || "Range";
         var ago = (a.recency && a.recency[tf]) || 0;
-        s += tf + ": " + label + " (structure shifted " + ago + " candles ago)\n\n";
+        var tile = mkEl("div", "tf-tile");
+        tile.appendChild(mkEl("span", "tf-name", tf));
+        tile.appendChild(mkEl("span", "tf-structure " + structureTone(label), label));
+        tile.appendChild(mkEl("span", "tf-ago", ago === 0 ? "now" : ago + "c ago"));
+        tfGrid.appendChild(tile);
       });
-      s += "\nTimeframe Alignment: " + (a.alignment_text || "—") + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "📍 **Liquidity**\n";
-      s += "Buy Side Liquidity: " + (a.buy_liquidity || "—") + "\n\n";
-      s += "Sell Side Liquidity: " + (a.sell_liquidity || "—") + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "🏦 **Order Blocks**\n";
-      s += "Bullish Order Block: " + (a.bullish_ob || "—") + "\n";
-      s += "Bearish Order Block: " + (a.bearish_ob || "—") + "\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "⚡ **Fair Value Gap**\n";
-      s += "Bullish FVG: " + (a.bullish_fvg || "—") + "\n\n";
-      s += "Bearish FVG: " + (a.bearish_fvg || "—") + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "⭐ **Confluence**\n";
-      s += (a.confluence_text || "No significant confluence detected") + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "💰 **Premium / Discount**\n\n";
-      s += "Current Price: " + (a.premium_discount || "—") + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "📈 **Momentum**\n\n";
-      s += (a.momentum_label || "—") + "\n\n";
-      if (a.divergence_text) s += a.divergence_text + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "⚠ **News Risk**\n\n";
-      s += (a.news_risk || "—") + "\n\n";
-      s += "──────────────────────────────────────────────────────────────\n\n";
-      s += "🧠 **AI Technical Summary**\n\n";
-      s += (a.ai_summary || "—") + "\n\n";
-      showText(el, s);
-      // Показать график золота (PDF/PNG из generate_overview_chart)
+      tfCard.appendChild(tfGrid);
+      if (a.alignment_text) {
+        var align = mkEl("div", "sb-text");
+        align.style.marginTop = "10px";
+        align.textContent = "Timeframe Alignment: " + a.alignment_text;
+        tfCard.appendChild(align);
+      }
+      wrap.appendChild(tfCard);
+
+      // 3. Остальные секции — единообразные блоки с иконкой и заголовком
+      wrap.appendChild(sectionBlock("📍", "Liquidity",
+        "Buy Side: " + (a.buy_liquidity || "—") + "\nSell Side: " + (a.sell_liquidity || "—")));
+      wrap.appendChild(sectionBlock("🏦", "Order Blocks",
+        "Bullish: " + (a.bullish_ob || "—") + "\nBearish: " + (a.bearish_ob || "—")));
+      wrap.appendChild(sectionBlock("⚡", "Fair Value Gap",
+        "Bullish: " + (a.bullish_fvg || "—") + "\nBearish: " + (a.bearish_fvg || "—")));
+      wrap.appendChild(sectionBlock("⭐", "Confluence", a.confluence_text || "No significant confluence detected"));
+      wrap.appendChild(sectionBlock("💰", "Premium / Discount", a.premium_discount || "—"));
+      var momentumText = (a.momentum_label || "—") + (a.divergence_text ? "\n" + a.divergence_text : "");
+      wrap.appendChild(sectionBlock("📈", "Momentum", momentumText));
+      wrap.appendChild(sectionBlock("⚠", "News Risk", a.news_risk || "—"));
+      wrap.appendChild(sectionBlock("🧠", "AI Technical Summary", a.ai_summary || "—"));
+
+      // 4. График — в рамке под секциями
       if (d.chart_b64) {
-        var img = document.createElement("div");
-        img.style.cssText = "margin-top:14px; text-align:center;";
+        var chartCard = panelCard();
+        chartCard.appendChild(mkEl("div", "sb-title", "📊 График цены"));
         var im = document.createElement("img");
         im.src = "data:image/png;base64," + d.chart_b64;
-        im.style.cssText = "width:70%; border-radius:8px; border:1px solid var(--border);";
-        im.alt = "📈 Market Analysis — " + (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " (Price: " + (a.price !== undefined ? a.price : "—") + ")";
-        img.appendChild(im);
-        el.appendChild(img);
+        im.style.cssText = "width:100%; border-radius:8px; border:1px solid var(--border); display:block;";
+        im.alt = (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " — график";
+        chartCard.appendChild(im);
+        wrap.appendChild(chartCard);
       }
+
+      renderInto(el0, wrap);
     });
   }
 
   // --- 📰 AI News Analysis (период) ---
+  // Структура блоков повторяет format_news_period_report() (app/bot/formatters.py):
+  // заголовок → период → «проанализировано N» → время анализа (GMT+5) →
+  // источники → причины/позитив/негатив/общий анализ → настроение рынка.
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  // Блок факторов: заголовок + маркированный список. tone — цвет полосы.
+  function factorBlock(tone, title, items) {
+    var blk = mkEl("div", "factor-block" + (tone ? " " + tone : ""));
+    blk.appendChild(mkEl("h4", null, title));
+    var ul = mkEl("ul", "dots");
+    (items || []).forEach(function (s) { ul.appendChild(mkEl("li", null, s)); });
+    if (!items || !items.length) ul.appendChild(mkEl("li", "muted", "—"));
+    blk.appendChild(ul);
+    return blk;
+  }
+
+  // Чипы источников: ≤24ч — имя + ссылка (до 12), дольше — уникальные имена.
+  function buildSourceChips(selected, hours) {
+    selected = selected || [];
+    var box = mkEl("div", "src-chips");
+    if (!selected.length) {
+      box.appendChild(mkEl("span", "muted", "• —"));
+      return box;
+    }
+    var makeChip = function (labelText, href) {
+      var c = mkEl("span", "src-chip");
+      c.appendChild(mkEl("span", "sc-icon", "🔗"));
+      if (href) {
+        var a = document.createElement("a");
+        a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
+        a.textContent = labelText;
+        c.appendChild(a);
+      } else {
+        c.appendChild(document.createTextNode(labelText));
+      }
+      return c;
+    };
+    if (hours <= 24) {
+      var MAX_SOURCES = 12;
+      selected.slice(0, MAX_SOURCES).forEach(function (n) {
+        box.appendChild(makeChip(n.source || "Источник", n.link || null));
+      });
+      var remaining = selected.length - MAX_SOURCES;
+      if (remaining > 0) box.appendChild(mkEl("span", "src-chip", "…и ещё " + remaining));
+    } else {
+      var seen = {}, unique = [];
+      selected.forEach(function (n) {
+        var src = n.source || "Источник";
+        if (!seen[src]) { seen[src] = true; unique.push(src); }
+      });
+      unique.forEach(function (name) { box.appendChild(makeChip(name, null)); });
+    }
+    return box;
+  }
+
   function menuNews(hours) {
     hours = hours || 24;
-    var label = (hours === 24 ? "24ч" : (hours === 120 ? "5д" : (hours === 360 ? "15д" : "30д")));
+    var periodLabels = { 24: "Последние 24 часа", 120: "Последние 5 дней", 360: "Последние 15 дней", 720: "Последние 30 дней" };
+    var periodLabel = periodLabels[hours] || ("Последние " + hours + " часов");
     menuRun("news-result", function () { return menuRequest("/api/news/period?asset=" + MENU_ASSET + "&hours=" + hours); }, function (d) {
-      if (d.empty) { showText(resultContainers["news-result"], d.message || "Новостей за период нет."); return; }
+      var el0 = resultContainers["news-result"];
+      if (!el0) return;
+      if (d.empty) {
+        renderInto(el0, emptyCard("📭", "Новостей за период нет",
+          d.message || "Пока нечего анализировать по золоту за выбранный период."));
+        return;
+      }
       var rep = d.report || {};
-      var s = "### 📰 Новости (" + label + ")\n\n";
-      s += "**Фон:** " + (rep.sentiment || "—") + "\n\n";
-      if (rep.main_reasons && rep.main_reasons.length) {
-        s += "**Основные причины:**\n";
-        rep.main_reasons.forEach(function (r) { s += "- " + r + "\n"; });
-        s += "\n";
+
+      // Время анализа в таймзоне пользователя (GMT+5, как в formatters.py).
+      var now = new Date();
+      var utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+      var gmt5 = new Date(utcMs + 5 * 3600 * 1000);
+      var timeStr = pad2(gmt5.getUTCDate()) + "." + pad2(gmt5.getUTCMonth() + 1) + "." + gmt5.getUTCFullYear() +
+                    " " + pad2(gmt5.getUTCHours()) + ":" + pad2(gmt5.getUTCMinutes());
+
+      var sentiment = String(rep.sentiment || "NEUTRAL").toUpperCase();
+      var sentimentIcon = { BULLISH: "🟢", NEUTRAL: "🟡", BEARISH: "🔴" }[sentiment] || "🟡";
+      var sentimentLabel = { BULLISH: "Бычье", NEUTRAL: "Нейтральное", BEARISH: "Медвежье" }[sentiment] || "Нейтральное";
+
+      var wrap = mkEl("div", "result-wrap");
+
+      // 1. Meta-чипы: период / новостей / время анализа
+      var chipsRow = mkEl("div", "meta-chips");
+      chipsRow.appendChild(chip("📅 Период", periodLabel));
+      chipsRow.appendChild(chip("📊 Проанализировано", String(d.selected_count || 0) + " новостей"));
+      chipsRow.appendChild(chip("🕒 Анализ", timeStr + " GMT+5"));
+      wrap.appendChild(chipsRow);
+
+      // 2. Sentiment banner — крупный блок настроения рынка
+      var banner = mkEl("div", "sentiment-banner " + sentiment.toLowerCase());
+      banner.appendChild(mkEl("span", "s-icon", sentimentIcon));
+      var btext = mkEl("div");
+      btext.appendChild(mkEl("div", "s-title", "Настроение рынка"));
+      btext.appendChild(mkEl("div", "s-text", sentimentLabel));
+      banner.appendChild(btext);
+      wrap.appendChild(banner);
+
+      // 3. Источники — карточка с чипами
+      var srcCard = panelCard();
+      srcCard.appendChild(mkEl("div", "sb-title", "🔗 Источники"));
+      srcCard.appendChild(buildSourceChips(d.selected_news, hours));
+      wrap.appendChild(srcCard);
+
+      // 4. Факторы — два цветных блока рядом + причины на всю ширину
+      var grid = mkEl("div", "factors-grid");
+      grid.appendChild(factorBlock("green", "🟢 Позитивные факторы", rep.positive_factors));
+      grid.appendChild(factorBlock("red", "🔴 Негативные факторы", rep.negative_factors));
+      wrap.appendChild(grid);
+      wrap.appendChild(factorBlock("", "📌 Основные причины", rep.main_reasons));
+
+      // 5. Общий анализ — выделенная цитата
+      var quote = mkEl("div", "analysis-quote");
+      quote.appendChild(mkEl("div", "sb-title", "🧠 Общий анализ новостей"));
+      quote.appendChild(mkEl("p", null, rep.general_analysis || "Недостаточно данных для развёрнутого анализа."));
+      wrap.appendChild(quote);
+
+      // 6. Отобранные новости — карточки с severity-пиллом
+      if (d.selected_news && d.selected_news.length) {
+        var newsCard = panelCard();
+        newsCard.appendChild(mkEl("div", "sb-title", "📌 Отобранные новости"));
+        var list = mkEl("div", "news-list");
+        d.selected_news.slice(0, 6).forEach(function (n) {
+          var item = mkEl("div", "news-item");
+          item.appendChild(mkEl("span", "pill n-sev " + String(n.severity || "MEDIUM").toLowerCase(), n.severity || "—"));
+          var body = mkEl("div");
+          body.appendChild(mkEl("div", "n-title", n.translated_title || n.title || ""));
+          if (n.source || n.link) {
+            var srcLine = mkEl("div", "n-source", n.source || "");
+            if (n.link) {
+              var lnk = document.createElement("a");
+              lnk.href = n.link; lnk.target = "_blank"; lnk.rel = "noopener noreferrer";
+              lnk.textContent = " 🔗";
+              srcLine.appendChild(lnk);
+            }
+            body.appendChild(srcLine);
+          }
+          item.appendChild(body);
+          list.appendChild(item);
+        });
+        newsCard.appendChild(list);
+        wrap.appendChild(newsCard);
       }
-      if (rep.positive_factors && rep.positive_factors.length) {
-        s += "**Позитив:**\n";
-        rep.positive_factors.forEach(function (r) { s += "- " + r + "\n"; });
-        s += "\n";
-      }
-      if (rep.negative_factors && rep.negative_factors.length) {
-        s += "**Негатив:**\n";
-        rep.negative_factors.forEach(function (r) { s += "- " + r + "\n"; });
-        s += "\n";
-      }
-      if (rep.general_analysis) s += "**Анализ:** " + rep.general_analysis + "\n\n";
-      (d.selected_news || []).slice(0, 6).forEach(function (n) {
-        s += "- " + (n.title || "") + (n.source ? " · " + n.source : "") + "\n";
-      });
-      showText(resultContainers["news-result"], s);
+
+      renderInto(el0, wrap);
     });
   }
 
-  // --- 💼 Portfolio статистика (формат как в Telegram-боте) ---
+  // --- 💼 Portfolio статистика (сетка stat-плиток вместо markdown) ---
   function menuPortfolio() {
     menuRun("portfolio", function () { return menuRequest("/api/portfolio?asset=" + MENU_ASSET + "&days=30"); }, function (d) {
+      var el0 = resultContainers["portfolio"];
+      if (!el0) return;
       var p = d.portfolio || {}, b = d.balance || {}, m = d.mentor || {};
-      var s = "### 📊 Portfolio Statistics\n\n";
-      s += "💰 Balance: **" + money(b.current_balance) + "$**\n\n";
-      s += "━━━━━━━━━━━━━━\n";
-      s += "• Total Trades: **" + (p.total_trades || 0) + "**\n";
-      s += "• Win Rate: **" + pct(p.win_rate_pct, 1) + "**\n";
-      if (b.today_pnl !== undefined) s += "• Today's P&L: **" + (b.today_pnl >= 0 ? "+" : "") + money(b.today_pnl) + "$**\n";
-      if (b.week_pnl !== undefined) s += "• Weekly P&L: **" + (b.week_pnl >= 0 ? "+" : "") + money(b.week_pnl) + "$**\n";
-      if (p.best_hour_utc !== null && p.best_hour_utc !== undefined) s += "• Best Hour (UTC): **" + p.best_hour_utc + "**\n";
-      s += "━━━━━━━━━━━━━━\n\n";
-      if (m.message) {
-        s += "### 🤖 JARVIS Mentor\n";
-        s += m.message + "\n";
+      var wrap = mkEl("div", "result-wrap");
+
+      // Stat-плитки: баланс и P&L первыми, затем статистика портфеля.
+      var grid = mkEl("div", "stat-grid");
+      grid.appendChild(statTile("💰 Баланс", money(b.current_balance) + " $"));
+      if (b.today_pnl !== undefined) grid.appendChild(statTile("Сегодня", money(b.today_pnl) + " $", cls(b.today_pnl)));
+      if (b.week_pnl !== undefined) grid.appendChild(statTile("Неделя", money(b.week_pnl) + " $", cls(b.week_pnl)));
+      grid.appendChild(statTile("Всего сделок", String(p.total_trades || 0)));
+      grid.appendChild(statTile("Win-rate", pct(p.win_rate_pct, 1)));
+      if (p.avg_result_pct !== null && p.avg_result_pct !== undefined) {
+        grid.appendChild(statTile("Средний результат", pct(p.avg_result_pct), cls(p.avg_result_pct)));
       }
-      showText(resultContainers["portfolio"], s);
+      if (p.best_trade_pct !== null && p.best_trade_pct !== undefined) {
+        grid.appendChild(statTile("Лучшая сделка", pct(p.best_trade_pct), "pos"));
+      }
+      if (p.worst_trade_pct !== null && p.worst_trade_pct !== undefined) {
+        grid.appendChild(statTile("Худшая сделка", pct(p.worst_trade_pct), "neg"));
+      }
+      if (p.max_drawdown_pct !== null && p.max_drawdown_pct !== undefined) {
+        grid.appendChild(statTile("Max просадка", pct(p.max_drawdown_pct), "neg"));
+      }
+      if (p.best_strategy_tag) grid.appendChild(statTile("Лучшая стратегия", p.best_strategy_tag));
+      if (p.best_hour_utc !== null && p.best_hour_utc !== undefined) {
+        grid.appendChild(statTile("Best Hour (UTC)", String(p.best_hour_utc)));
+      }
+      wrap.appendChild(grid);
+
+      // Mentor — карточка-совет
+      if (m.message) {
+        var card = panelCard();
+        card.appendChild(mkEl("div", "sb-title", "🤖 JARVIS Mentor"));
+        card.appendChild(mkEl("div", "sb-text", m.message));
+        if (m.trades_today !== undefined) {
+          var note = mkEl("div", "sb-text");
+          note.style.marginTop = "8px";
+          note.textContent = "Сделок сегодня: " + m.trades_today;
+          card.appendChild(note);
+        }
+        wrap.appendChild(card);
+      }
+
+      renderInto(el0, wrap);
     });
   }
 
@@ -1841,95 +2782,111 @@
     });
   }
 
-  // --- 📈 Trades страница (открытые сделки) ---
+  // --- 📈 Trades страница (открытые сделки — карточки) ---
   function menuTradesOverview() {
     var el = resultContainers["trades"];
     if (!el) return;
     clearResultEl(el);
     menuRun("trades", function () { return menuRequest("/api/trades/open?asset=" + MENU_ASSET); }, function (d) {
       if (!d.count || !d.trades || !d.trades.length) {
-        showText(el, "Открытых сделок по " + MENU_ASSET + " нет.");
+        renderInto(el, emptyCard("📭", "Открытых сделок нет",
+          "По " + MENU_ASSET + " сейчас нет открытых позиций."));
         return;
       }
-      var s = "### 📈 Открытые сделки\n\n";
-      d.trades.forEach(function (t) {
-        var dir = (t.direction || "").toUpperCase();
-        s += "- **#" + t.id + "** " + dir + " · вход " + t.entry_price +
-             (t.strategy_tag ? " · " + t.strategy_tag : "") + "\n";
-      });
-      showText(el, s);
+      var wrap = mkEl("div", "result-wrap");
+      d.trades.forEach(function (t) { wrap.appendChild(tradeCard(t)); });
+      renderInto(el, wrap);
     });
   }
 
-  // --- 📜 Trade History (пагинация — как в Telegram-боте: Page N / M + Prev/Next) ---
+  // Карточка сделки: полоса результата слева, направление/статус, Entry/Exit/Lot,
+  // крупный P/L справа, дата — мелким серым.
+  function tradeCard(t) {
+    var isOpen = (t.status || "OPEN") === "OPEN";
+    var pnlCls = "", pnlText = "—", amountText = "";
+    if (!isOpen && t.result_pct !== null && t.result_pct !== undefined) {
+      var num = Number(t.result_pct);
+      pnlCls = num >= 0 ? "pos" : "neg";
+      pnlText = (num >= 0 ? "+" : "") + num.toFixed(2) + "%";
+      if (t.result_amount !== null && t.result_amount !== undefined) {
+        var amt = Number(t.result_amount);
+        amountText = (amt >= 0 ? "+" : "") + amt.toFixed(2) + " $";
+      }
+    }
+    var card = mkEl("div", "trade-card " + (isOpen ? "open" : (pnlCls === "pos" ? "win" : "loss")));
+    card.setAttribute("data-trade-id", t.id);
+
+    var main = mkEl("div", "tc-main");
+    var head = mkEl("div", "tc-head");
+    head.appendChild(mkEl("span", "tc-dir", "#" + (t.id || "") + " " + (t.direction || "—")));
+    var st = mkEl("span", "tc-status", isOpen ? "Открыта" : "Закрыта");
+    head.appendChild(st);
+    if (t.strategy_tag) head.appendChild(mkEl("span", "tc-status", t.strategy_tag));
+    head.appendChild(mkEl("span", "tc-date", _fmtDate(t.closed_at || t.opened_at)));
+    main.appendChild(head);
+
+    var kv = mkEl("div", "tc-kv");
+    var lotStr = (t.lot_size !== null && t.lot_size !== undefined) ? String(t.lot_size) : "—";
+    var mkKV = function (label, value) {
+      var cell = mkEl("div");
+      cell.appendChild(mkEl("div", "k", label));
+      cell.appendChild(mkEl("div", "v", value));
+      kv.appendChild(cell);
+    };
+    mkKV("Entry", String(t.entry_price));
+    mkKV("Exit", t.exit_price !== null && t.exit_price !== undefined ? String(t.exit_price) : "—");
+    mkKV("Lot", lotStr);
+    main.appendChild(kv);
+    card.appendChild(main);
+
+    var pnl = mkEl("div", "tc-pnl");
+    if (isOpen) {
+      pnl.appendChild(mkEl("div", "p muted", "—"));
+    } else {
+      pnl.appendChild(mkEl("div", "p " + pnlCls, pnlText));
+      if (amountText) pnl.appendChild(mkEl("div", "a", amountText));
+    }
+    card.appendChild(pnl);
+
+    return card;
+  }
+
+  // --- 📜 Trade History (карточки сделок + пагинация как компонент) ---
   function menuTradeHistory(page) {
     page = page || 0;
     var el = resultContainers["trade-history"];
     menuRun("trade-history", function () { return menuRequest("/api/trades?asset=" + MENU_ASSET + "&page=" + page + "&limit=5"); }, function (d) {
       if (!el) return;
-      var lines = ["📜 **Trade History**"];
       if (!d.count || !d.trades || !d.trades.length) {
-        lines.push("");
-        lines.push("Сделок по " + MENU_ASSET + " пока нет.");
-        showText(el, lines.join("\n"));
+        renderInto(el, emptyCard("📜", "Сделок пока нет",
+          "По " + MENU_ASSET + " ещё не записано ни одной сделки."));
         return;
       }
-      lines.push("");
-      lines.push("Всего сделок: " + d.count);
-      lines.push("");
-      (d.trades).forEach(function (t) {
-        var date_str = _fmtDate(t.closed_at || t.opened_at);
-        var lot_str = (t.lot_size !== null && t.lot_size !== undefined) ? String(t.lot_size) : "—";
-        if ((t.status || "OPEN") === "OPEN") {
-          lines.push("🟡 " + (t.direction || "") + " (OPEN)");
-          lines.push("Entry: " + t.entry_price + "  •  Exit: —  •  Lot: " + lot_str);
-          lines.push("P/L: —  •  " + date_str);
-          lines.push("");
-        } else {
-          var emoji, sign;
-          if (t.result_pct !== null && t.result_pct !== undefined && t.result_pct > 0) { emoji = "🟢"; sign = "+"; }
-          else { emoji = "🔴"; sign = ""; }
-          var pnl = "—";
-          if (t.result_pct !== null && t.result_pct !== undefined) {
-            pnl = sign + Number(t.result_pct).toFixed(2) + "%";
-            if (t.result_amount !== null && t.result_amount !== undefined) {
-              pnl += " (" + sign + Number(t.result_amount).toFixed(2) + ")";
-            }
-          }
-          lines.push(emoji + " " + (t.direction || ""));
-          lines.push("Entry: " + t.entry_price + "  •  Exit: " + (t.exit_price != null ? t.exit_price : "—") + "  •  Lot: " + lot_str);
-          lines.push("P/L: " + pnl + "  •  " + date_str);
-          lines.push("");
-        }
-      });
-      if (lines[lines.length - 1] === "") lines.pop();
-      lines.push("");
-      lines.push("Всего сделок: " + d.count);
-      showText(el, lines.join("\n"));
-      // Пагинация — как в Telegram-боте: Page N / M + Prev/Next
-      var info = document.createElement("div");
-      info.style.cssText = "margin-top:12px; text-align:center; color:var(--muted); font-size:13px;";
-      info.textContent = "Page " + ((d.page || 0) + 1) + " / " + (d.total_pages || 1);
-      el.appendChild(info);
-      var nav = document.createElement("div");
-      nav.style.cssText = "display:flex; justify-content:center; gap:8px; margin-top:8px;";
+      var wrap = mkEl("div", "result-wrap");
+
+      // Список карточек сделок
+      var list = mkEl("div", "result-wrap");
+      d.trades.forEach(function (t) { list.appendChild(tradeCard(t)); });
+      wrap.appendChild(list);
+
+      // Пагинация — единый компонент снизу
+      var pager = mkEl("div", "pager");
       if (d.has_prev) {
-        var pb = document.createElement("button");
+        var pb = mkEl("button", "back-btn", "⬅️ Prev");
         pb.type = "button";
-        pb.textContent = "⬅️ Prev";
-        pb.className = "back-btn";
         pb.onclick = function () { menuTradeHistory((d.page || 0) - 1); };
-        nav.appendChild(pb);
+        pager.appendChild(pb);
       }
+      pager.appendChild(mkEl("span", "page-info", "Page " + ((d.page || 0) + 1) + " / " + (d.total_pages || 1)));
       if (d.has_next) {
-        var nb = document.createElement("button");
+        var nb = mkEl("button", "back-btn", "Next ➡️");
         nb.type = "button";
-        nb.textContent = "Next ➡️";
-        nb.className = "back-btn";
         nb.onclick = function () { menuTradeHistory((d.page || 0) + 1); };
-        nav.appendChild(nb);
+        pager.appendChild(nb);
       }
-      el.appendChild(nav);
+      wrap.appendChild(pager);
+
+      renderInto(el, wrap);
     });
   }
   // Форматировать ISO-дату/время как DD.MM.YYYY (как в боте).
@@ -1943,10 +2900,26 @@
     return day + "." + month + "." + year;
   }
 
-  // --- ➕ New Trade (открытие сделки) ---
+  // "дд.мм.гггг чч:мм" — для галереи скриншотов и подписей.
+  function fmtDateTime(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "—";
+    var day = String(d.getDate()).padStart(2, "0");
+    var month = String(d.getMonth() + 1).padStart(2, "0");
+    var year = d.getFullYear();
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    return day + "." + month + "." + year + " " + hh + ":" + mm;
+  }
+
+  // --- ➕ New Trade (открытие сделки + опциональный скриншот входа) ---
   function bindNewTrade() {
     var btn = document.getElementById("new-trade-submit");
     if (!btn) return;
+    var fileInput = document.getElementById("new-trade-shot");
+    var previewBox = document.getElementById("new-trade-shot-preview");
+    var picker = fileInput ? bindFileInput(fileInput, previewBox) : { getFile: function () { return null; }, clear: function () {} };
     btn.addEventListener("click", function () {
       var el = resultContainers["new-trade"];
       var direction = document.getElementById("new-trade-direction").value;
@@ -1987,6 +2960,34 @@
         if (t.lot_size) s += "Лот: " + t.lot_size + "\n";
         if (t.strategy_tag) s += "Стратегия: " + t.strategy_tag + "\n";
         showText(el, s);
+
+        // Если выбран скриншот — прикрепляем ПОСЛЕ создания сделки.
+        // Неудача анализа НЕ откатывает сделку: только показываем пометку.
+        var shot = picker.getFile();
+        if (shot) {
+          picker.clear();
+          var fd = new FormData();
+          fd.append("image", shot);
+          var note = mkEl("div", "sb-text");
+          note.style.marginTop = "8px";
+          note.textContent = "⏳ Прикрепляю скриншот…";
+          el.appendChild(note);
+          menuRequest("/api/trades/" + t.id + "/screenshot", { method: "POST", body: fd })
+            .then(function (r2) {
+              if (r2.ok && r2.data && r2.data.status === "ok") {
+                note.textContent = "📷 Скриншот прикреплён";
+                note.style.color = "var(--green)";
+              } else {
+                note.textContent = "⚠️ Скриншот не прикреплён: " +
+                  ((r2.data && r2.data.detail) ? r2.data.detail : "ошибка анализа");
+                note.style.color = "var(--red)";
+              }
+            })
+            .catch(function () {
+              note.textContent = "⚠️ Скриншот не прикреплён: сеть недоступна";
+              note.style.color = "var(--red)";
+            });
+        }
       }).catch(function () {
         setMenuLoading(false);
         setMenuError("Не удалось связаться с сервером.");
@@ -1997,29 +2998,122 @@
   // --- 📊 Statistics ---
   function menuStats() {
     menuRun("trade-stats", function () { return menuRequest("/api/trades/stats?asset=" + MENU_ASSET); }, function (d) {
+      var el0 = resultContainers["trade-stats"];
+      if (!el0) return;
       var o = d.overall || {};
-      var s = "### 📊 Статистика сделок\n\n";
-      s += "| Показатель | Значение |\n|---|---|\n";
-      s += "| Всего сделок | " + (o.total_trades || 0) + " |\n";
-      s += "| Win-rate | " + pct(o.win_rate_pct, 1) + " |\n";
-      s += "| Чистый результат | " + pct(o.net_profit_pct) + " |\n";
-      s += "| Средний RR | " + (o.avg_rr === null || o.avg_rr === undefined ? "—" : o.avg_rr.toFixed(2)) + " |\n";
-      if (o.current_streak) s += "| Серия | " + o.current_streak + " |\n";
       var dd = d.drawdown || {};
-      if (dd.max_drawdown_pct !== undefined) s += "| Max просадка | " + pct(dd.max_drawdown_pct) + " |\n";
+      var wrap = mkEl("div", "result-wrap");
+
+      // Stat-плитки по ключевым метрикам
+      var grid = mkEl("div", "stat-grid");
+      grid.appendChild(statTile("Всего сделок", String(o.total_trades || 0)));
+      grid.appendChild(statTile("Win-rate", pct(o.win_rate_pct, 1)));
+      if (o.net_profit_pct !== undefined && o.net_profit_pct !== null) {
+        grid.appendChild(statTile("Чистый результат", pct(o.net_profit_pct), cls(o.net_profit_pct)));
+      }
+      grid.appendChild(statTile("Средний RR", (o.avg_rr === null || o.avg_rr === undefined) ? "—" : o.avg_rr.toFixed(2)));
+      if (o.avg_trade_pct !== undefined && o.avg_trade_pct !== null) {
+        grid.appendChild(statTile("Средняя сделка", pct(o.avg_trade_pct), cls(o.avg_trade_pct)));
+      }
+      if (o.current_streak) grid.appendChild(statTile("Серия", o.current_streak));
+      if (dd.max_drawdown_pct !== undefined && dd.max_drawdown_pct !== null) {
+        grid.appendChild(statTile("Max просадка", pct(dd.max_drawdown_pct), "neg"));
+      }
+      wrap.appendChild(grid);
+
+      // Разбивка по стратегиям — стилизованная таблица (не markdown)
       var wr = (d.by_strategy && d.by_strategy.win_rate) || [];
       if (wr.length) {
-        s += "\n**По стратегиям:**\n\n";
-        s += "| Стратегия | Сделок | Win-rate |\n|---|---|---|\n";
+        var card = panelCard();
+        card.appendChild(mkEl("div", "sb-title", "📊 По стратегиям"));
+        var table = document.createElement("table");
+        table.className = "data-table";
+        table.innerHTML = "<thead><tr><th>Стратегия</th><th class='num'>Сделок</th><th class='num'>Win-rate</th></tr></thead><tbody></tbody>";
+        var tbody = table.querySelector("tbody");
         wr.forEach(function (r) {
-          s += "| " + (r.strategy_tag || "—") + " | " + (r.trades || 0) + " | " + pct(r.win_rate_pct, 1) + " |\n";
+          var tr = document.createElement("tr");
+          var td1 = document.createElement("td");
+          td1.textContent = r.strategy_tag || "—";
+          var td2 = document.createElement("td");
+          td2.className = "num";
+          td2.textContent = String(r.trades || 0);
+          var td3 = document.createElement("td");
+          td3.className = "num";
+          td3.textContent = pct(r.win_rate_pct, 1);
+          tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
+          tbody.appendChild(tr);
         });
+        card.appendChild(table);
+        wrap.appendChild(card);
       }
-      showText(resultContainers["trade-stats"], s);
+
+      renderInto(el0, wrap);
     });
   }
 
-  // --- 🧠 Похожие ситуации ---
+  // Карточка одной похожей ситуации: дата + направление, заметный итог,
+  // «похоже по» и заметка — вторичным текстом.
+  function situationCard(sit, index) {
+    var card = mkEl("div", "situation-card");
+
+    var head = mkEl("div", "sc-head");
+    head.appendChild(mkEl("span", "sc-date", "#" + (index + 1) + " · " + (sit.date || "—")));
+    if (sit.direction) head.appendChild(mkEl("span", "pill " + String(sit.direction).toLowerCase(), sit.direction));
+    if (sit.has_screenshot) head.appendChild(mkEl("span", "pill", "📷"));
+    card.appendChild(head);
+
+    // Итог: ✅/❌ с цветом и % результата
+    var out = mkEl("div", "sc-outcome");
+    if (typeof sit.result_pct === "number") {
+      var ok = sit.result_pct > 0;
+      var pctTxt = pct(sit.result_pct);
+      out.appendChild(mkEl("span", null, ok ? "✅" : "❌"));
+      out.appendChild(mkEl("span", "sc-result " + (ok ? "pos" : "neg"), pctTxt));
+      if (sit.outcome) out.appendChild(mkEl("span", "sc-meta", sit.outcome));
+    } else if (sit.was_correct === true) {
+      out.appendChild(mkEl("span", null, "✅"));
+      out.appendChild(mkEl("span", "sc-result pos", "Верно"));
+      if (sit.outcome) out.appendChild(mkEl("span", "sc-meta", sit.outcome));
+    } else if (sit.was_correct === false) {
+      out.appendChild(mkEl("span", null, "❌"));
+      out.appendChild(mkEl("span", "sc-result neg", "Ошибка"));
+      if (sit.outcome) out.appendChild(mkEl("span", "sc-meta", sit.outcome));
+    } else if (sit.outcome) {
+      out.appendChild(mkEl("span", "sc-meta", sit.outcome));
+    }
+    card.appendChild(out);
+
+    if (sit.similarity_reason) {
+      card.appendChild(mkEl("div", "sc-meta", "💡 Похоже по: " + sit.similarity_reason));
+    }
+    if (sit.notes) {
+      card.appendChild(mkEl("div", "sc-notes", "📌 " + sit.notes));
+    }
+    return card;
+  }
+
+  // Отрисовка ответа /api/similar-situations: все статусы — карточками.
+  function renderSimilarResults(container, d) {
+    if (!container) return;
+    var wrap = mkEl("div", "result-wrap");
+    if (d.status === "need_description") {
+      wrap.appendChild(emptyCard("✍️", "Нужно описание", d.message || "Опишите ситуацию словами."));
+    } else if (d.status === "insufficient_history") {
+      wrap.appendChild(emptyCard("📉", "Недостаточно истории",
+        "Нужно минимум " + (d.min_required || 5) + " завершённых ситуаций, сейчас " + (d.count || 0) + "."));
+    } else if (d.status === "ai_error") {
+      wrap.appendChild(emptyCard("⚠️", "AI-сервис недоступен", d.message || "Попробуйте позже."));
+    } else if (d.status === "no_results") {
+      wrap.appendChild(emptyCard("🔍", "Ничего не найдено", d.message || "Похожих ситуаций нет."));
+    } else if (d.situations && d.situations.length) {
+      d.situations.forEach(function (sit, i) { wrap.appendChild(situationCard(sit, i)); });
+    } else {
+      wrap.appendChild(emptyCard("🔍", "Ничего не найдено", "Похожих ситуаций нет."));
+    }
+    renderInto(container, wrap);
+  }
+
+  // --- 🧠 Похожие ситуации (текст и/или скриншот) ---
   function initSimilarForm() {
     var el = resultContainers["similar"];
     if (!el) return;
@@ -2032,6 +3126,22 @@
     ta.style.cssText = "width:100%; background:var(--panel-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px; resize:vertical; min-height:70px; font-family:inherit;";
     ta.placeholder = "Например: золото пробило сопротивление 2450 и держится выше него…";
     el.appendChild(ta);
+
+    // Скриншот текущего графика — опционально, уходит в multipart POST.
+    var fl = document.createElement("label");
+    fl.className = "file-label";
+    fl.textContent = "📷 Или прикрепите скриншот текущего графика:";
+    el.appendChild(fl);
+    var fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/*";
+    fileInput.className = "form-field";
+    el.appendChild(fileInput);
+    var previewBox = document.createElement("div");
+    previewBox.className = "file-preview-box";
+    el.appendChild(previewBox);
+    var picker = bindFileInput(fileInput, previewBox);
+
     var btn = document.createElement("button");
     btn.textContent = "🔎 Найти похожие";
     btn.style.cssText = "background:var(--accent); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; margin-top:8px;";
@@ -2041,85 +3151,98 @@
 
     btn.addEventListener("click", function () {
       var desc = ta.value.trim();
+      var file = picker.getFile();
+      if (file) {
+        var fd = new FormData();
+        fd.append("asset", MENU_ASSET);
+        if (desc) fd.append("description", desc);
+        fd.append("image", file);
+        menuRun("similar", function () {
+          return menuRequest("/api/similar-situations", { method: "POST", body: fd });
+        }, function (d) {
+          renderSimilarResults(el, d);
+        });
+        picker.clear();
+        return;
+      }
+      if (!desc) { setMenuError("Опишите ситуацию текстом или прикрепите скриншот."); return; }
       var q = "/api/similar-situations?asset=" + encodeURIComponent(MENU_ASSET) + "&description=" + encodeURIComponent(desc);
       menuRun("similar", function () { return menuRequest(q); }, function (d) {
-        if (d.status === "need_description") { showText(el, d.message || "Опишите ситуацию словами."); return; }
-        if (d.status === "insufficient_history") {
-          showText(el, "Пока недостаточно истории: нужно минимум " + (d.min_required || 5) + " завершённых ситуаций, сейчас " + (d.count || 0) + ".");
-          return;
-        }
-        if (d.status === "ai_error") { setMenuError(d.message || "AI-сервис сейчас недоступен. Попробуйте позже."); return; }
-        if (d.status === "no_results") { showText(el, d.message || "Похожих ситуаций не найдено."); return; }
-        var s = "### 🧠 Похожие ситуации\n\n";
-        if (!d.situations || !d.situations.length) {
-          s += "Ничего не найдено.";
-        } else {
-          d.situations.forEach(function (sit, i) {
-            s += "**" + (i + 1) + ". " + (sit.date || "—") + "** " + (sit.direction || "") + "\n";
-            if (sit.outcome) s += "- Итог: " + sit.outcome + "\n";
-            if (sit.result_pct !== null && sit.result_pct !== undefined) s += "- Результат: " + pct(sit.result_pct) + "\n";
-            if (sit.similarity_reason) s += "- 💡 " + sit.similarity_reason + "\n";
-            if (sit.notes) s += "- 📌 " + sit.notes + "\n";
-            s += "\n";
-          });
-        }
-        showText(el, s);
+        renderSimilarResults(el, d);
       });
     });
   }
 
-  // --- 📅 Economic Calendar ---
+  // --- 📅 Economic Calendar (таймлайн событий) ---
   function menuCalendar() {
     menuRun("calendar", function () { return menuRequest("/api/calendar/today"); }, function (d) {
-      var s = "### 📅 Экономический календарь\n\n";
-      s += "Таймзона: **" + (d.tz_label || "GMT") + "**\n\n";
+      var el0 = resultContainers["calendar"];
+      if (!el0) return;
+      var wrap = mkEl("div", "result-wrap");
+
+      var head = panelCard();
+      head.appendChild(mkEl("div", "sb-title", "🕐 Таймзона"));
+      head.appendChild(mkEl("div", "sb-text", d.tz_label || "GMT"));
+      wrap.appendChild(head);
+
       if (!d.events || !d.events.length) {
-        s += "Событий на сегодня нет.";
+        wrap.appendChild(emptyCard("📅", "Событий на сегодня нет",
+          "Экономический календарь пуст. Загляните позже — новые события появятся по мере публикации."));
       } else {
-        s += "| Время | Валюта | Событие | Важность |\n|---|---|---|---|\n";
+        var tl = mkEl("div", "timeline");
         d.events.forEach(function (e) {
-          s += "| " + (e.time || "—") + " | " + (e.currency || "—") + " | " + (e.event || "—") + " | " + (e.importance || "—") + " |\n";
+          var item = mkEl("div", "tl-item");
+          var row = mkEl("div", "tl-row");
+          row.appendChild(mkEl("span", "tl-time", e.time || "—"));
+          if (e.currency) row.appendChild(mkEl("span", "tl-currency", e.currency));
+          row.appendChild(mkEl("span", "tl-event", e.event || "—"));
+          // Бейдж важности: 🔴 High / 🟡 Medium
+          var imp = String(e.importance || "").toLowerCase();
+          if (imp === "high" || imp === "medium") {
+            row.appendChild(mkEl("span", "imp-badge " + imp, imp === "high" ? "🔴 High" : "🟡 Medium"));
+          } else if (e.importance) {
+            row.appendChild(mkEl("span", "imp-badge", e.importance));
+          }
+          item.appendChild(row);
+          if (e.impact) {
+            item.appendChild(mkEl("div", "tl-impact", "🥇 " + e.impact));
+          }
+          tl.appendChild(item);
         });
-        s += "\n**Влияние на золото:**\n";
-        d.events.forEach(function (e) {
-          if (e.impact) s += "- **" + (e.event || "") + "**: " + e.impact + "\n";
-        });
+        wrap.appendChild(tl);
       }
-      showText(resultContainers["calendar"], s);
+
+      renderInto(el0, wrap);
     });
   }
 
-  // --- 📷 Analyze Screenshot (анализ через /api/similar-situations) ---
+  // --- 📷 Analyze Screenshot (анализ картинки или поиск похожих по тексту) ---
   function bindScreenshot() {
     var btn = document.getElementById("screenshot-submit");
     if (!btn) return;
+    var fileInput = document.getElementById("screenshot-file");
+    var previewBox = document.getElementById("screenshot-file-preview");
+    var picker = fileInput ? bindFileInput(fileInput, previewBox) : { getFile: function () { return null; }, clear: function () {} };
     btn.addEventListener("click", function () {
       var el = resultContainers["screenshot"];
+      var file = picker.getFile();
       var desc = document.getElementById("screenshot-desc").value.trim();
-      if (!desc) { setMenuError("Опишите сделку или ситуацию."); return; }
+      if (file) {
+        // Есть файл — AI-анализ скриншота (POST /api/screenshots/analyze).
+        var fd = new FormData();
+        fd.append("image", file);
+        menuRun("screenshot", function () {
+          return menuRequest("/api/screenshots/analyze", { method: "POST", body: fd });
+        }, function (d) {
+          renderScreenshotAnalysis(el, d);
+        });
+        picker.clear();
+        return;
+      }
+      if (!desc) { setMenuError("Выберите скриншот или опишите ситуацию текстом."); return; }
       var q = "/api/similar-situations?asset=" + encodeURIComponent(MENU_ASSET) + "&description=" + encodeURIComponent(desc);
       menuRun("screenshot", function () { return menuRequest(q); }, function (d) {
-        if (d.status === "need_description") { showText(el, d.message || "Опишите ситуацию словами."); return; }
-        if (d.status === "insufficient_history") {
-          showText(el, "Пока недостаточно истории: нужно минимум " + (d.min_required || 5) + " завершённых ситуаций, сейчас " + (d.count || 0) + ".");
-          return;
-        }
-        if (d.status === "ai_error") { setMenuError(d.message || "AI-сервис сейчас недоступен. Попробуйте позже."); return; }
-        if (d.status === "no_results") { showText(el, d.message || "Похожих ситуаций не найдено."); return; }
-        var s = "### 📷 Анализ скриншота — похожие ситуации\n\n";
-        if (!d.situations || !d.situations.length) {
-          s += "Ничего не найдено.";
-        } else {
-          d.situations.forEach(function (sit, i) {
-            s += "**" + (i + 1) + ". " + (sit.date || "—") + "** " + (sit.direction || "") + "\n";
-            if (sit.outcome) s += "- Итог: " + sit.outcome + "\n";
-            if (sit.result_pct !== null && sit.result_pct !== undefined) s += "- Результат: " + pct(sit.result_pct) + "\n";
-            if (sit.similarity_reason) s += "- 💡 " + sit.similarity_reason + "\n";
-            if (sit.notes) s += "- 📌 " + sit.notes + "\n";
-            s += "\n";
-          });
-        }
-        showText(el, s);
+        renderSimilarResults(el, d);
       });
     });
   }

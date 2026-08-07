@@ -11,9 +11,11 @@ REST-роутер локального сайта JARVIS.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,8 @@ from app.api.schemas import (
     NewsPeriodResponse,
     OpenTradesResponse,
     PortfolioResponse,
+    ScreenshotAnalyzeResponse,
+    ScreenshotListResponse,
     SentimentResponse,
     SimilarSituationsResponse,
     TradeCloseRequest,
@@ -31,6 +35,7 @@ from app.api.schemas import (
     TradeCreateRequest,
     TradeCreateResponse,
     TradeHistoryResponse,
+    TradeScreenshotResponse,
     TradeStatsResponse,
     VoiceResponse,
 )
@@ -46,6 +51,56 @@ Db = Annotated[Session, Depends(get_db)]
 
 def _not_found_ticker(exc: api_service.AssetNotFoundError) -> HTTPException:
     return HTTPException(status_code=404, detail=f"Неизвестный тикер: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# Валидация загружаемого изображения (все screenshot-эндпоинты)
+# ---------------------------------------------------------------------------
+
+_IMAGE_MAGIC = (
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _sniff_image_mime(data: bytes) -> str | None:
+    """Определить mime по magic-байтам (не доверяем только content-type)."""
+    for magic, mime in _IMAGE_MAGIC:
+        if data[: len(magic)] == magic:
+            return mime
+    return None
+
+
+async def _read_screenshot_upload(image: UploadFile) -> tuple[bytes, str]:
+    """Прочитать и проверить загруженное изображение. 422 при отказе.
+
+    Проверки: не пусто, ≤ MAX_SCREENSHOT_BYTES, content-type image/* или
+    magic-байты известного формата. Возвращает (байты, mime).
+    """
+    ctype = (image.content_type or "").lower()
+    data = await image.read()
+    if not data:
+        raise HTTPException(status_code=422, detail="Файл пустой — выберите изображение.")
+    if len(data) > api_service.MAX_SCREENSHOT_BYTES:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Файл слишком большой: максимум "
+                f"{api_service.MAX_SCREENSHOT_BYTES // (1024 * 1024)} MB."
+            ),
+        )
+    sniffed = _sniff_image_mime(data)
+    if sniffed is not None:
+        return data, sniffed
+    if ctype.startswith("image/"):
+        # Неизвестный image/* формат (webp и т.п.) — сохраняем как JPEG.
+        return data, "image/jpeg"
+    raise HTTPException(
+        status_code=422,
+        detail=f"Файл не является изображением (content-type: {ctype or 'не определён'}).",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -193,6 +248,23 @@ def trades_close(trade_id: int, payload: TradeCloseRequest, db: Db = None):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@router.post("/trades/{trade_id}/screenshot", response_model=TradeScreenshotResponse)
+async def trade_screenshot(trade_id: int, image: UploadFile = File(...), db: Db = None):
+    """Прикрепить скриншот к уже созданной сделке (после POST /api/trades).
+
+    Анализирует и сохраняет ScreenshotAnalysis с trade_id (source=trade_journal).
+    Вызывается после успешного создания сделки, поэтому при неудаче анализа
+    сделка НЕ откатывается.
+    """
+    image_bytes, mime = await _read_screenshot_upload(image)
+    try:
+        return await api_service.attach_trade_screenshot_service(
+            db, trade_id, image_bytes, mime
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 # ---------------------------------------------------------------------------
 # POST /api/portfolio/balance  (пополнение/снятие через существующий движок)
 # ---------------------------------------------------------------------------
@@ -268,9 +340,80 @@ async def similar_situations(
 ):
     """Поиск похожих ситуаций в истории (Market History по тексту)."""
     try:
-        return await api_service.get_similar_situations_service(db, asset, description)
+        result = await api_service.get_similar_situations_service(db, asset, description)
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
+    # "_screenshot_path" — приватный ключ голосового конвейера (читает файл и
+    # отдаёт base64 отдельным списком similar_situations_images). В HTTP-ответ
+    # серверный путь не уходит — вырезаем перед сериализацией.
+    for situation in result.get("situations") or []:
+        situation.pop("_screenshot_path", None)
+    return result
+
+
+@router.post("/similar-situations", response_model=SimilarSituationsResponse)
+async def similar_situations_with_image(
+    asset: str = Form("XAUUSD"),
+    description: str | None = Form(None),
+    image: Annotated[UploadFile | None, File()] = None,
+    db: Db = None,
+):
+    """Поиск похожих ситуаций по скриншоту и/или текстовому описанию.
+
+    multipart: image (опционально) + description (опционально). Хотя бы одно
+    из них должно быть, иначе сервис вернёт need_description. Та же логика,
+    что handle_market_history_query: analyze_chart_screenshot → signature →
+    rank_similar_market_situations.
+    """
+    image_bytes = None
+    if image is not None and image.filename:
+        image_bytes, _ = await _read_screenshot_upload(image)
+    try:
+        result = await api_service.get_similar_situations_service(
+            db, asset, description or "", image_bytes
+        )
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
+    for situation in result.get("situations") or []:
+        situation.pop("_screenshot_path", None)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Screenshots: анализ / галерея / картинка
+# ---------------------------------------------------------------------------
+
+
+@router.post("/screenshots/analyze", response_model=ScreenshotAnalyzeResponse)
+async def screenshot_analyze(image: UploadFile = File(...), db: Db = None):
+    """Анализ скриншота графика (SMC): trend/structure/liquidity/FVG и т.д.
+
+    Сохраняет запись ScreenshotAnalysis (память для Market History) —
+    аналог handle_screenshot_message из Telegram-бота.
+    """
+    image_bytes, mime = await _read_screenshot_upload(image)
+    return await api_service.analyze_screenshot_service(db, image_bytes, mime)
+
+
+@router.get("/screenshots", response_model=ScreenshotListResponse)
+def screenshot_list(limit: int = Query(20, ge=1, le=100), db: Db = None):
+    """Галерея последних ScreenshotAnalysis. Путь к файлу наружу НЕ отдаётся."""
+    return api_service.list_screenshots_service(db, limit)
+
+
+@router.get("/screenshots/{screenshot_id}/image")
+def screenshot_image(screenshot_id: int, db: Db = None) -> FileResponse:
+    """Сам файл скриншота. Только если путь записи лежит внутри SCREENSHOTS_DIR
+    (защита от path traversal) и файл существует."""
+    path = api_service.get_screenshot_image_file(db, screenshot_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Скриншот не найден.")
+    media_type = (
+        "image/png"
+        if path.suffix.lower() == ".png"
+        else ("image/gif" if path.suffix.lower() == ".gif" else "image/jpeg")
+    )
+    return FileResponse(path, media_type=media_type)
 
 
 # ---------------------------------------------------------------------------

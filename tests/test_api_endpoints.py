@@ -661,6 +661,44 @@ def test_similar_situations_shape(monkeypatch, client):
     assert body["situations"][0]["direction"] == "BUY"
 
 
+def test_similar_situations_strips_screenshot_path(monkeypatch, client):
+    """Серверный путь к скриншоту (приватный ключ _screenshot_path) не должен
+    утекать в HTTP-ответ — роут вырезает его перед сериализацией."""
+    async def fake_similar(db, asset, description):
+        return {
+            "status": "ok",
+            "count": 1,
+            "min_required": 5,
+            "situations": [
+                {
+                    "date": "2026-07-01",
+                    "direction": "BUY",
+                    "outcome": "Прибыль",
+                    "result_pct": 1.2,
+                    "is_profit": True,
+                    "was_correct": True,
+                    "notes": "Пробой сопротивления",
+                    "summary": "Импульс после консолидации",
+                    "similarity_reason": "Похожая консолидация",
+                    "has_screenshot": True,
+                    "_screenshot_path": "C:\\data\\screenshots\\s_1.png",
+                }
+            ],
+        }
+
+    from app.api import service as api_service
+    monkeypatch.setattr(api_service, "get_similar_situations_service", fake_similar)
+
+    r = client.get("/api/similar-situations?asset=XAUUSD&description=пробой")
+    assert r.status_code == 200
+    body = r.json()
+    situation = body["situations"][0]
+    assert situation["has_screenshot"] is True
+    assert "_screenshot_path" not in situation
+    assert "screenshot_path" not in situation
+    assert "C:\\data\\screenshots" not in r.text
+
+
 def test_similar_situations_need_description(monkeypatch, client):
     async def fake_similar(db, asset, description):
         return {"status": "need_description", "message": "Опишите ситуацию словами."}
@@ -732,3 +770,206 @@ def test_similar_situations_insufficient_history_route(monkeypatch, client):
     assert r.status_code == 200
     assert r.json()["status"] == "insufficient_history"
     assert r.json()["count"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Screenshots: POST /api/screenshots/analyze, gallery, trade attach
+# ---------------------------------------------------------------------------
+
+
+def _png_bytes() -> bytes:
+    """Минимально валидный PNG (magic-байты достаточно для _sniff_image_mime)."""
+    return b"\x89PNG\r\n\x1a\n" + b"fakepngdata"
+
+
+def test_screenshots_analyze_ok(monkeypatch, client, db_session):
+    """POST /api/screenshots/analyze: ok → analysis отдаётся, запись сохранена."""
+    from app.api import service as api_service
+
+    async def fake_analyze(db, image_bytes, mime_type="image/jpeg"):
+        return {"status": "ok", "analysis": {"trend": "Up", "risk": "Low"}}
+
+    monkeypatch.setattr(api_service, "analyze_screenshot_service", fake_analyze)
+
+    r = client.post(
+        "/api/screenshots/analyze",
+        files={"image": ("chart.png", _png_bytes(), "image/png")},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["analysis"]["trend"] == "Up"
+
+
+def test_screenshots_analyze_rejects_non_image(client):
+    """422 для файла, который не похож на изображение (content-type + magic)."""
+    r = client.post(
+        "/api/screenshots/analyze",
+        files={"image": ("readme.txt", b"hello", "text/plain")},
+    )
+    assert r.status_code == 422
+    assert "изображени" in r.json()["detail"]
+
+
+def test_screenshots_analyze_rejects_too_large(client):
+    """422 для файла больше 8 MB — до того, как он уйдёт в AI."""
+    big = _png_bytes() + b"\x00" * (8 * 1024 * 1024 + 1)
+    r = client.post(
+        "/api/screenshots/analyze",
+        files={"image": ("big.png", big, "image/png")},
+    )
+    assert r.status_code == 422
+    assert "слишком большой" in r.json()["detail"]
+
+
+def test_screenshots_list_no_path_leak(monkeypatch, client, db_session):
+    """Галерея не отдаёт image_path наружу; raw_analysis парсится в dict."""
+    from app.api import service as api_service
+
+    def fake_list(db, limit=20):
+        return {
+            "count": 1,
+            "items": [
+                {
+                    "id": 7,
+                    "created_at": None,
+                    "source": "analyze_screenshot",
+                    "trade_id": None,
+                    "raw_analysis": {"trend": "Up"},
+                    "pattern_summary": "Импульс вверх",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(api_service, "list_screenshots_service", fake_list)
+
+    r = client.get("/api/screenshots?limit=20")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 1
+    item = body["items"][0]
+    assert item["raw_analysis"]["trend"] == "Up"
+    assert "image_path" not in item
+    assert "screenshot" not in item
+
+
+def test_screenshots_image_404_unknown(db_session, client):
+    """GET /api/screenshots/{id}/image — 404 для несуществующей записи."""
+    r = client.get("/api/screenshots/999999/image")
+    assert r.status_code == 404
+
+
+def test_screenshots_image_path_traversal_blocked(db_session, client):
+    """Путь вне SCREENSHOTS_DIR не отдаётся — реальный сервис отклоняет его.
+
+    Пишем в БД запись с абсолютным путём за пределами директории скриншотов
+    (неподконтрольный путь из «внешнего» источника) и проверяем, что роут
+    отвечает 404, а не отдаёт файл.
+    """
+    from pathlib import Path
+
+    from app.models import ScreenshotAnalysis
+
+    record = ScreenshotAnalysis(
+        image_path=str(Path("C:/Windows/system32/notepad.exe")),
+        raw_analysis_json='{"trend": "Up"}',
+        source="analyze_screenshot",
+    )
+    db_session.add(record)
+    db_session.commit()
+
+    r = client.get(f"/api/screenshots/{record.id}/image")
+    assert r.status_code == 404
+
+
+def test_screenshots_image_roundtrip_serves_real_file(db_session, client, tmp_path, monkeypatch):
+    """Реальный файл на диске отдаётся через GET /api/screenshots/{id}/image.
+
+    Регрессионный тест на off-by-one в service.py: читатель (app/api/service.py)
+    и писатель (app/file_storage.py) должны резолвить корень проекта одинаково.
+    Раньше читатель искал файл в <root>/app/data/screenshots, писатель клал в
+    <root>/data/screenshots → is_file() всегда False → 404 → сломанные превью.
+    """
+    from pathlib import Path
+
+    from app.config import settings
+    from app.file_storage import save_screenshot_file
+    from app.models import ScreenshotAnalysis
+
+    monkeypatch.setattr(settings, "SCREENSHOTS_DIR", str(tmp_path))
+
+    png = _png_bytes()
+    image_path = save_screenshot_file(png, "image/png")
+    record = ScreenshotAnalysis(
+        image_path=image_path,
+        raw_analysis_json='{"trend": "Up"}',
+        source="analyze_screenshot",
+    )
+    db_session.add(record)
+    db_session.commit()
+
+    r = client.get(f"/api/screenshots/{record.id}/image")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("image/png")
+    assert r.content == png
+
+
+def test_similar_situations_post_with_image(monkeypatch, client):
+    """POST /api/similar-situations: multipart image → ok, путь вырезан."""
+    from app.api import service as api_service
+
+    async def fake_similar(db, asset, description, image_bytes=None):
+        assert image_bytes is not None
+        return {
+            "status": "ok",
+            "count": 1,
+            "min_required": 5,
+            "situations": [
+                {
+                    "date": "2026-07-01",
+                    "direction": "BUY",
+                    "outcome": "Прибыль",
+                    "result_pct": 1.2,
+                    "is_profit": True,
+                    "was_correct": True,
+                    "notes": "Пробой",
+                    "summary": "Импульс",
+                    "similarity_reason": "Похожа",
+                    "has_screenshot": True,
+                    "_screenshot_path": "C:\\data\\screenshots\\s.png",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(api_service, "get_similar_situations_service", fake_similar)
+
+    r = client.post(
+        "/api/similar-situations",
+        data={"description": "пробой"},
+        files={"image": ("chart.png", _png_bytes(), "image/png")},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert "_screenshot_path" not in body["situations"][0]
+
+
+def test_trade_screenshot_attach_ok(monkeypatch, client):
+    """POST /api/trades/{id}/screenshot: ok → screenshot_id, path не уходит."""
+    from app.api import service as api_service
+
+    async def fake_attach(db, trade_id, image_bytes, mime_type="image/jpeg"):
+        return {"status": "ok", "trade_id": 5, "screenshot_id": 12}
+
+    monkeypatch.setattr(api_service, "attach_trade_screenshot_service", fake_attach)
+
+    r = client.post(
+        "/api/trades/5/screenshot",
+        files={"image": ("chart.png", _png_bytes(), "image/png")},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["trade_id"] == 5
+    assert body["screenshot_id"] == 12
+    assert "image_path" not in body

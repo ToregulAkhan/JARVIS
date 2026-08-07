@@ -501,7 +501,7 @@ def _extract_similar_images(result: dict) -> list[dict]:
     """Собрать base64-скриншоты найденных ситуаций для фронтенда.
 
     Байты картинок НЕ попадают в tool result модели: здесь мы вычитываем их
-    отдельным списком и убираем screenshot_path из ситуаций, чтобы путь не
+    отдельным списком и убираем _screenshot_path из ситуаций, чтобы путь не
     утёк ни в LLM, ни на страницу. index — позиция ситуации в списке, чтобы
     фронтенд мог сматчить картинку с текстовой карточкой.
     """
@@ -513,7 +513,7 @@ def _extract_similar_images(result: dict) -> list[dict]:
     images: list[dict] = []
     for index, situation in enumerate(situations):
         has_ss = situation.get("has_screenshot", False)
-        path = situation.pop("screenshot_path", None)
+        path = situation.pop("_screenshot_path", None)
         logger.info(
             "[screenshot_diag] situation[%d]: has_screenshot=%s path=%r kind=%s date=%s",
             index, has_ss, path, situation.get("kind"), situation.get("date"),

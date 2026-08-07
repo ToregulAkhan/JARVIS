@@ -692,7 +692,7 @@ async def test_get_similar_situations_with_screenshots(monkeypatch, clean_sessio
                     "notes": "test", "summary": "Situation 1",
                     "similarity_reason": "similar pattern",
                     "has_screenshot": True,
-                    "screenshot_path": str(ss_file),
+                    "_screenshot_path": str(ss_file),
                 }
             ],
         }
@@ -739,7 +739,7 @@ async def test_get_similar_situations_no_screenshots(monkeypatch, clean_sessions
                     "notes": "test", "summary": "Situation 2",
                     "similarity_reason": "similar pattern",
                     "has_screenshot": False,
-                    "screenshot_path": None,
+                    "_screenshot_path": None,
                 }
             ],
         }
@@ -1059,7 +1059,7 @@ async def test_find_similar_situation_triggers_retry_and_shows_screenshots(
                     "notes": "test", "summary": "Situation 1",
                     "similarity_reason": "similar pattern",
                     "has_screenshot": True,
-                    "screenshot_path": str(ss_file),
+                    "_screenshot_path": str(ss_file),
                 }
             ],
         }

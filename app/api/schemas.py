@@ -171,19 +171,27 @@ class AssetReportResponse(BaseModel):
     """Консолидированный отчёт async_generate_asset_report (_finalize_report).
 
     `report` — AI-часть (AssetReport), плюс метаданные сводки.
+
+    `empty`/`message` — случай «нет новостей для анализа»: сервис тогда
+    возвращает только эти два поля (см. get_asset_report_service), поэтому
+    остальные поля имеют дефолты, чтобы ответ сериализовался без 500.
     """
 
-    ticker: str
-    direction: Literal["UP", "DOWN", "NEUTRAL"]
-    confidence: float
-    news_summary: list[str]
-    reasoning: str
-    recommendation: Literal["BUY", "SELL", "HOLD"]
-    risk_level: Literal["LOW", "MEDIUM", "HIGH"]
+    model_config = ConfigDict(extra="ignore")
+
+    empty: bool = False
+    message: Optional[str] = None
+    ticker: str = ""
+    direction: Literal["UP", "DOWN", "NEUTRAL"] = "NEUTRAL"
+    confidence: float = 0.0
+    news_summary: list[str] = []
+    reasoning: str = ""
+    recommendation: Literal["BUY", "SELL", "HOLD"] = "HOLD"
+    risk_level: Literal["LOW", "MEDIUM", "HIGH"] = "MEDIUM"
     technical: Optional[dict] = None
-    news_count: int
-    generated_at: datetime
-    ai_synthesized: bool
+    news_count: int = 0
+    generated_at: datetime = Field(default_factory=datetime.now)
+    ai_synthesized: bool = False
     report: Optional[AssetReport] = None
 
 
@@ -372,6 +380,54 @@ class TradeCreateResponse(BaseModel):
     message: str
     trade: Optional[TradeOut] = None
     preview: Optional[TradePreview] = None
+
+
+# ---------------------------------------------------------------------------
+# POST /api/screenshots/analyze  +  GET /api/screenshots  +  trade screenshot
+# ---------------------------------------------------------------------------
+
+
+class ScreenshotAnalyzeResponse(BaseModel):
+    """Return of analyze_screenshot_service.
+
+    status="ok" — анализ прошёл (data сохранена в ScreenshotAnalysis).
+    status="ai_error" — vision-модель недоступна или не распознала картинку.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: Literal["ok", "ai_error"]
+    message: Optional[str] = None
+    analysis: Optional[dict] = None
+
+
+class ScreenshotListItem(BaseModel):
+    """Одна запись ScreenshotAnalysis в галерее (без пути к файлу на диске)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: int
+    created_at: Optional[datetime] = None
+    source: str = "analyze_screenshot"
+    trade_id: Optional[int] = None
+    raw_analysis: dict = Field(default_factory=dict)
+    pattern_summary: Optional[str] = None
+
+
+class ScreenshotListResponse(BaseModel):
+    count: int
+    items: list[ScreenshotListItem] = []
+
+
+class TradeScreenshotResponse(BaseModel):
+    """Return of attach_trade_screenshot_service (скриншот к существующей сделке)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: Literal["ok", "ai_error"]
+    message: Optional[str] = None
+    trade_id: int
+    screenshot_id: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -25,11 +26,16 @@ from app.async_helpers import (
     async_portfolio_summary,
     run_blocking,
 )
-from app.ai_analyzer import extract_pattern_signature, rank_similar_market_situations
+from app.ai_analyzer import (
+    analyze_chart_screenshot,
+    extract_pattern_signature,
+    rank_similar_market_situations,
+)
 from app.assets import get_asset, normalize_ticker
 from app.calendar_engine import explain_gold_impact, get_today_events
 from app.config import settings
 from app.bot.formatters import _similarity_outcome_label
+from app.file_storage import save_screenshot_file
 from app.journal_engine import (
     close_trade,
     compute_trade_stats,
@@ -45,6 +51,7 @@ from app.market_history_engine import (
     count_completed_situations,
     insufficient_history_message,
     merge_ranked_candidates,
+    save_screenshot_analysis,
 )
 from app.market_analysis import build_market_analysis
 from app.market_overview import generate_overview_chart
@@ -351,43 +358,66 @@ def _similar_situation_dict(item: dict, screenshot_path: str | None) -> dict:
         "summary": item.get("summary"),
         "similarity_reason": item.get("similarity_reason", ""),
         "has_screenshot": screenshot_path is not None,
-        # Внутренний ключ: voice_assistant читает файл и убирает путь до отправки
-        # в LLM/фронтенд, поэтому до клиента байты/пути не доходят.
-        "screenshot_path": screenshot_path,
+        # Приватный ключ: нужен только voice_assistant (читает файл и отдаёт
+        # base64 отдельным списком) — он убирает путь до отправки в LLM/фронтенд.
+        # HTTP-роут (app/api/routes.py) вырезает "_screenshot_path" перед
+        # сериализацией, чтобы серверный путь не утёк в браузер.
+        "_screenshot_path": screenshot_path,
     }
 
 
 async def get_similar_situations_service(
-    db: Session, asset: str = "XAUUSD", description: str = ""
+    db: Session,
+    asset: str = "XAUUSD",
+    description: str = "",
+    image_bytes: bytes | None = None,
 ) -> dict:
     """Поиск похожих прошлых ситуаций — та же логика, что в Telegram-боте.
 
-    Паттерн-сигнатура строится из голосового/текстового описания пользователя
-    (extract_pattern_signature), а если описания нет — из последнего
-    сохранённого анализа актива. Guard на минимальное число завершённых
-    ситуаций использует count_completed_situations/insufficient_history_message
-    напрямую (без дублирования порога MIN_SIMILAR_SITUATIONS). Ранжирование —
+    Паттерн-сигнатура строится из скриншота (analyze_chart_screenshot →
+    extract_pattern_signature) и/или текстового описания пользователя; если
+    нет ни того, ни другого — из последнего сохранённого анализа актива.
+    Guard на минимальное число завершённых ситуаций использует
+    count_completed_situations/insufficient_history_message напрямую (без
+    дублирования порога MIN_SIMILAR_SITUATIONS). Ранжирование —
     rank_similar_market_situations через run_blocking (AI-вызов).
     """
     ticker = require_asset(asset)
 
-    if description and description.strip():
-        signature = await run_blocking(
-            extract_pattern_signature, {"user_text": description.strip()}
-        )
-    else:
-        signature = _latest_analysis_signature(db, ticker)
-    if signature is None or not signature.get("summary"):
-        # Пользователь дал описание, но AI не смог его разобрать (402/429 —
-        # баланс OpenRouter, сеть, квота; _call_completion возвращает None).
-        # Это НЕ "пустое описание": показываем внятную ошибку, а не просьбу
-        # описать заново, которая выглядит как «результат: ничего не найдено».
-        if description and description.strip():
+    desc = (description or "").strip()
+    if image_bytes is not None:
+        screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+        if screenshot_analysis is None:
             return {
                 "status": "ai_error",
                 "message": (
-                    "AI-сервис сейчас недоступен: не удалось разобрать описание "
-                    "ситуации. Проверьте баланс OpenRouter и попробуйте ещё раз."
+                    "AI-сервис сейчас недоступен: не удалось проанализировать "
+                    "скриншот. Попробуйте позже."
+                ),
+            }
+        signature_input: dict = {"screenshot_analysis": screenshot_analysis}
+        if desc:
+            signature_input["user_text"] = desc
+        signature = await run_blocking(extract_pattern_signature, signature_input)
+    elif desc:
+        signature = await run_blocking(
+            extract_pattern_signature, {"user_text": desc}
+        )
+    else:
+        signature = _latest_analysis_signature(db, ticker)
+
+    if signature is None or not signature.get("summary"):
+        # Пользователь дал описание/скриншот, но AI не смог его разобрать
+        # (402/429 — баланс OpenRouter, сеть, квота; _call_completion
+        # возвращает None). Это НЕ "пустое описание": показываем внятную
+        # ошибку, а не просьбу описать заново, которая выглядит как
+        # «результат: ничего не найдено».
+        if image_bytes is not None or desc:
+            return {
+                "status": "ai_error",
+                "message": (
+                    "AI-сервис сейчас недоступен: не удалось разобрать ситуацию. "
+                    "Проверьте баланс OpenRouter и попробуйте ещё раз."
                 ),
             }
         return {
@@ -642,4 +672,180 @@ def get_market_analysis_service(asset: str = "XAUUSD") -> dict:
         "analysis": analysis,
         "chart_b64": chart_b64,
         "ticker": ticker,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Screenshots: анализ / галерея / привязка к сделке
+# ---------------------------------------------------------------------------
+
+
+# Лимит размера загружаемого скриншота (клиент дублирует это же значение).
+MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
+async def analyze_screenshot_service(
+    db: Session, image_bytes: bytes, mime_type: str = "image/jpeg"
+) -> dict:
+    """Анализ скриншота графика — та же логика, что handle_screenshot_message.
+
+    analyze_chart_screenshot → extract_pattern_signature (tags/summary) →
+    save_screenshot_file + save_screenshot_analysis (память для Market History).
+    Никакой новой бизнес-логики: только те же функции движка.
+    """
+    data = await run_blocking(analyze_chart_screenshot, image_bytes, mime_type)
+    if data is None:
+        return {
+            "status": "ai_error",
+            "message": (
+                "Не удалось проанализировать скриншот: AI-сервис недоступен "
+                "или изображение не распознано. Попробуйте позже."
+            ),
+        }
+
+    signature = await run_blocking(
+        extract_pattern_signature, {"screenshot_analysis": data}
+    )
+    pattern_tags = signature["tags"] if signature else None
+    pattern_summary = signature["summary"] if signature else None
+
+    image_path = save_screenshot_file(image_bytes, mime_type)
+    try:
+        save_screenshot_analysis(
+            db,
+            image_path=image_path,
+            raw_analysis=data,
+            source="analyze_screenshot",
+            pattern_tags=pattern_tags,
+            pattern_summary=pattern_summary,
+        )
+    except Exception:
+        logger.exception("Failed to save screenshot analysis record")
+
+    return {"status": "ok", "analysis": data}
+
+
+def list_screenshots_service(db: Session, limit: int = 20) -> dict:
+    """Последние ScreenshotAnalysis для галереи (без пути к файлу на диске).
+
+    raw_analysis отдаём как dict (парсим JSON), pattern_summary — строкой.
+    image_path намеренно НЕ сериализуется наружу (см. замечание про утечку
+    пути) — файл отдаётся только через GET /api/screenshots/{id}/image.
+    """
+    limit = max(1, min(int(limit), 100))
+    records = (
+        db.query(ScreenshotAnalysis)
+        .order_by(ScreenshotAnalysis.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    items = []
+    for r in records:
+        try:
+            raw = json.loads(r.raw_analysis_json or "{}")
+        except json.JSONDecodeError:
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        items.append(
+            {
+                "id": r.id,
+                "created_at": r.created_at,
+                "source": r.source or "analyze_screenshot",
+                "trade_id": r.trade_id,
+                "raw_analysis": raw,
+                "pattern_summary": r.pattern_summary,
+            }
+        )
+    return {"count": len(items), "items": items}
+
+
+# Корень проекта. service.py лежит в app/api/, поэтому поднимаемся на 3 уровня.
+# (Один уровень ниже, чем у app/file_storage.py — тот пишет по тому же корню.)
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def _screenshots_root() -> Path:
+    """Абсолютный путь к директории скриншотов (разрешённый, без ..)."""
+    screenshots_dir = Path(settings.SCREENSHOTS_DIR)
+    if not screenshots_dir.is_absolute():
+        screenshots_dir = _PROJECT_ROOT / screenshots_dir
+    return screenshots_dir.resolve()
+
+
+def get_screenshot_image_file(db: Session, screenshot_id: int) -> Path | None:
+    """Разрешить image_path записи в файл строго внутри директории скриншотов.
+
+    Защита от path traversal: путь из БД не отдаётся как есть — только если
+    его резолв (с учётом .. и симлинков) лежит внутри SCREENSHOTS_DIR.
+    Возвращает None, если запись отсутствует, путь вне директории или файл
+    не существует.
+    """
+    record = (
+        db.query(ScreenshotAnalysis)
+        .filter(ScreenshotAnalysis.id == screenshot_id)
+        .first()
+    )
+    if record is None or not record.image_path:
+        return None
+
+    root = _screenshots_root()
+    candidate = Path(record.image_path)
+    if not candidate.is_absolute():
+        candidate = _PROJECT_ROOT / candidate
+    candidate = candidate.resolve()
+
+    if candidate == root or root in candidate.parents:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+async def attach_trade_screenshot_service(
+    db: Session,
+    trade_id: int,
+    image_bytes: bytes,
+    mime_type: str = "image/jpeg",
+) -> dict:
+    """Проанализировать и привязать скриншот к уже созданной сделке.
+
+    Аналог _handle_log_trade_photo: анализ → signature → ScreenshotAnalysis с
+    trade_id (source="trade_journal"). Вызывается ПОСЛЕ успешного создания
+    сделки, поэтому ошибка анализа НЕ откатывает сделку.
+    """
+    trade = db.query(Trade).filter(Trade.id == trade_id).first()
+    if trade is None:
+        raise ValueError("Сделка не найдена")
+
+    data = await run_blocking(analyze_chart_screenshot, image_bytes, mime_type)
+    if data is None:
+        return {
+            "status": "ai_error",
+            "message": (
+                "Не удалось проанализировать скриншот: AI-сервис недоступен "
+                "или изображение не распознано."
+            ),
+        }
+
+    signature = await run_blocking(
+        extract_pattern_signature, {"screenshot_analysis": data}
+    )
+    pattern_tags = signature["tags"] if signature else None
+    pattern_summary = signature["summary"] if signature else None
+
+    image_path = save_screenshot_file(image_bytes, mime_type)
+    screenshot = save_screenshot_analysis(
+        db,
+        image_path=image_path,
+        raw_analysis=data,
+        asset=trade.asset,
+        source="trade_journal",
+        trade_id=trade_id,
+        pattern_tags=pattern_tags,
+        pattern_summary=pattern_summary,
+    )
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "screenshot_id": screenshot.id,
     }
