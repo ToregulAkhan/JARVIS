@@ -35,7 +35,7 @@ from app.assets import get_asset, normalize_ticker
 from app.calendar_engine import explain_gold_impact, get_today_events
 from app.config import settings
 from app.bot.formatters import _similarity_outcome_label
-from app.file_storage import save_screenshot_file
+from app.file_storage import delete_screenshot_file, save_screenshot_file
 from app.journal_engine import (
     close_trade,
     compute_trade_stats,
@@ -590,6 +590,21 @@ def close_trade_service(
     return {"status": "closed", "trade": _serialize_trade(trade)}
 
 
+def delete_trade_service(db: Session, trade_id: int) -> None:
+    """Удалить сделку безвозвратно. ValueError, если сделки нет (роут -> 404).
+
+    Привязанные скриншоты (ScreenshotAnalysis.trade_id, FK ondelete="SET NULL")
+    отвязываются автоматически: SQLAlchemy сбросит trade_id на None, а БД —
+    страховочный SET NULL. Файлы и сами записи скриншотов остаются как есть,
+    мёртвых ссылок на удалённую сделку не возникает.
+    """
+    trade = db.query(Trade).filter(Trade.id == trade_id).first()
+    if trade is None:
+        raise ValueError("Сделка не найдена")
+    db.delete(trade)
+    db.commit()
+
+
 # ---------------------------------------------------------------------------
 # POST /api/portfolio/balance  (пополнение/снятие — тонкая обёртка движка)
 # ---------------------------------------------------------------------------
@@ -799,6 +814,28 @@ def get_screenshot_image_file(db: Session, screenshot_id: int) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def delete_screenshot_service(db: Session, screenshot_id: int) -> None:
+    """Удалить запись ScreenshotAnalysis и её файл безвозвратно.
+
+    ValueError, если записи нет (роут -> 404). Связанная сделка НЕ трогается:
+    удаляем только сам скриншот, trade_id не меняется (trade_id здесь — ссылка
+    на принадлежность, а не на удаляемый объект). Файл на диске удаляем через
+    delete_screenshot_file — если файл уже отсутствует, это не ошибка.
+    """
+    record = (
+        db.query(ScreenshotAnalysis)
+        .filter(ScreenshotAnalysis.id == screenshot_id)
+        .first()
+    )
+    if record is None:
+        raise ValueError("Скриншот не найден")
+
+    if record.image_path:
+        delete_screenshot_file(record.image_path)
+    db.delete(record)
+    db.commit()
 
 
 async def attach_trade_screenshot_service(

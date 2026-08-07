@@ -107,9 +107,13 @@ def test_fallback_empty_list():
     print(f"  general_analysis: {result['general_analysis']}")
     
     assert result['sentiment'] == 'NEUTRAL'
-    assert result['main_reasons'] == ["Нет данных для анализа"]
+    # PeriodReport requires 3-5 main_reasons (min_length=3); the fallback must
+    # pad the empty case to at least 3 instead of returning a single item that
+    # would fail response_model validation and 500 the /api/news/period route.
+    assert len(result['main_reasons']) >= 3
+    assert result['main_reasons'][0] == "Нет данных для анализа"
     assert "не найдено" in result['general_analysis']
-    
+
     print("\n✅ TEST 2 PASSED: Empty list handled correctly")
 
 

@@ -301,6 +301,74 @@ def test_trade_create_writes_row(client, db_session):
     assert get_trades_count(db_session) == 1
 
 
+def test_trade_create_closed_buy_auto_pct(client, db_session):
+    """Закрытая сделка через POST /api/trades: journal_engine сам считает result_pct."""
+    payload = {
+        "asset": "XAUUSD",
+        "direction": "BUY",
+        "entry_price": 2500.0,
+        "exit_price": 2548.0,
+        "status": "CLOSED",
+        "confirmed": True,
+    }
+    r = client.post("/api/trades", json=payload)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "created"
+    t = body["trade"]
+    assert t["status"] == "CLOSED"
+    assert t["closed_at"] is not None
+    # (2548 - 2500) / 2500 * 100 = 1.92
+    assert abs(t["result_pct"] - 1.92) < 1e-4
+    # result_amount не передавали — остаётся пустым, но % посчитан.
+    assert t["result_amount"] is None
+
+
+def test_trade_create_closed_sell_with_amount(client, db_session):
+    """SELL-закрытие + явный result_amount/is_profit: всё попадает в запись."""
+    payload = {
+        "asset": "XAUUSD",
+        "direction": "SELL",
+        "entry_price": 2500.0,
+        "exit_price": 2480.0,
+        "status": "CLOSED",
+        "result_amount": 96.0,
+        "is_profit": True,
+        "confirmed": True,
+    }
+    r = client.post("/api/trades", json=payload)
+    assert r.status_code == 200
+    body = r.json()
+    t = body["trade"]
+    assert t["status"] == "CLOSED"
+    # (2500 - 2480) / 2500 * 100 = 0.80
+    assert abs(t["result_pct"] - 0.80) < 1e-4
+    assert t["result_amount"] == 96.0
+    assert t["is_profit"] is True
+
+
+def test_trade_create_closed_loss_negative_amount(client, db_session):
+    """Убыточная закрытая сделка: отрицательный result_amount + is_profit=False."""
+    payload = {
+        "asset": "XAUUSD",
+        "direction": "BUY",
+        "entry_price": 2500.0,
+        "exit_price": 2460.0,
+        "status": "CLOSED",
+        "result_amount": -120.0,
+        "is_profit": False,
+        "confirmed": True,
+    }
+    r = client.post("/api/trades", json=payload)
+    assert r.status_code == 200
+    t = r.json()["trade"]
+    assert t["status"] == "CLOSED"
+    # (2460 - 2500) / 2500 * 100 = -1.60
+    assert abs(t["result_pct"] - (-1.60)) < 1e-4
+    assert t["result_amount"] == -120.0
+    assert t["is_profit"] is False
+
+
 def test_trade_unknown_asset_422(client):
     payload = {
         "asset": "ZZZTOP",
@@ -624,6 +692,58 @@ def test_trades_close_exit_price_required_422(client):
 
 
 # ---------------------------------------------------------------------------
+# DELETE /api/trades/{trade_id}  (реальная БД, без AI)
+# ---------------------------------------------------------------------------
+
+
+def test_trades_delete_removes_row(client, db_session):
+    """204 + сделка реально исчезает из журнала."""
+    trade_id = _open_trade(client, 2500.0)
+    from app.journal_engine import get_trades_count
+    assert get_trades_count(db_session) == 1
+
+    r = client.delete(f"/api/trades/{trade_id}")
+    assert r.status_code == 204
+
+    db_session.expire_all()
+    assert get_trades_count(db_session) == 0
+
+
+def test_trades_delete_not_found_404(client):
+    r = client.delete("/api/trades/9999")
+    assert r.status_code == 404
+    assert "не найдена" in r.json()["detail"].lower()
+
+
+def test_trades_delete_detaches_screenshot(client, db_session):
+    """Удаление сделки отвязывает ScreenshotAnalysis (FK ondelete=SET NULL),
+    но саму запись скриншота НЕ удаляет — мёртвых ссылок не остаётся."""
+    from app.models import ScreenshotAnalysis
+
+    trade_id = _open_trade(client, 2500.0)
+    shot = ScreenshotAnalysis(
+        asset="XAUUSD",
+        image_path="/tmp/shot.png",
+        raw_analysis_json="{}",
+        source="trade_journal",
+        trade_id=trade_id,
+    )
+    db_session.add(shot)
+    db_session.commit()
+    shot_id = shot.id
+
+    r = client.delete(f"/api/trades/{trade_id}")
+    assert r.status_code == 204
+
+    db_session.expire_all()
+    from app.models import Trade
+    assert db_session.query(Trade).filter(Trade.id == trade_id).first() is None
+    kept = db_session.query(ScreenshotAnalysis).filter(ScreenshotAnalysis.id == shot_id).first()
+    assert kept is not None
+    assert kept.trade_id is None
+
+
+# ---------------------------------------------------------------------------
 # GET /api/similar-situations
 # ---------------------------------------------------------------------------
 
@@ -912,6 +1032,82 @@ def test_screenshots_image_roundtrip_serves_real_file(db_session, client, tmp_pa
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("image/png")
     assert r.content == png
+
+
+def test_screenshots_delete_ok(db_session, client, tmp_path, monkeypatch):
+    """DELETE /api/screenshots/{id}: 204, файл с диска удалён, запись из БД убрана."""
+    from pathlib import Path
+
+    from app.config import settings
+    from app.file_storage import save_screenshot_file
+    from app.models import ScreenshotAnalysis
+
+    monkeypatch.setattr(settings, "SCREENSHOTS_DIR", str(tmp_path))
+
+    image_path = save_screenshot_file(_png_bytes(), "image/png")
+    file_on_disk = tmp_path / Path(image_path).name
+    assert file_on_disk.exists()
+    record = ScreenshotAnalysis(
+        image_path=image_path,
+        raw_analysis_json='{"trend": "Up"}',
+        source="analyze_screenshot",
+    )
+    db_session.add(record)
+    db_session.commit()
+    shot_id = record.id
+
+    r = client.delete(f"/api/screenshots/{shot_id}")
+    assert r.status_code == 204
+    assert not file_on_disk.exists()
+    db_session.expire_all()
+    assert (
+        db_session.query(ScreenshotAnalysis)
+        .filter(ScreenshotAnalysis.id == shot_id)
+        .first()
+        is None
+    )
+
+
+def test_screenshots_delete_404_unknown(client):
+    """DELETE /api/screenshots/{id} — 404 для несуществующей записи."""
+    r = client.delete("/api/screenshots/999999")
+    assert r.status_code == 404
+
+
+def test_screenshots_delete_does_not_touch_trade(db_session, client, tmp_path, monkeypatch):
+    """Удаление скриншота не затрагивает связанную сделку (trade_id)."""
+    from pathlib import Path
+
+    from app.config import settings
+    from app.file_storage import save_screenshot_file
+    from app.models import ScreenshotAnalysis, Trade
+
+    monkeypatch.setattr(settings, "SCREENSHOTS_DIR", str(tmp_path))
+
+    trade_id = _open_trade(client, 2500.0)
+    image_path = save_screenshot_file(_png_bytes(), "image/png")
+    shot = ScreenshotAnalysis(
+        asset="XAUUSD",
+        image_path=image_path,
+        raw_analysis_json="{}",
+        source="trade_journal",
+        trade_id=trade_id,
+    )
+    db_session.add(shot)
+    db_session.commit()
+    shot_id = shot.id
+
+    r = client.delete(f"/api/screenshots/{shot_id}")
+    assert r.status_code == 204
+
+    db_session.expire_all()
+    assert (
+        db_session.query(ScreenshotAnalysis)
+        .filter(ScreenshotAnalysis.id == shot_id)
+        .first()
+        is None
+    )
+    assert db_session.query(Trade).filter(Trade.id == trade_id).first() is not None
 
 
 def test_similar_situations_post_with_image(monkeypatch, client):

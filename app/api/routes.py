@@ -151,6 +151,21 @@ async def news_period(
         return await api_service.get_news_period_service(db, asset, hours)
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
+    except Exception as exc:
+        # Непредвиденная ошибка пайплайна: не оставляем клиенту глухой
+        # «Internal Server Error» — логируем traceback и отдаём понятный detail.
+        # Ошибки валидации response_model этим try не ловятся (они возникают в
+        # слое сериализации FastAPI) — для них отдельный handler в web_server.py.
+        logger.exception(
+            "GET /api/news/period failed (asset=%s, hours=%s): %s", asset, hours, exc
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Не удалось сформировать новостной отчёт за период. "
+                "Попробуйте позже; подробности в логах сервера."
+            ),
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +259,21 @@ def trades_close(trade_id: int, payload: TradeCloseRequest, db: Db = None):
             data.get("result_amount"),
             data.get("is_profit"),
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.delete("/trades/{trade_id}", status_code=204)
+def trades_delete(trade_id: int, db: Db = None):
+    """Удалить сделку безвозвратно. 204 при успехе, 404 — сделки нет.
+
+    Привязанные скриншоты (ScreenshotAnalysis) отвязываются автоматически:
+    внешний ключ trade_id имеет ondelete="SET NULL", ORM сбрасывает его на
+    None при удалении Trade. Сами записи скриншотов и файлы остаются — мёртвых
+    ссылок не остаётся.
+    """
+    try:
+        api_service.delete_trade_service(db, trade_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -414,6 +444,19 @@ def screenshot_image(screenshot_id: int, db: Db = None) -> FileResponse:
         else ("image/gif" if path.suffix.lower() == ".gif" else "image/jpeg")
     )
     return FileResponse(path, media_type=media_type)
+
+
+@router.delete("/screenshots/{screenshot_id}", status_code=204)
+def screenshot_delete(screenshot_id: int, db: Db = None):
+    """Удалить скриншот безвозвратно: файл + запись ScreenshotAnalysis.
+
+    204 при успехе, 404 — скриншота нет. Связанная сделка (trade_id) не
+    затрагивается — удаляем только сам скриншот.
+    """
+    try:
+        api_service.delete_screenshot_service(db, screenshot_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # ---------------------------------------------------------------------------

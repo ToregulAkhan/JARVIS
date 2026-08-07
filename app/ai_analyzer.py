@@ -768,10 +768,18 @@ def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
     Without AI we cannot honestly determine bullish/bearish — this fallback just gives
     a plain, severity-ordered list of what was found, and always reports NEUTRAL sentiment
     rather than guessing.
+
+    PeriodReport requires 3-5 main_reasons (min_length=3, max_length=5). When only 1-2
+    headlines are in scope we pad with honest meta-statements so the fallback output still
+    passes response_model validation instead of 500ing the endpoint with a schema error.
     """
     if not news_items:
         return {
-            "main_reasons": ["Нет данных для анализа"],
+            "main_reasons": [
+                "Нет данных для анализа",
+                "За период не найдено значимых новостей по золоту.",
+                "Повторите запрос позже или расширьте период.",
+            ],
             "positive_factors": [],
             "negative_factors": [],
             "general_analysis": "За указанный период не найдено значимых новостей.",
@@ -789,6 +797,18 @@ def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
         title = item.get("translated_title") or item.get("title", "")
         if title:
             reasons.append(title)
+
+    # Pad to the 3-item minimum required by PeriodReport. ordered[:5] already
+    # caps the list at 5, so padding keeps main_reasons within 3..5.
+    _PAD_REASONS = (
+        "Свежих новостей за период немного — сигнал слабый.",
+        "AI-синтез факторов недоступен, приведён базовый список заголовков.",
+        "Оценка влияния на цену без AI-разбора не выполнялась.",
+    )
+    for pad in _PAD_REASONS:
+        if len(reasons) >= 3:
+            break
+        reasons.append(pad)
 
     critical_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "CRITICAL")
     high_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "HIGH")

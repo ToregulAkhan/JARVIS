@@ -101,7 +101,7 @@
     border: 1px solid var(--border);
     border-left: 3px solid var(--accent);
     border-radius: 10px;
-    padding: 14px 16px;
+    padding: 14px 16px 76px;
     margin-bottom: 16px;
     line-height: 1.55;
     font-size: 15px;
@@ -130,7 +130,11 @@
   audio:not([id]) { display: none; }
 
   /* Карточки результатов инструментов */
-  .tools { display: flex; flex-direction: column; gap: 14px; }
+  .tools {
+    display: flex; flex-direction: column; gap: 14px;
+    /* Воздух снизу после автоскролла: последняя карточка не прилипает к нижней кромке */
+    padding-bottom: 76px;
+  }
   .card {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -181,6 +185,15 @@
     background: rgba(248,81,73,.1);
     border: 1px solid rgba(248,81,73,.4);
     color: var(--red);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+  .menu-ok {
+    background: rgba(63,185,80,.1);
+    border: 1px solid rgba(63,185,80,.4);
+    color: var(--green);
     border-radius: 10px;
     padding: 12px 14px;
     margin-bottom: 12px;
@@ -242,7 +255,7 @@
     border: 1px solid var(--border);
     border-left: 3px solid var(--accent);
     border-radius: 10px;
-    padding: 14px 16px;
+    padding: 14px 16px 76px;
     margin-bottom: 16px;
     line-height: 1.55;
     font-size: 15px;
@@ -379,6 +392,12 @@
     .stat-grid { grid-template-columns: 1fr 1fr; }
     .trade-card { flex-direction: column; gap: 8px; }
     .trade-card .tc-pnl { align-items: flex-start; min-width: 0; text-align: left; }
+    /* Мобильный: корзина не втискивается в угол — уходит в отдельную строку карточки снизу */
+    .tc-del { align-self: flex-start; }
+    /* Мобильный: больше воздуха снизу — системная панель/клавиатура крадёт высоту */
+    #tools, .answer, #menu-panel .screen > :last-child { padding-bottom: 120px; }
+    /* Модалка подтверждения: кнопки друг под другом, карточка с отступами по бокам */
+    .confirm-actions { flex-direction: column; }
   }
 
   /* ══ Компоненты результата «Меню» (карточки вместо markdown-текста) ══ */
@@ -551,6 +570,38 @@
   .trade-card .tc-pnl .p.pos { color: var(--green); }
   .trade-card .tc-pnl .p.neg { color: var(--red); }
   .trade-card .tc-pnl .a { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* Кнопка удаления сделки — красная «плашка» в правом верхнем углу карточки.
+     Видна В ПОКОЕ, без hover: полупрозрачный красный фон + иконка var(--red)
+     (SVG, stroke=currentColor). 32×32px — комфортный тач-таргет для мобильных,
+     где hover нет. Один класс для всех карточек независимо от статуса. */
+  .tc-del {
+    /* Отдельная flex-колонка карточки ПОСЛЕ блока P/L — не absolute поверх него.
+       Зазор от P/L даёт gap карточки (12px), перекрытие невозможно ни при
+       какой длине чисел: flex-элементы в потоке физически не наезжают друг
+       на друга. flex-shrink:0 — кнопка не сжимается на узких экранах. */
+    flex-shrink: 0;
+    align-self: center;
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0;
+    background: rgba(248,81,73,.12);
+    border: 1px solid rgba(248,81,73,.35);
+    border-radius: 8px;
+    color: var(--red);
+    line-height: 1;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .tc-del svg { display: block; }
+  .tc-del:hover,
+  .tc-del:focus-visible {
+    background: rgba(248,81,73,.25);
+    border-color: rgba(248,81,73,.55);
+    box-shadow: 0 2px 8px rgba(248,81,73,.35);
+    transform: scale(1.05);
+    outline: none;
+  }
+  .tc-del:active { transform: scale(.96); }
 
   /* Пагинация */
   .pager {
@@ -629,6 +680,9 @@
   /* ══ Страницы меню (SPA) ══ */
   .screen { display: none; }
   .screen.active { display: block; }
+  /* Контейнеры результатов — последний ребёнок каждого экрана. Воздух снизу,
+     чтобы после автоскролла последняя карточка не прилипала к нижней кромке. */
+  #menu-panel .screen > :last-child { padding-bottom: 76px; }
 
   .page-title {
     text-align: center;
@@ -694,6 +748,44 @@
     border: 1px solid var(--border);
   }
   .form-btn:hover:not(:disabled) { opacity: .85; }
+
+  /* Живое превью результата перед отправкой (закрытая сделка):
+     небольшая зелёная/красная подпись «≈ +1.92%» под полями */
+  .nt-preview {
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 8px;
+    min-height: 18px;
+  }
+  .nt-preview.pos { color: var(--green); }
+  .nt-preview.neg { color: var(--red); }
+  /* Тоггл «Прибыль / Убыток» рядом с суммой в $ */
+  .nt-pl-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .nt-pl-row .form-field { margin-bottom: 0; flex: 1 1 120px; min-width: 0; }
+  .pl-toggle { display: flex; gap: 4px; }
+  .pl-tab {
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-family: inherit;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .pl-tab:hover { color: var(--text); }
+  .pl-tab[data-pl="profit"].active { background: rgba(63,185,80,.12); border-color: var(--green); color: var(--green); }
+  .pl-tab[data-pl="loss"].active { background: rgba(248,81,73,.12); border-color: var(--red); color: var(--red); }
+  .nt-success { font-weight: 600; color: var(--green); font-size: 14px; margin-bottom: 10px; }
 
   .quote {
     background: var(--panel);
@@ -857,6 +949,34 @@
     transition: border-color .15s, background .15s;
   }
   .shot-trade:hover { border-color: var(--purple); background: rgba(188,140,255,.2); }
+  /* 🗑 Кнопка удаления скриншота — та же стилистика, что у .tc-del (Trade
+     History): полупрозрачный красный фон. В потоке (align-self, НЕ absolute),
+     поэтому не наезжает на бейдж «Журнал/Анализ» поверх превью. */
+  .shot-del {
+    align-self: flex-end;
+    flex-shrink: 0;
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0;
+    margin: 0 12px 12px;
+    background: rgba(248,81,73,.12);
+    border: 1px solid rgba(248,81,73,.35);
+    border-radius: 8px;
+    color: var(--red);
+    line-height: 1;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .shot-del svg { display: block; }
+  .shot-del:hover,
+  .shot-del:focus-visible {
+    background: rgba(248,81,73,.25);
+    border-color: rgba(248,81,73,.55);
+    box-shadow: 0 2px 8px rgba(248,81,73,.35);
+    transform: scale(1.05);
+    outline: none;
+  }
+  .shot-del:active { transform: scale(.96); }
 
   /* Лёгкий лайтбокс поверх экрана */
   .shot-modal {
@@ -885,6 +1005,39 @@
     z-index: 2;
   }
   .shot-modal-close:hover { border-color: var(--red); color: var(--red); }
+
+  /* ── Модалка подтверждения (замена window.confirm) ──────────────────── */
+  .confirm-overlay {
+    position: fixed; inset: 0; z-index: 2000;
+    background: rgba(0,0,0,.6);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+    opacity: 0; pointer-events: none;
+    transition: opacity .18s ease;
+  }
+  .confirm-overlay.show { opacity: 1; pointer-events: auto; }
+  .confirm-card {
+    width: 100%; max-width: 360px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 20px 18px;
+    text-align: center;
+    box-shadow: 0 12px 40px rgba(0,0,0,.5);
+    transform: scale(.94);
+    transition: transform .18s ease;
+  }
+  .confirm-overlay.show .confirm-card { transform: scale(1); }
+  .confirm-icon { font-size: 28px; line-height: 1; margin-bottom: 10px; }
+  .confirm-msg { font-size: 15px; color: var(--text); line-height: 1.5; margin-bottom: 18px; word-break: break-word; }
+  .confirm-actions { display: flex; gap: 10px; justify-content: center; }
+  .confirm-actions .form-btn { flex: 1 1 auto; min-width: 0; }
+  .confirm-yes { background: var(--red); color: #fff; }
+  .confirm-yes:hover:not(:disabled) { opacity: .85; }
+  .confirm-yes .spin {
+    border: 2px solid rgba(255,255,255,.35);
+    border-top-color: #fff;
+  }
 
   /* Подсветка найденной по скриншоту сделки в Trade History */
   .flash-highlight { animation: shotFlash 1.6s ease; }
@@ -1156,15 +1309,22 @@
           <option value="SELL">SELL</option>
         </select>
         <input id="new-trade-entry" type="number" step="any" class="form-field" placeholder="Цена входа" required>
-        <input id="new-trade-sl" type="number" step="any" class="form-field" placeholder="Стоп-лосс (необязательно)">
-        <input id="new-trade-tp" type="number" step="any" class="form-field" placeholder="Тейк-профит (необязательно)">
+        <input id="new-trade-exit" type="number" step="any" class="form-field" placeholder="Цена выхода" required>
         <input id="new-trade-lot" type="number" step="any" class="form-field" placeholder="Лот (необязательно)">
         <input id="new-trade-strategy" type="text" class="form-field" placeholder="Стратегия (необязательно)">
-        <label class="file-label">📷 Скриншот входа (необязательно)</label>
+        <div class="nt-pl-row">
+          <div class="pl-toggle" role="group" aria-label="Прибыль или убыток">
+            <button type="button" class="pl-tab active" data-pl="profit" aria-pressed="true">Прибыль</button>
+            <button type="button" class="pl-tab" data-pl="loss" aria-pressed="false">Убыток</button>
+          </div>
+          <input id="new-trade-result-amount" type="number" step="any" class="form-field" placeholder="Сумма в $ (прибыль/убыток)" required>
+        </div>
+        <div id="new-trade-preview" class="nt-preview" style="display:none"></div>
+        <label class="file-label">📷 Скриншот (необязательно)</label>
         <input id="new-trade-shot" type="file" accept="image/*" class="form-field">
         <div id="new-trade-shot-preview" class="file-preview-box"></div>
         <div class="form-actions">
-          <button type="button" class="form-btn" id="new-trade-submit">Создать</button>
+          <button type="button" class="form-btn" id="new-trade-submit">Записать сделку</button>
           <button type="button" class="form-btn secondary" data-back="trades">❌ Cancel</button>
         </div>
       </div>
@@ -1219,6 +1379,7 @@
     <!-- ══ Общие элементы загрузки и ошибки ══ -->
     <div id="menu-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю…</div>
     <div id="menu-error" class="error" style="display:none"></div>
+    <div id="menu-ok" class="menu-ok" style="display:none"></div>
   </section>
 
 
@@ -1531,9 +1692,12 @@
     // Автоскролл к низу нового контента — пользователь видит конец ответа.
     // Не конфликтует со скроллом к PTT: этот scroll срабатывает один раз
     // при рендере, а scroll к PTT — только при начале записи (следующий клик).
-    var lastChild = toolsEl.lastElementChild || answerEl;
-    if (lastChild && lastChild.scrollIntoView) {
-      lastChild.scrollIntoView({ behavior: "smooth", block: "end" });
+    // Скроллим КОНТЕЙНЕР (не последнюю карточку): у #tools/.answer есть
+    // padding-bottom, поэтому последний блок остаётся с «воздухом» снизу,
+    // а не прилипает к нижней кромке экрана.
+    var scrollTarget = toolsEl.lastElementChild ? toolsEl : answerEl;
+    if (scrollTarget && scrollTarget.scrollIntoView) {
+      scrollTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }
 
@@ -2031,12 +2195,15 @@
   // Ни один обработчик здесь не заходит в /api/voice.
 
   var MENU_ASSET = "XAUUSD";
+  var _historyPage = 0; // текущая страница Trade History — для перерисовки после удаления
 
   var tabButtons = document.querySelectorAll(".tab");
   var voicePanel = document.getElementById("voice-panel");
   var menuPanel = document.getElementById("menu-panel");
   var menuLoading = document.getElementById("menu-loading");
   var menuError = document.getElementById("menu-error");
+  var menuOk = document.getElementById("menu-ok");
+  var menuOkTimer = null;
 
   // Контейнеры результатов на отдельных экранах (SPA-страницы)
   var resultContainers = {
@@ -2136,6 +2303,17 @@
     if (msg) { menuError.textContent = msg; menuError.style.display = "block"; }
     else { menuError.style.display = "none"; }
   }
+  function setMenuOk(msg) {
+    // Короткое зелёное подтверждение (удаление сделки и т.п.), само исчезает.
+    if (msg) {
+      menuOk.textContent = msg;
+      menuOk.style.display = "block";
+      if (menuOkTimer) clearTimeout(menuOkTimer);
+      menuOkTimer = setTimeout(function () { menuOk.style.display = "none"; }, 4000);
+    } else {
+      menuOk.style.display = "none";
+    }
+  }
 
   function clearResultEl(el) {
     if (!el) return;
@@ -2161,6 +2339,38 @@
     return node;
   }
   function panelCard() { return mkEl("div", "panel-card"); }
+
+  // Иконка корзины (SVG, stroke=currentColor) для кнопки удаления сделки.
+  // В отличие от эмодзи 🗑 рендерится одинаково на всех платформах и красится
+  // в var(--red) через color у .tc-del.
+  function trashIcon() {
+    var NS = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    var poly = document.createElementNS(NS, "polyline");
+    poly.setAttribute("points", "3 6 5 6 21 6");
+    var body = document.createElementNS(NS, "path");
+    body.setAttribute("d", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2");
+    var l1 = document.createElementNS(NS, "line");
+    l1.setAttribute("x1", "10"); l1.setAttribute("y1", "11");
+    l1.setAttribute("x2", "10"); l1.setAttribute("y2", "17");
+    var l2 = document.createElementNS(NS, "line");
+    l2.setAttribute("x1", "14"); l2.setAttribute("y1", "11");
+    l2.setAttribute("x2", "14"); l2.setAttribute("y2", "17");
+    svg.appendChild(poly);
+    svg.appendChild(body);
+    svg.appendChild(l1);
+    svg.appendChild(l2);
+    return svg;
+  }
 
   // Отрисовать корневой узел в контейнер результата вместо markdown-строки.
   function renderInto(container, node) {
@@ -2392,6 +2602,19 @@
     body.appendChild(mkEl("div", "shot-date", fmtDateTime(it.created_at)));
     card.appendChild(body);
 
+    // 🗑 Удаление скриншота: подтверждение обязательно, после успеха карточка
+    // убирается из DOM на месте. Связанная сделка не затрагивается.
+    var del = mkEl("button", "shot-del");
+    del.type = "button";
+    del.appendChild(trashIcon());
+    del.title = "Удалить скриншот";
+    del.setAttribute("aria-label", "Удалить скриншот #" + it.id);
+    del.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      deleteScreenshot(it.id, card);
+    });
+    card.appendChild(del);
+
     // Клик по карточке (не по чипу сделки) — лайтбокс с полным изображением.
     card.addEventListener("click", function () {
       openScreenshotModal(imgUrl, "Скриншот #" + it.id);
@@ -2422,7 +2645,11 @@
   // fetch → { ok, status, data }. Сеть отвечает JSON всегда (даже ошибки —
   // FastAPI detail), но на случай пустого тела не роняемся.
   function menuRequest(url, options) {
-    return fetch(url, options).then(function (r) {
+    var opts = options || {};
+    // Без кэша: Portfolio/журнал всегда отдают свежие цифры (на случай любого
+    // промежуточного кэша). Для POST/DELETE это не влияет, для GET — страховка.
+    opts.cache = "no-store";
+    return fetch(url, opts).then(function (r) {
       return r.json().then(function (d) {
         return { ok: r.ok, status: r.status, data: d };
       }).catch(function () {
@@ -2448,6 +2675,132 @@
     }).catch(function () {
       setMenuLoading(false);
       setMenuError("Не удалось связаться с сервером.");
+    });
+  }
+
+  // ── Модалка подтверждения (вместо нативного window.confirm) ──────────
+  // Одна переиспользуемая функция на весь файл. Возвращает Promise<boolean>:
+  // true — нажали «Да, удалить», false — «Отмена», клик по фону или Esc.
+  // Если передан необязательный action() (async-функция), модалка НЕ
+  // закрывается сразу: на время выполнения action() кнопка «Да» дизейблится
+  // и показывает спиннер (нельзя подтвердить повторно). Потом модалка
+  // закрывается, промис резолвится true при успехе (action вернул не-false)
+  // и false — при ошибке/отмене. Без action() это обычный confirm: «Да» → true.
+  var _confirmModal = null;
+
+  function buildConfirmModal() {
+    var overlay = mkEl("div", "confirm-overlay");
+    var card = mkEl("div", "confirm-card");
+    card.appendChild(mkEl("div", "confirm-icon", "🗑"));
+    var msg = mkEl("div", "confirm-msg");
+    var row = mkEl("div", "confirm-actions");
+    var yesBtn = mkEl("button", "form-btn confirm-yes", "Да, удалить");
+    yesBtn.type = "button";
+    var cancelBtn = mkEl("button", "form-btn secondary confirm-cancel", "Отмена");
+    cancelBtn.type = "button";
+    row.appendChild(yesBtn);
+    row.appendChild(cancelBtn);
+    card.appendChild(msg);
+    card.appendChild(row);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    return { overlay: overlay, msgEl: msg, yesBtn: yesBtn, cancelBtn: cancelBtn };
+  }
+
+  function showConfirmModal(message, action, busyText) {
+    return new Promise(function (resolve) {
+      if (!_confirmModal) _confirmModal = buildConfirmModal();
+      var m = _confirmModal;
+      m.msgEl.textContent = message;
+      // Сброс в состояние «подтверждение» на случай повторного вызова.
+      m.yesBtn.textContent = "Да, удалить";
+      m.yesBtn.disabled = false;
+      m.cancelBtn.disabled = false;
+      m.overlay.classList.add("show");
+
+      var settled = false;
+      function close(result) {
+        if (settled) return;
+        settled = true;
+        m.overlay.classList.remove("show");
+        m.yesBtn.removeEventListener("click", onYes);
+        m.cancelBtn.removeEventListener("click", onCancel);
+        m.overlay.removeEventListener("click", onOverlay);
+        document.removeEventListener("keydown", onKey);
+        resolve(result);
+      }
+      function onYes() {
+        if (m.yesBtn.disabled) return;
+        if (!action) { close(true); return; }
+        // Пока идёт запрос — кнопка «Да» дизейблится и крутит спиннер.
+        m.yesBtn.disabled = true;
+        m.yesBtn.textContent = "";
+        m.yesBtn.appendChild(mkEl("span", "spin"));
+        m.yesBtn.appendChild(document.createTextNode(" " + (busyText || "Удаляю…")));
+        Promise.resolve()
+          .then(action)
+          .then(function (ok) { close(ok !== false); })
+          .catch(function () { close(false); });
+      }
+      function onCancel() { close(false); }
+      function onOverlay(e) { if (e.target === m.overlay) close(false); }
+      function onKey(e) { if (e.key === "Escape") close(false); }
+
+      m.yesBtn.addEventListener("click", onYes);
+      m.cancelBtn.addEventListener("click", onCancel);
+      m.overlay.addEventListener("click", onOverlay);
+      document.addEventListener("keydown", onKey);
+    });
+  }
+
+  // Удалить сделку: модалка подтверждения → DELETE → убрать карточку на месте.
+  // Если список опустел — перерисовать экран (пустое состояние/пагинация).
+  function deleteTrade(tradeId, cardNode) {
+    if (!cardNode || !tradeId) return;
+    var listEl = cardNode.parentNode;
+    var screenEl = cardNode.closest(".screen");
+    showConfirmModal("Удалить сделку #" + tradeId + " безвозвратно?", function () {
+      return menuRequest("/api/trades/" + tradeId, { method: "DELETE" }).then(function (res) {
+        if (!res.ok) {
+          setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
+          return false; // ошибка — модалка закроется, карточку из DOM не убираем
+        }
+        if (cardNode.parentNode) cardNode.parentNode.removeChild(cardNode);
+        setMenuOk("Сделка #" + tradeId + " удалена.");
+        if (listEl && listEl.querySelectorAll(".trade-card").length === 0) {
+          if (screenEl && screenEl.id === "screen-trades-history") menuTradeHistory(_historyPage || 0);
+          else if (screenEl && screenEl.id === "screen-trades") menuTradesOverview();
+        }
+        return true;
+      }).catch(function () {
+        setMenuError("Не удалось связаться с сервером.");
+        return false;
+      });
+    });
+  }
+
+  // 🗑 Удаление скриншота из галереи. Сделку не трогаем: удаляется только
+  // сам ScreenshotAnalysis (файл + запись). Та же модалка, что в Trade History.
+  function deleteScreenshot(screenshotId, cardNode) {
+    if (!cardNode || !screenshotId) return;
+    var listEl = cardNode.parentNode;
+    var screenEl = cardNode.closest(".screen");
+    showConfirmModal("Удалить скриншот безвозвратно?", function () {
+      return menuRequest("/api/screenshots/" + screenshotId, { method: "DELETE" }).then(function (res) {
+        if (!res.ok) {
+          setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
+          return false; // ошибка — модалка закроется, карточку из DOM не убираем
+        }
+        if (cardNode.parentNode) cardNode.parentNode.removeChild(cardNode);
+        setMenuOk("Скриншот #" + screenshotId + " удалён.");
+        if (listEl && listEl.querySelectorAll(".shot-card").length === 0) {
+          if (screenEl && screenEl.id === "screen-screenshots") menuScreenshots();
+        }
+        return true;
+      }).catch(function () {
+        setMenuError("Не удалось связаться с сервером.");
+        return false;
+      });
     });
   }
 
@@ -2582,11 +2935,36 @@
     };
     if (hours <= 24) {
       var MAX_SOURCES = 12;
-      selected.slice(0, MAX_SOURCES).forEach(function (n) {
-        box.appendChild(makeChip(n.source || "Источник", n.link || null));
-      });
-      var remaining = selected.length - MAX_SOURCES;
-      if (remaining > 0) box.appendChild(mkEl("span", "src-chip", "…и ещё " + remaining));
+      var shown = selected.slice(0, MAX_SOURCES);
+      var hidden = selected.slice(MAX_SOURCES);
+      var toggle = null;
+      function addChipNodes(items) {
+        items.forEach(function (n) {
+          box.insertBefore(makeChip(n.source || "Источник", n.link || null), toggle);
+        });
+      }
+      addChipNodes(shown);
+      if (hidden.length) {
+        var hiddenChips = [];
+        toggle = mkEl("button", "src-chip src-chip-toggle", "…и ещё " + hidden.length);
+        toggle.type = "button";
+        toggle.addEventListener("click", function () {
+          var collapsed = hiddenChips.length === 0;
+          if (collapsed) {
+            hidden.forEach(function (n) {
+              var c = makeChip(n.source || "Источник", n.link || null);
+              box.insertBefore(c, toggle);
+              hiddenChips.push(c);
+            });
+            toggle.textContent = "Свернуть";
+          } else {
+            hiddenChips.forEach(function (c) { if (c.parentNode) c.parentNode.removeChild(c); });
+            hiddenChips = [];
+            toggle.textContent = "…и ещё " + hidden.length;
+          }
+        });
+        box.appendChild(toggle);
+      }
     } else {
       var seen = {}, unique = [];
       selected.forEach(function (n) {
@@ -2848,12 +3226,28 @@
     }
     card.appendChild(pnl);
 
+    // 🗑 Удаление сделки: подтверждение обязательно, после успеха карточка
+    // убирается из DOM на месте (без перезагрузки списка).
+    if (t.id !== null && t.id !== undefined) {
+      var del = mkEl("button", "tc-del");
+      del.type = "button";
+      del.appendChild(trashIcon());
+      del.title = "Удалить сделку";
+      del.setAttribute("aria-label", "Удалить сделку #" + t.id);
+      del.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        deleteTrade(t.id, card);
+      });
+      card.appendChild(del);
+    }
+
     return card;
   }
 
   // --- 📜 Trade History (карточки сделок + пагинация как компонент) ---
   function menuTradeHistory(page) {
     page = page || 0;
+    _historyPage = page;
     var el = resultContainers["trade-history"];
     menuRun("trade-history", function () { return menuRequest("/api/trades?asset=" + MENU_ASSET + "&page=" + page + "&limit=5"); }, function (d) {
       if (!el) return;
@@ -2913,30 +3307,93 @@
     return day + "." + month + "." + year + " " + hh + ":" + mm;
   }
 
-  // --- ➕ New Trade (открытие сделки + опциональный скриншот входа) ---
+  // --- ➕ New Trade (запись уже закрытой сделки + опциональный скриншот) ---
   function bindNewTrade() {
     var btn = document.getElementById("new-trade-submit");
     if (!btn) return;
     var fileInput = document.getElementById("new-trade-shot");
     var previewBox = document.getElementById("new-trade-shot-preview");
     var picker = fileInput ? bindFileInput(fileInput, previewBox) : { getFile: function () { return null; }, clear: function () {} };
+
+    var form = document.getElementById("new-trade-form");
+    var dirEl = document.getElementById("new-trade-direction");
+    var entryEl = document.getElementById("new-trade-entry");
+    var exitEl = document.getElementById("new-trade-exit");
+    var lotEl = document.getElementById("new-trade-lot");
+    var strategyEl = document.getElementById("new-trade-strategy");
+    var amountEl = document.getElementById("new-trade-result-amount");
+    var previewEl = document.getElementById("new-trade-preview");
+
+    // Живое превью результата до отправки: BUY (exit-entry)/entry*100,
+    // SELL (entry-exit)/entry*100 — та же формула, что считает journal_engine.
+    // Показываем как небольшую подпись «≈ +1.92%» зелёным/красным.
+    function updatePreview() {
+      var dir = dirEl.value;
+      var entry = parseFloat(entryEl.value);
+      var exit = parseFloat(exitEl.value);
+      if (isNaN(entry) || entry <= 0 || isNaN(exit) || exit <= 0) {
+        previewEl.style.display = "none";
+        previewEl.textContent = "";
+        previewEl.className = "nt-preview";
+        return;
+      }
+      var pct = (dir === "SELL") ? (entry - exit) / entry * 100 : (exit - entry) / entry * 100;
+      var cls = pct >= 0 ? "pos" : "neg";
+      var sign = pct >= 0 ? "+" : "-";
+      previewEl.textContent = "≈ " + sign + pct.toFixed(2) + "%";
+      previewEl.className = "nt-preview " + cls;
+      previewEl.style.display = "block";
+    }
+
+    // Тоггл «Прибыль / Убыток»: знак суммы в $ и is_profit берём отсюда,
+    // пользователь минус вручную не пишет.
+    var plButtons = form.querySelectorAll(".pl-tab");
+    var plValue = "profit"; // "profit" | "loss"
+    function setPl(v) {
+      plValue = v;
+      var i, b;
+      for (i = 0; i < plButtons.length; i++) {
+        b = plButtons[i];
+        var on = b.getAttribute("data-pl") === v;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+    }
+    for (var pb = 0; pb < plButtons.length; pb++) {
+      (function (b) {
+        b.addEventListener("click", function () { setPl(b.getAttribute("data-pl")); });
+      })(plButtons[pb]);
+    }
+    // Пересчёт превью при любом изменении значимых полей
+    var previewInputs = [dirEl, entryEl, exitEl];
+    for (var pI = 0; pI < previewInputs.length; pI++) {
+      previewInputs[pI].addEventListener("input", updatePreview);
+    }
+
     btn.addEventListener("click", function () {
       var el = resultContainers["new-trade"];
-      var direction = document.getElementById("new-trade-direction").value;
-      var entry = parseFloat(document.getElementById("new-trade-entry").value);
+      var direction = dirEl.value;
+      var entry = parseFloat(entryEl.value);
       if (isNaN(entry) || entry <= 0) { setMenuError("Укажите корректную цену входа."); return; }
+      var exit = parseFloat(exitEl.value);
+      if (isNaN(exit) || exit <= 0) { setMenuError("Укажите корректную цену выхода."); return; }
+      var rawAmt = parseFloat(amountEl.value);
+      if (isNaN(rawAmt)) { setMenuError("Укажите сумму прибыли или убытка в $."); return; }
       var body = {
         asset: MENU_ASSET,
         direction: direction,
         entry_price: entry,
-        confirmed: true
+        exit_price: exit,
+        status: "CLOSED",
+        confirmed: true,
+        // Сумма в $ обязательна: без неё result_amount = NULL, и Portfolio не
+        // изменится — get_balance_stats суммирует только непустые result_amount.
+        // Знак задаёт тоггл «Прибыль/Убыток», минус вручную не пишем.
+        result_amount: (plValue === "loss") ? -Math.abs(rawAmt) : Math.abs(rawAmt),
+        is_profit: (plValue === "profit")
       };
-      var sl = document.getElementById("new-trade-sl").value;
-      var tp = document.getElementById("new-trade-tp").value;
-      var lot = document.getElementById("new-trade-lot").value;
-      var strategy = document.getElementById("new-trade-strategy").value;
-      if (sl) body.stop_loss = parseFloat(sl);
-      if (tp) body.take_profit = parseFloat(tp);
+      var lot = lotEl.value;
+      var strategy = strategyEl.value.trim();
       if (lot) body.lot_size = parseFloat(lot);
       if (strategy) body.strategy_tag = strategy;
       clearResultEl(el);
@@ -2951,15 +3408,13 @@
           setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
           return;
         }
+        // Карточка результата — та же вёрстка, что в Trade History
+        // (tradeCard), чтобы закрытая сделка сразу показывала %/$ как в журнале.
         var t = res.data.trade || {};
-        var s = "### ✅ Сделка создана\n\n";
-        s += "**#" + t.id + "** " + (t.direction || "") + " " + (t.asset || "") + "\n\n";
-        s += "Вход: **" + t.entry_price + "**\n";
-        if (t.stop_loss) s += "Стоп: " + t.stop_loss + "\n";
-        if (t.take_profit) s += "Тейк: " + t.take_profit + "\n";
-        if (t.lot_size) s += "Лот: " + t.lot_size + "\n";
-        if (t.strategy_tag) s += "Стратегия: " + t.strategy_tag + "\n";
-        showText(el, s);
+        var wrap = mkEl("div", "result-wrap");
+        wrap.appendChild(mkEl("div", "nt-success", "✅ Сделка записана"));
+        wrap.appendChild(tradeCard(t));
+        renderInto(el, wrap);
 
         // Если выбран скриншот — прикрепляем ПОСЛЕ создания сделки.
         // Неудача анализа НЕ откатывает сделку: только показываем пометку.
