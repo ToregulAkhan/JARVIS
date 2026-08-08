@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.async_helpers import (
@@ -664,6 +665,61 @@ def get_trades_history_service(
         "has_next": (page + 1) * limit < total,
         "trades": [_serialize_trade(t) for t in trades],
     }
+
+
+def _next_month(month_start: datetime) -> datetime:
+    """Первый день следующего месяца (для range-фильтра по closed_at)."""
+    if month_start.month == 12:
+        return month_start.replace(year=month_start.year + 1, month=1)
+    return month_start.replace(month=month_start.month + 1)
+
+
+def get_pnl_calendar_service(db: Session, asset: str = "XAUUSD", month: str = "") -> dict:
+    """Дневной P&L за календарный месяц — для календаря на дашборде.
+
+    Группируем CLOSED-сделки по дате закрытия (Trade.closed_at, UTC) внутри
+    месяца ``YYYY-MM``. На каждый день с ≥1 закрытой сделкой — сумма
+    result_amount, число сделок и win-rate. Простая SQL-агрегация, без новых
+    моделей. Пустой месяц → пустой список дней.
+    """
+    ticker = require_asset(asset)
+    try:
+        month_start = datetime.strptime(month, "%Y-%m")
+    except (ValueError, TypeError):
+        raise ValueError(f"Некорректный месяц: {month!r} (ожидается YYYY-MM)")
+    next_start = _next_month(month_start)
+
+    rows = (
+        db.query(
+            func.date(Trade.closed_at).label("d"),
+            func.count(Trade.id).label("cnt"),
+            func.sum(Trade.result_amount).label("pnl"),
+            func.sum(case((Trade.is_profit.is_(True), 1), else_=0)).label("wins"),
+        )
+        .filter(
+            Trade.asset == ticker,
+            Trade.status == "CLOSED",
+            Trade.closed_at >= month_start,
+            Trade.closed_at < next_start,
+        )
+        .group_by(func.date(Trade.closed_at))
+        .order_by(func.date(Trade.closed_at))
+        .all()
+    )
+
+    days = []
+    for row in rows:
+        cnt = int(row.cnt or 0)
+        wins = int(row.wins or 0)
+        days.append(
+            {
+                "date": str(row.d),
+                "pnl_amount": row.pnl,
+                "trades_count": cnt,
+                "win_rate_pct": round(wins / cnt * 100, 1) if cnt else None,
+            }
+        )
+    return {"asset": ticker, "month": month, "days": days}
 
 
 # ---------------------------------------------------------------------------

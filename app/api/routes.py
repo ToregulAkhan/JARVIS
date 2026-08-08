@@ -25,6 +25,7 @@ from app.api.schemas import (
     CalendarResponse,
     NewsPeriodResponse,
     OpenTradesResponse,
+    PnlCalendarResponse,
     PortfolioResponse,
     ScreenshotAnalyzeResponse,
     ScreenshotListResponse,
@@ -341,6 +342,25 @@ def trades_history(
         return api_service.get_trades_history_service(db, asset, page, limit)
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
+
+
+@router.get("/trades/pnl-calendar", response_model=PnlCalendarResponse)
+def trades_pnl_calendar(
+    asset: str = Query("XAUUSD"),
+    month: str = Query("", pattern=r"^\d{4}-\d{2}$"),
+    db: Db = None,
+):
+    """Дневной P&L по закрытым сделкам за месяц — календарь на дашборде.
+
+    month в формате YYYY-MM (например 2026-08). Простая агрегация по
+    Trade.closed_at::date — без новых моделей.
+    """
+    try:
+        return api_service.get_pnl_calendar_service(db, asset, month)
+    except api_service.AssetNotFoundError as exc:
+        raise _not_found_ticker(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 # ---------------------------------------------------------------------------

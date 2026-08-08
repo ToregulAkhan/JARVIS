@@ -1169,3 +1169,70 @@ def test_trade_screenshot_attach_ok(monkeypatch, client):
     assert body["trade_id"] == 5
     assert body["screenshot_id"] == 12
     assert "image_path" not in body
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades/pnl-calendar  (дневной P&L — календарь на дашборде)
+# ---------------------------------------------------------------------------
+
+
+def _close_trade_with_date(client, db_session, entry, exit_price, amount, closed_date, direction="BUY"):
+    """Открыть и закрыть сделку, затем зафиксировать closed_at в нужную дату."""
+    from datetime import datetime
+    from app.models import Trade
+
+    trade_id = _open_trade(client, entry, direction=direction)
+    r = client.post(
+        f"/api/trades/{trade_id}/close",
+        json={"exit_price": exit_price, "result_amount": amount, "is_profit": amount > 0},
+    )
+    assert r.status_code == 200
+
+    # Закрытие ставит closed_at=now(); перебиваем дату для детерминированного теста.
+    trade = db_session.query(Trade).filter(Trade.id == trade_id).first()
+    trade.closed_at = datetime.strptime(closed_date, "%Y-%m-%d")
+    db_session.commit()
+    return trade_id
+
+
+def test_pnl_calendar_groups_by_day(client, db_session):
+    """Закрытые сделки группируются по дате closed_at внутри месяца."""
+    _close_trade_with_date(client, db_session, 2500.0, 2550.0, 50.0, "2026-08-03")
+    _close_trade_with_date(client, db_session, 2500.0, 2400.0, -30.0, "2026-08-03")
+    _close_trade_with_date(client, db_session, 2600.0, 2650.0, 25.0, "2026-08-07")
+
+    r = client.get("/api/trades/pnl-calendar?asset=XAUUSD&month=2026-08")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["asset"] == "XAUUSD"
+    assert body["month"] == "2026-08"
+    assert [d["date"] for d in body["days"]] == ["2026-08-03", "2026-08-07"]
+
+    d3 = body["days"][0]
+    assert d3["trades_count"] == 2
+    assert d3["pnl_amount"] == 20.0          # 50 + (-30)
+    assert d3["win_rate_pct"] == 50.0         # 1 из 2
+    d7 = body["days"][1]
+    assert d7["trades_count"] == 1
+    assert d7["pnl_amount"] == 25.0
+    assert d7["win_rate_pct"] == 100.0
+
+
+def test_pnl_calendar_empty_month_and_other_asset(client, db_session):
+    """Пустой месяц → пустой список дней; чужие активы не попадают."""
+    _close_trade_with_date(client, db_session, 2500.0, 2550.0, 50.0, "2026-08-03")
+
+    r = client.get("/api/trades/pnl-calendar?asset=XAUUSD&month=2026-09")
+    assert r.status_code == 200
+    assert r.json()["days"] == []
+
+    # Чужая валюта/тикер — 404 (неизвестный актив).
+    r = client.get("/api/trades/pnl-calendar?asset=ZZZTOP&month=2026-08")
+    assert r.status_code == 404
+
+
+def test_pnl_calendar_bad_month_422(client):
+    r = client.get("/api/trades/pnl-calendar?asset=XAUUSD&month=2026-13")
+    assert r.status_code == 422
+    r = client.get("/api/trades/pnl-calendar?asset=XAUUSD&month=august")
+    assert r.status_code == 422

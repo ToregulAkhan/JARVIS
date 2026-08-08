@@ -137,6 +137,26 @@ class TradeStatsResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# GET /api/trades/pnl-calendar
+# ---------------------------------------------------------------------------
+
+
+class PnlCalendarDay(BaseModel):
+    """Один день месяца с ≥1 закрытой сделкой."""
+
+    date: str
+    pnl_amount: Optional[float] = None
+    trades_count: int = 0
+    win_rate_pct: Optional[float] = None
+
+
+class PnlCalendarResponse(BaseModel):
+    asset: str
+    month: str
+    days: list[PnlCalendarDay] = []
+
+
+# ---------------------------------------------------------------------------
 # GET /api/news/period
 # ---------------------------------------------------------------------------
 
