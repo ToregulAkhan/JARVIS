@@ -28,7 +28,7 @@
     --space-5: 24px;
     --fs-xs: 12px; --fs-sm: 13px; --fs-base: 14px; --fs-lg: 17px;
     --fs-2xl: 26px;
-    --shadow-card: 0 4px 16px rgba(0,0,0,.35);
+    --shadow-card: 0 6px 24px rgba(0,0,0,.45);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
@@ -525,63 +525,140 @@
 
   /* ══ Дашборд «Обзор» — виджеты (как трейдинг-дневник) ══ */
   .dash-header {
-    display: flex; align-items: center; justify-content: space-between;
+    display: flex; align-items: center; justify-content: flex-end;
     gap: var(--radius-md); flex-wrap: wrap;
-    margin-bottom: var(--space-3);
+    margin-bottom: var(--space-1);
+    flex: 0 0 auto;
   }
-  .dash-header .page-title { margin-bottom: 0; }
   .dash-btn {
     background: var(--accent); color: #000;
-    border: none; border-radius: 8px;
-    padding: 8px 13px;
-    font-size: 11px; font-weight: 700;
+    border: none; border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 10px; font-weight: 700;
     cursor: pointer; font-family: inherit;
   }
   .dash-btn:hover { opacity: .88; }
   .dash-btn:active { transform: scale(.98); }
 
   /* Верхний ряд — большие стат-карточки */
-  .dash-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-2); margin-bottom: var(--space-3); }
+  .dash-stats {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-2); margin-bottom: var(--space-2);
+    flex: 0 0 auto;
+  }
+  @media (max-width: 1040px) { .dash-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 560px)  { .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .dash-stat {
     background: var(--panel); border: 1px solid var(--border);
-    border-radius: var(--radius-md); padding: var(--space-3);
+    border-radius: var(--radius-md); padding: var(--space-2) var(--space-3);
     box-shadow: var(--shadow-card);
+    min-width: 0;
   }
-  .dash-stat .ds-label { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: var(--space-2); }
-  .dash-stat .ds-value { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .dash-stat .ds-label { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: var(--space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dash-stat .ds-value { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dash-stat .ds-value.pos { color: var(--green); }
   .dash-stat .ds-value.neg { color: var(--red); }
   .dash-stat .ds-value.muted { color: var(--muted); }
+  /* Значение-фраза («🟢 3 победы подряд») вместо числа: мельче и переносится,
+     иначе не влезает в узкую карточку и обрезается многоточием. */
+  .dash-stat .ds-value--text {
+    font-size: var(--fs-sm); line-height: 1.3;
+    white-space: normal; overflow: visible; text-overflow: clip;
+  }
   .dash-stat .ds-note { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
 
-  /* Сетки виджетов среднего/нижнего ряда.
-     align-items:start обязателен: по умолчанию grid тянет все виджеты ряда
-     по высоте самого высокого (календаря), и внутри остальных зияет пустота. */
-  .dash-grid {
+  /* ══ Дашборд «в один экран» ══
+     Экран «Обзор» — flex-колонка высотой во вьюпорт: шапка и стат-карточки
+     занимают свою высоту, .dash-board забирает остаток (flex:1) и делит его
+     между рядами. Скролла по странице нет; если данных в виджете больше,
+     чем влезает, скроллится сам виджет (.w-body). */
+  #screen-dashboard.screen.active {
+    display: block;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .dash-board {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 10px; margin-bottom: 10px;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.5fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    grid-template-areas:
+      "cum    cal  donut"
+      "radar  cal  bt"
+      "recent cal  stats";
+    gap: var(--space-2);
+    /* Высота карточек — по содержимому: ряд грида растёт до самой высокой
+       карточки ряда. Жёсткие fr-высоты резали контент внутренним скроллом
+       или оставляли пустоту под короткими карточками. */
     align-items: start;
   }
-  /* Средний ряд: фиксированные 3 колонки вместо auto-fit.
-     Высокий P&L-календарь занимает правую колонку целиком, слева под ним
-     компактные виджеты — так ни у кого не остаётся пустого места. */
-  .dash-grid--3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr); }
-  .dash-grid--3 > .w-cum { grid-column: 1 / span 2; }
-  .dash-grid--3 > .w-cal { grid-column: 3; grid-row: 1 / span 2; }
-  .dash-grid--3 > .w-bt  { grid-column: 1 / -1; }
+  .dash-board > .w-cum    { grid-area: cum; }
+  .dash-board > .w-cal    { grid-area: cal; align-self: stretch; }
+  .dash-board > .w-donut  { grid-area: donut; }
+  .dash-board > .w-radar  { grid-area: radar; }
+  .dash-board > .w-bt     { grid-area: bt; }
+  .dash-board > .w-recent { grid-area: recent; }
+  .dash-board > .w-stats  { grid-area: stats; }
 
-  /* Средние экраны: третья колонка уже не помещается — 2 колонки,
-     календарь во всю ширину под графиком. */
+  /* Виджет внутри сетки: заголовок фиксирован, тело забирает остаток.
+     min-height:0 обязателен — иначе grid-элемент не даёт содержимому сжиматься. */
+  .dash-board > .widget {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+    padding: var(--space-3) var(--space-4);
+  }
+  .dash-board > .widget > .w-title { flex: 0 0 auto; margin-bottom: var(--space-1); }
+  .dash-board > .widget > div:not(.w-title) {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: visible;   /* без внутреннего скролла: карточка растёт по контенту */
+  }
+  /* Легитимный скролл внутри виджетов (календарь, блок статистики):
+     тематический скроллбар проще голого системного. */
+  .dash-board > .widget ::-webkit-scrollbar { width: 8px; height: 8px; }
+  .dash-board > .widget ::-webkit-scrollbar-track { background: transparent; }
+  .dash-board > .widget ::-webkit-scrollbar-thumb {
+    background: var(--panel-2); border-radius: 4px;
+  }
+  .dash-board > .widget ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+  /* Графики центрируем в отведённой им высоте. У радара под SVG ещё строка
+     «Общий балл» — поэтому колонка, а не ряд. */
+  .dash-board > .w-donut > #dash-donut {
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  .dash-board > .w-radar > #dash-radar {
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    overflow: visible;
+  }
+  .dash-board > .w-cal > #dash-calendar { overflow: hidden; display: flex; flex-direction: column; }
+
+  /* Средние экраны: третья колонка не помещается — 2 колонки, высота свободная. */
   @media (max-width: 1040px) {
-    .dash-grid--3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .dash-grid--3 > .w-cum,
-    .dash-grid--3 > .w-cal,
-    .dash-grid--3 > .w-bt { grid-column: 1 / -1; grid-row: auto; }
+    #screen-dashboard.screen.active { height: auto; overflow: visible; display: block; }
+    .dash-board {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-rows: none;
+      grid-template-areas:
+        "cum    cum"
+        "cal    cal"
+        "donut  radar"
+        "bt     bt"
+        "recent stats";
+    }
+    .dash-board > .widget { overflow: visible; }
+    .dash-board > .widget > div:not(.w-title) { overflow: visible; }
   }
   /* Узкие экраны: одна колонка. */
   @media (max-width: 700px) {
-    .dash-grid--3 { grid-template-columns: minmax(0, 1fr); }
+    .dash-board {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "cum" "cal" "donut" "radar" "bt" "recent" "stats";
+    }
   }
   .widget {
     background: var(--panel); border: 1px solid var(--border);
@@ -597,7 +674,71 @@
   .chart-area { fill: rgba(var(--accent-rgb),.12); }
   .chart-line { fill: none; stroke: var(--accent); }
   .radar-poly { fill: rgba(var(--accent-rgb),.2); stroke: var(--accent); }
+  .radar-dot { fill: var(--accent); }
+  /* Строка «Общий балл» под радаром (как в референсе) */
+  .radar-score {
+    display: flex; align-items: baseline; justify-content: center;
+    gap: var(--space-2); flex-wrap: wrap;
+    margin-top: var(--space-1);
+    font-size: var(--fs-xs); color: var(--muted);
+  }
+  .radar-score .rs-value {
+    font-size: var(--fs-lg); font-weight: 700; color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .radar-score .rs-value.pos { color: var(--green); }
+  .radar-score .rs-value.neg { color: var(--red); }
+  .radar-score .rs-note { font-size: 10px; opacity: .75; }
   .chart-line-wrap .chart-svg { height: 120px; }
+  /* В сетке «один экран» линия тянется по доступной высоте виджета,
+     а donut/radar вписываются в неё без обрезки. */
+  .dash-board > .w-cum > #dash-cumulative { display: flex; flex-direction: column; overflow: hidden; }
+  .dash-board .chart-line-wrap .chart-svg { height: 110px; flex: none; width: 100%; }
+  /* Радар: карточка растёт по контенту, SVG — квадрат, центрирован по
+     горизонтали и не шире 200px. !important перебивает inline width,
+     который JS ставит как фолбэк-размер (252px за пределами виджета). */
+  .dash-board > .w-radar svg {
+    aspect-ratio: 1 / 1;
+    width: min(100%, 200px) !important;
+    height: auto !important;
+    max-width: 100%;
+    flex: 0 0 auto;
+  }
+  .dash-board > .w-radar .radar-score { flex: 0 0 auto; }
+  /* Donut: svg и легенда в ряд, оба — по содержимому. */
+  .dash-board .donut-wrap { height: auto; min-height: 0; gap: var(--space-2); }
+  .dash-board .donut-wrap svg {
+    aspect-ratio: 1 / 1;
+    width: 120px !important;
+    height: auto !important;
+    flex: 0 0 auto;
+  }
+  .dash-board .donut-wrap .legend { line-height: 1.6; flex: 0 1 auto; min-width: 0; }
+  /* Таблица сделок и блок статистики: плотнее строки, чтобы ряд не переполнялся */
+  .dash-board .dash-trades-table th,
+  .dash-board .dash-trades-table td { padding: var(--space-1) var(--space-2); }
+  .dash-board .stats-block { gap: var(--space-1) var(--space-3); align-content: start; }
+  .dash-board .best-time { gap: var(--space-1); }
+  .dash-board .w-empty { padding: var(--space-2); }
+  /* Футер «Ещё N → вся история» под урезанной таблицей сделок.
+     Виджет внутренний скролл не использует — иначе верхняя строка режется
+     пополам и выглядит как бег. Содержимое целиком, клинки — в футере. */
+  .dash-board > .w-recent > #dash-recent {
+    overflow: visible;
+    display: flex; flex-direction: column; gap: var(--space-1);
+  }
+  .recent-more {
+    display: flex; justify-content: center;
+    padding-top: var(--space-1);
+    border-top: 1px solid var(--panel-2);
+    margin-top: var(--space-1);
+  }
+  .recent-more-btn {
+    background: none; border: none; cursor: pointer;
+    color: var(--accent); font-size: var(--fs-xs); font-weight: 600;
+    padding: 0; font-family: inherit; text-decoration: none;
+  }
+  .recent-more-btn:hover { text-decoration: underline; }
   .chart-line-sum { font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; margin-bottom: var(--space-1); }
   .chart-line-sum.pos { color: var(--green); } .chart-line-sum.neg { color: var(--red); }
   .donut-win  { fill: none; stroke: var(--green); }
@@ -624,7 +765,7 @@
   .cal-nav button:disabled { opacity: .35; cursor: not-allowed; }
   .cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
   .cal-weekdays { margin-bottom: 2px; }
-  .cal-weekdays span { text-align: center; font-size: 10px; color: var(--muted); text-transform: uppercase; padding: 2px 0; }
+  .cal-weekdays span { text-align: center; font-size: 10px; line-height: 1.6; color: var(--muted); text-transform: uppercase; padding: 2px 0; }
   .cal-cell {
     min-height: 42px;
     border: 1px solid var(--border);
@@ -640,7 +781,19 @@
   .cal-cell.loss { background: rgba(248,81,73,.14); border-color: rgba(248,81,73,.35); }
   .cal-cell.loss .cc-pnl { color: var(--red); }
   .cal-cell .cc-count { font-size: 10px; color: var(--muted); margin-top: 1px; }
-  .cal-week { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: var(--space-1); }
+  .cal-week { display: flex; justify-content: space-between; font-size: 11px; line-height: 1.7; color: var(--muted); margin-top: var(--space-1); }
+
+  /* Календарь в «одноэкранном» дашборде: сетка растягивается по высоте
+     колонки, ячейки делят её поровну (min-height снимаем — иначе сетка
+     выше виджета и появляется скролл). */
+  .dash-board > .w-cal > #dash-calendar > .cal-grid {
+    flex: 1; min-height: 0;
+    grid-auto-rows: minmax(0, 1fr);
+  }
+  .dash-board > .w-cal .cal-cell { min-height: 0; }
+  .dash-board > .w-cal .cal-month,
+  .dash-board > .w-cal .cal-weekdays,
+  .dash-board > .w-cal .cal-week { flex: 0 0 auto; }
   .cal-week b { font-variant-numeric: tabular-nums; }
   .cal-week b.pos { color: var(--green); } .cal-week b.neg { color: var(--red); }
 
@@ -656,7 +809,7 @@
   .dash-trades-table tr:last-child td { border-bottom: none; }
 
   /* Блок «Статистика» — список ключ/значение */
-  .stats-block { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) 14px; font-size: 10px; }
+  .stats-block { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) 14px; font-size: 11px; line-height: 1.6; }
   .stats-block .sb-k { color: var(--muted); }
   .stats-block .sb-v { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
   .stats-block .sb-v.pos { color: var(--green); } .stats-block .sb-v.neg { color: var(--red); }
@@ -959,6 +1112,8 @@
      под кнопками. Отступ на самом .screen работает и когда результат скрыт,
      и после отправки. 61px — тот же объём, что был у последнего ребёнка. */
   #content .screen { padding-bottom: 61px; }
+  /* Дашборд — исключение: он ровно во вьюпорт, нижний воздух съел бы ряд. */
+  #content #screen-dashboard.screen { padding-bottom: 0; }
 
   .page-title {
     text-align: center;
@@ -1345,8 +1500,7 @@
     <!-- ══ 📊 Обзор (дашборд) — открывается по умолчанию ══ -->
     <div id="screen-dashboard" class="screen active">
       <div class="dash-header">
-        <div class="page-title">📊 Обзор</div>
-        <button type="button" class="dash-btn" data-screen="trades-new">➕ Записать сделку</button>
+        <button type="button" class="dash-btn" data-screen="trades-new" title="Записать сделку">➕ Записать</button>
       </div>
       <div id="dash-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю дашборд…</div>
       <div id="dash-error" class="error" style="display:none"></div>
@@ -1354,8 +1508,10 @@
       <!-- Верхний ряд: большие стат-карточки -->
       <div id="dash-stats" class="dash-stats"></div>
 
-      <!-- Средний ряд: графики -->
-      <div class="dash-grid dash-grid--3">
+      <!-- Основная область дашборда: одна сетка на всю оставшуюся высоту.
+           Слева графики, по центру календарь, справа donut + время,
+           снизу «последние сделки» и «статистика» — без вертикального скролла. -->
+      <div class="dash-board">
         <div class="widget chart-line-wrap w-cum">
           <div class="w-title">📈 Кумулятивная прибыль</div>
           <div id="dash-cumulative"></div>
@@ -1364,11 +1520,11 @@
           <div class="w-title">🗓 P&amp;L Календарь</div>
           <div id="dash-calendar"></div>
         </div>
-        <div class="widget">
+        <div class="widget w-donut">
           <div class="w-title">🍩 Распределение сделок</div>
           <div id="dash-donut"></div>
         </div>
-        <div class="widget">
+        <div class="widget w-radar">
           <div class="w-title">🕸 Оценка трейдера</div>
           <div id="dash-radar"></div>
         </div>
@@ -1376,15 +1532,11 @@
           <div class="w-title">⏰ Лучшее / худшее время</div>
           <div id="dash-besttime"></div>
         </div>
-      </div>
-
-      <!-- Нижний ряд: последние сделки + статистика -->
-      <div class="dash-grid">
-        <div class="widget">
+        <div class="widget w-recent">
           <div class="w-title">🕘 Последние сделки</div>
           <div id="dash-recent"></div>
         </div>
-        <div class="widget">
+        <div class="widget w-stats">
           <div class="w-title">📊 Статистика</div>
           <div id="dash-stats-block"></div>
         </div>
@@ -2168,7 +2320,10 @@
     kv(body, "Win-rate", pct(o.win_rate_pct, 1));
     kv(body, "Чистый результат", pct(o.net_profit_pct), cls(o.net_profit_pct));
     kv(body, "Средний RR", o.avg_rr === null || o.avg_rr === undefined ? "—" : o.avg_rr.toFixed(2));
-    if (o.current_streak) kv(body, "Серия", o.current_streak);
+    if (o.current_streak) {
+      var stKv = formatStreak(o.current_streak);
+      kv(body, "Серия", stKv.text, stKv.cls);
+    }
 
     var bs = data.by_strategy || {}, wr = bs.win_rate || [], rr = bs.avg_rr || [];
     if (wr.length) {
@@ -3770,7 +3925,10 @@
       if (o.avg_trade_pct !== undefined && o.avg_trade_pct !== null) {
         grid.appendChild(statTile("Средняя сделка", pct(o.avg_trade_pct), cls(o.avg_trade_pct)));
       }
-      if (o.current_streak) grid.appendChild(statTile("Серия", o.current_streak));
+      if (o.current_streak) {
+        var st = formatStreak(o.current_streak);
+        grid.appendChild(statTile("Серия", st.text, st.cls));
+      }
       if (dd.max_drawdown_pct !== undefined && dd.max_drawdown_pct !== null) {
         grid.appendChild(statTile("Max просадка", pct(dd.max_drawdown_pct), "neg"));
       }
@@ -4048,6 +4206,33 @@
     return count + (win ? "W" : "L");
   }
 
+  // «3W» / «1L» из API — сырой формат, в интерфейсе не показываем.
+  // Возвращает {text, cls}: «🟢 3 победы подряд» / «🔴 1 убыток подряд».
+  // Всё, что не подходит под <N><W|L>, отдаём как есть (не выдумываем).
+  function formatStreak(raw) {
+    if (raw === null || raw === undefined || raw === "" || raw === "—") {
+      return { text: "—", cls: "muted" };
+    }
+    var m = String(raw).trim().match(/^(\d+)\s*([WLwl])$/);
+    if (!m) return { text: String(raw), cls: "" };
+    var n = parseInt(m[1], 10);
+    var win = m[2].toUpperCase() === "W";
+    // Русские склонения: 1 победа / 2-4 победы / 5+ побед.
+    var mod10 = n % 10, mod100 = n % 100;
+    var word;
+    if (win) {
+      word = (mod10 === 1 && mod100 !== 11) ? "победа"
+           : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) ? "победы" : "побед";
+    } else {
+      word = (mod10 === 1 && mod100 !== 11) ? "убыток"
+           : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) ? "убытка" : "убытков";
+    }
+    return {
+      text: (win ? "🟢 " : "🔴 ") + n + " " + word + " подряд",
+      cls: win ? "pos" : "neg"
+    };
+  }
+
   // ── SVG: линейный график кумулятивной прибыли (золото на тёмном) ──
   function renderCumulativeChart(container, closed) {
     var withAmt = closed.filter(function (t) {
@@ -4108,8 +4293,10 @@
     var winFrac = wins / total;
     var ns = "http://www.w3.org/2000/svg";
     var svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("width", "120"); svg.setAttribute("height", "120");
+    // Размер задаёт CSS (в дашборде «один экран» — по высоте виджета);
+    // viewBox сохраняет пропорции, поэтому width/height в атрибутах не нужны.
     svg.setAttribute("viewBox", "0 0 120 120");
+    svg.style.width = "120px"; svg.style.maxWidth = "100%";
     var g = document.createElementNS(ns, "g");
     g.setAttribute("transform", "translate(60,60) rotate(-90)");
 
@@ -4160,56 +4347,111 @@
   // сознательно не добавляем: в журнале их никто не считает.
   function renderRadar(container, axes) {
     // axes: [{label, value (0-100), source}]
-    var real = axes.filter(function (a) { return a.value !== null && a.value !== undefined && isFinite(a.value); });
-    if (real.length < 3) {
+    // ВАЖНО: оси с value === null НЕ выбрасываем из фигуры — иначе, когда
+    // в статистике нет avg_rr, из 4 осей остаётся 3 и радар вырождается в
+    // перекошенный треугольник. Такие оси рисуем как полноценный луч со
+    // значением 0 и помечаем подпись «(нет данных)», чтобы пустой угол
+    // читался как отсутствие метрики, а не как плохой результат.
+    var withData = axes.filter(function (a) {
+      return a.value !== null && a.value !== undefined && isFinite(a.value);
+    });
+    if (withData.length < 3) {
       container.appendChild(emptyCard("🕸", "Недостаточно данных для этого графика",
         "Нужно минимум 3 метрики с данными."));
       return;
     }
-    var CX = 110, CY = 110, R = 72;
+
+    var n = axes.length;
+    // Геометрия: R — радиус фигуры, PAD — поле под подписи осей со всех сторон.
+    // Подпись рисуется на R+LBL от центра, ей нужно ещё ~половина ширины
+    // текста; 58px хватает под самую длинную («Profit Factor»).
+    var R = 68, LBL = 16, PAD = 58;
+    var CX = R + PAD, CY = R + PAD;
+    var SIZE = (R + PAD) * 2;
+
     var ns = "http://www.w3.org/2000/svg";
     var svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("width", "220"); svg.setAttribute("height", "220");
-    svg.setAttribute("viewBox", "0 0 220 220");
+    // Размер — из CSS (виджет в сетке дашборда), пропорции держит viewBox.
+    svg.setAttribute("viewBox", "0 0 " + SIZE + " " + SIZE);
+    svg.style.width = SIZE + "px"; svg.style.maxWidth = "100%";
 
-    var n = real.length;
-    function pt(i, r) {
-      var ang = -Math.PI / 2 + 2 * Math.PI * i / n;
-      return (CX + r * Math.cos(ang)).toFixed(1) + "," + (CY + r * Math.sin(ang)).toFixed(1);
-    }
-    // Сетка (0/33/66/100) + оси
-    [33, 66, 100].forEach(function (lvl) {
+    // Углы: ровно 360/n между осями, первая ось строго вверх (-90°).
+    function ang(i) { return -Math.PI / 2 + 2 * Math.PI * i / n; }
+    function px(i, r) { return CX + r * Math.cos(ang(i)); }
+    function py(i, r) { return CY + r * Math.sin(ang(i)); }
+    function pt(i, r) { return px(i, r).toFixed(1) + "," + py(i, r).toFixed(1); }
+
+    // Сетка (25/50/75/100) + лучи осей
+    [25, 50, 75, 100].forEach(function (lvl) {
       var p = document.createElementNS(ns, "polygon");
       var str = ""; for (var i = 0; i < n; i++) str += pt(i, R * lvl / 100) + " ";
       p.setAttribute("points", str.trim());
-      p.setAttribute("fill", "none"); p.setAttribute("stroke", "rgba(139,148,158,.25)");
+      p.setAttribute("fill", "none");
+      p.setAttribute("stroke", lvl === 100 ? "rgba(139,148,158,.35)" : "rgba(139,148,158,.18)");
       svg.appendChild(p);
     });
     for (var i = 0; i < n; i++) {
       var l = document.createElementNS(ns, "line");
       l.setAttribute("x1", CX); l.setAttribute("y1", CY);
-      var xy = pt(i, R).split(",");
-      l.setAttribute("x2", xy[0]); l.setAttribute("y2", xy[1]);
+      l.setAttribute("x2", px(i, R).toFixed(1)); l.setAttribute("y2", py(i, R).toFixed(1));
       l.setAttribute("stroke", "rgba(139,148,158,.2)");
       svg.appendChild(l);
     }
-    // Полигон значений
+
+    function norm(a) {
+      if (a.value === null || a.value === undefined || !isFinite(a.value)) return 0;
+      return Math.max(0, Math.min(100, a.value));
+    }
+
+    // Полигон значений — по всем n осям (без данных = 0)
     var poly = document.createElementNS(ns, "polygon");
-    var pstr = ""; for (var j = 0; j < n; j++) pstr += pt(j, R * Math.max(0, Math.min(100, real[j].value)) / 100) + " ";
+    var pstr = ""; for (var j = 0; j < n; j++) pstr += pt(j, R * norm(axes[j]) / 100) + " ";
     poly.setAttribute("points", pstr.trim());
     poly.setAttribute("class", "radar-poly"); poly.setAttribute("stroke-width", "2");
+    poly.setAttribute("stroke-linejoin", "round");
     svg.appendChild(poly);
-    // Подписи осей
+
+    // Точки на вершинах — видно, где именно проходит значение
+    for (var d = 0; d < n; d++) {
+      var dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", px(d, R * norm(axes[d]) / 100).toFixed(1));
+      dot.setAttribute("cy", py(d, R * norm(axes[d]) / 100).toFixed(1));
+      dot.setAttribute("r", "2.5");
+      dot.setAttribute("class", "radar-dot");
+      svg.appendChild(dot);
+    }
+
+    // Подписи осей: якорь и вертикальный сдвиг зависят от положения оси,
+    // иначе текст справа/слева наезжает на фигуру, а нижний — на линии.
     for (var k = 0; k < n; k++) {
-      var a = document.createElementNS(ns, "text");
-      var p1 = pt(k, R + 16).split(",");
-      a.setAttribute("x", p1[0]); a.setAttribute("y", p1[1]);
-      a.setAttribute("text-anchor", "middle"); a.setAttribute("font-size", "9");
-      a.setAttribute("fill", "#8b949e");
-      a.textContent = real[k].label;
-      svg.appendChild(a);
+      var cosv = Math.cos(ang(k)), sinv = Math.sin(ang(k));
+      var t = document.createElementNS(ns, "text");
+      t.setAttribute("x", px(k, R + LBL).toFixed(1));
+      t.setAttribute("y", py(k, R + LBL).toFixed(1));
+      t.setAttribute("text-anchor", Math.abs(cosv) < 0.3 ? "middle" : (cosv > 0 ? "start" : "end"));
+      // dominant-baseline поддержан не везде — сдвигаем через dy в em.
+      t.setAttribute("dy", sinv > 0.3 ? "0.9em" : (sinv < -0.3 ? "-0.35em" : "0.32em"));
+      t.setAttribute("font-size", "10");
+      t.setAttribute("fill", "#8b949e");
+      var hasVal = axes[k].value !== null && axes[k].value !== undefined && isFinite(axes[k].value);
+      t.textContent = hasVal ? axes[k].label : axes[k].label + " —";
+      if (!hasVal) t.setAttribute("opacity", ".55");
+      svg.appendChild(t);
     }
     container.appendChild(svg);
+
+    // «Общий балл» — среднее нормализованных 0–100 значений по осям, у
+    // которых есть данные (оси без данных в среднее не входят, иначе балл
+    // занижался бы просто из-за отсутствия метрики в журнале).
+    var sum = 0;
+    for (var s = 0; s < withData.length; s++) sum += Math.max(0, Math.min(100, withData[s].value));
+    var score = Math.round(sum / withData.length);
+    var foot = mkEl("div", "radar-score");
+    foot.appendChild(mkEl("span", "rs-label", "Общий балл"));
+    foot.appendChild(mkEl("b", "rs-value " + (score >= 60 ? "pos" : (score >= 40 ? "" : "neg")), String(score)));
+    foot.appendChild(mkEl("span", "rs-note",
+      "среднее по " + withData.length + " из " + n + " метрик (0–100)"));
+    container.appendChild(foot);
   }
 
   // ── P&L-календарь: месяц (Пн–Вс) + недельная сводка ──
@@ -4355,7 +4597,7 @@
       var avgRR = o.avg_rr;
       var totalLossPct = Math.abs(o.total_loss_pct || 0);
       var pf = (totalLossPct > 0) ? ((o.total_profit_pct || 0) / totalLossPct) : ((o.total_profit_pct || 0) > 0 ? 999 : 0);
-      var streak = o.current_streak || computeStreak(closed);
+      var streak = formatStreak(o.current_streak || computeStreak(closed));
       var counts = countTradesByPeriod(closed);
 
       var cards = [
@@ -4363,7 +4605,8 @@
         statTileCard("Win Rate", winRate === null || winRate === undefined ? "—" : winRate.toFixed(1) + "%"),
         statTileCard("Avg R:R", avgRR === null || avgRR === undefined ? "—" : avgRR.toFixed(2)),
         statTileCard("Profit Factor", pf >= 999 ? "∞" : (pf > 0 ? pf.toFixed(2) : "—"), pf >= 1 && pf < 999 ? "pos" : (pf > 0 ? "neg" : "")),
-        statTileCard("Streak", streak || "—"),
+        // Текст серии длиннее числа — уменьшаем кегль, иначе обрежется ellipsis'ом
+        statTileCard("Серия", streak.text, streak.cls + " ds-value--text"),
         statTileCard("Сделки", counts.today + " · " + counts.week + " · " + counts.month, null, "Сегодня / неделя / месяц")
       ];
       for (var i = 0; i < cards.length; i++) statsEl.appendChild(cards[i]);
@@ -4470,13 +4713,17 @@
     container.appendChild(wrap);
   }
 
-  // Таблица «Последние сделки» (5 шт.) — direction/lot/entry/exit/result/date.
+  // Таблица «Последние сделки» — direction/lot/entry/exit/result/date.
+  // Показываем фиксированные RECENT_LIMIT строк и уводим за остальными на
+  // экран «История сделок»: скролл внутри карточки обрезал верхнюю строку
+  // пополам и выглядел как баг вёрстки, а не как «тут можно проскроллить».
+  var RECENT_LIMIT = 5;
   function renderRecentTrades(container, all) {
     if (!container) return;
     var closed = closedTrades(all).slice().sort(function (a, b) {
       return new Date(b.closed_at || b.opened_at) - new Date(a.closed_at || a.opened_at);
     });
-    var recent = closed.slice(0, 5);
+    var recent = closed.slice(0, RECENT_LIMIT);
     if (!recent.length) {
       container.appendChild(mkEl("div", "w-empty", "Закрытых сделок пока нет."));
       return;
@@ -4511,6 +4758,26 @@
       tbody.appendChild(tr);
     });
     container.appendChild(table);
+
+    // Хвост истории не прячем молча — говорим, сколько сделок осталось.
+    if (closed.length > RECENT_LIMIT) {
+      var more = closed.length - RECENT_LIMIT;
+      var foot = mkEl("div", "recent-more");
+      var btn = mkEl("button", "recent-more-btn",
+        "Ещё " + more + " " + plural(more, "сделка", "сделки", "сделок") + " → вся история");
+      btn.type = "button";
+      btn.setAttribute("data-screen", "trades-history");
+      foot.appendChild(btn);
+      container.appendChild(foot);
+    }
+  }
+
+  // Русские склонения для счётчиков: 1 сделка / 2-4 сделки / 5+ сделок.
+  function plural(n, one, few, many) {
+    var mod10 = n % 10, mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return one;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
   }
 
   // Текстовый блок «Статистика» из /api/trades/stats.
@@ -4518,6 +4785,8 @@
     if (!container) return;
     var o = stats.overall || {};
     var dd = stats.drawdown || {};
+    // Серия — человекочитаемо («🟢 3 победы подряд»), а не сырое «3W» из API.
+    var _streakRow = formatStreak(o.current_streak || (closed ? computeStreak(closed) : null));
     var rows = [
       ["Всего сделок", String(o.total_trades || 0), ""],
       ["Win-rate", pct(o.win_rate_pct, 1), ""],
@@ -4525,7 +4794,7 @@
       ["Avg R:R", (o.avg_rr === null || o.avg_rr === undefined) ? "—" : o.avg_rr.toFixed(2), ""],
       ["Средняя сделка", pct(o.avg_trade_pct), cls(o.avg_trade_pct)],
       ["Лучшая / худшая", (o.best_trade_pct === null || o.best_trade_pct === undefined ? "—" : pct(o.best_trade_pct)) + " / " + (o.worst_trade_pct === null || o.worst_trade_pct === undefined ? "—" : pct(o.worst_trade_pct)), ""],
-      ["Серия", o.current_streak || "—", ""],
+      ["Серия", _streakRow.text, _streakRow.cls],
       ["Max просадка", pct(dd.max_drawdown_pct), "neg"]
     ];
     var grid = mkEl("div", "stats-block");
