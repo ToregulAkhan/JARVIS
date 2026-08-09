@@ -35,11 +35,22 @@
 
   // --- 📈 Market Analysis (полный технический анализ как в Telegram-боте) ---
 
-  // Кэш последнего результата (в памяти, уровень модуля): переживает переход
-  // между разделами сайдбара, сбрасывается только при перезагрузке страницы.
-  // menuAnalysis(force=false) показывает кэш без нового запроса; force=true
-  // (кнопка «Обновить») шлёт свежий запрос к ИИ и обновляет кэш.
-  var _analysisCache = null;
+  // Кэш последнего результата в sessionStorage (ключ "cache:analysis"):
+  // переживает переходы между разделами и перезагрузку страницы (F5),
+  // очищается браузером при закрытии вкладки/окна. Чтение/запись обёрнуты
+  // в try/catch — в приватном режиме или при переполнении квоты кэш просто
+  // отключается (каждый заход шлёт запрос), экран не роняется.
+  var ANALYSIS_CACHE_KEY = "cache:analysis";
+
+  function readAnalysisCache() {
+    try { return JSON.parse(sessionStorage.getItem(ANALYSIS_CACHE_KEY) || "null"); }
+    catch (e) { return null; }
+  }
+
+  function writeAnalysisCache(d) {
+    try { sessionStorage.setItem(ANALYSIS_CACHE_KEY, JSON.stringify(d)); }
+    catch (e) { /* кэш недоступен — не сохраняем, заходы будут слать запросы */ }
+  }
 
   function renderAnalysis(d) {
     var el0 = resultContainers["analysis"];
@@ -107,12 +118,15 @@
   }
 
   function menuAnalysis(force) {
-    if (_analysisCache && !force) {
-      renderAnalysis(_analysisCache);
-      return;
+    if (!force) {
+      var cached = readAnalysisCache();
+      if (cached) {
+        renderAnalysis(cached);
+        return;
+      }
     }
     menuRun("analysis", function () { return menuRequest("/api/market-analysis?asset=" + MENU_ASSET); }, function (d) {
-      _analysisCache = d;
+      writeAnalysisCache(d);
       renderAnalysis(d);
     });
   }
