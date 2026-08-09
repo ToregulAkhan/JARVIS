@@ -106,10 +106,29 @@ synthesis itself was only 17.5s). The periods run in the background via
 
 ---
 
+## 5. Voice assistant — final LLM round misses `response_format`
+**File:** `tests/test_voice_assistant.py`
+**Test:** `test_response_format_included_in_final_round`
+
+Ошибка: `assert "response_format" in kwargs` → `'response_format' not in
+{'model': 'deepseek/deepseek-v4-flash', 'messages': [...], 'tool_choice':
+'auto', ...}`. Финальный вызов LLM (`app.voice_assistant.py`) не включает
+`response_format`, а тест ожидает его наличие.
+
+**Не регресс Фазы 1 (frontend):** введено бэкенд-коммитом `dbd3f9f`
+«new menu in JARVIS» (2026-08-07) — уже после того, как этот документ был
+проверен (2026-07-31). `app/voice_assistant.py` и `tests/test_voice_assistant.py`
+в рабочем дереве не изменялись (git status чист по backend-файлам).
+
+**Детерминированность:** падает стабильно.
+
+---
+
 ## How to reproduce
 ```bash
 python -m pytest tests/test_calendar_engine.py \
                  tests/test_market_analysis_handler.py \
                  tests/test_portfolio_engine.py::TestGetBalanceStats::test_week_pnl_from_monday \
+                 tests/test_voice_assistant.py::test_response_format_included_in_final_round \
                  -v
 ```
