@@ -40,35 +40,75 @@ The project is organized around a small set of focused modules:
 
 ```text
 app/
-├── ai_analyzer.py
-├── assets.py
-├── async_helpers.py
-├── cleanup.py
-├── config.py
-├── logging_utils.py
-├── main.py
-├── models.py
-├── news_fetcher.py
+├── main.py                # FastAPI app entrypoint + REST endpoints
+├── web_server.py          # standalone web UI server (serves app/static/)
+├── telegram_bot.py        # Telegram bot bootstrap
+├── bot/
+│   ├── bot.py             # bot core: client, dispatcher, filters
+│   ├── auth.py            # user authorization
+│   ├── keyboards.py       # inline keyboard builders
+│   ├── formatters.py      # message formatting helpers
+│   ├── utils.py
+│   └── handlers/          # one module per Telegram feature area
+│       ├── ai_chat.py
+│       ├── market.py
+│       ├── menu.py
+│       ├── news.py
+│       ├── portfolio.py
+│       ├── screenshots.py
+│       ├── signals.py
+│       ├── similar_situations.py
+│       └── trades.py
+├── api/
+│   ├── routes.py          # /api/* REST routes
+│   ├── schemas.py         # request/response models
+│   └── service.py         # service layer
+├── ai_analyzer.py         # AI-based analysis and report synthesis
+├── ai_schemas.py          # AI output schemas
+├── assets.py              # central asset registry and market metadata
+├── signal_engine.py       # news-to-signal pipeline and signal strength logic
+├── technical_analysis.py  # RSI and technical snapshots using market data
+├── news_fetcher.py        # RSS ingestion and deduplication
 ├── news_utils.py
-├── outcomes.py
-├── signal_engine.py
-├── task_manager.py
-├── technical_analysis.py
-├── telegram_bot.py
-├── telegram_handlers.py
-└── ...
+├── models.py              # SQLite/SQLAlchemy persistence layer
+├── config.py              # env-based configuration
+├── task_manager.py        # background scheduler
+├── cleanup.py             # retention/cleanup jobs
+├── outcomes.py            # outcome tracking
+├── calendar_engine.py
+├── journal_engine.py
+├── market_analysis.py
+├── market_history_engine.py
+├── market_overview.py
+├── mentor_engine.py
+├── morning_briefing.py
+├── portfolio_engine.py
+├── sentiment_engine.py
+├── session_engine.py
+├── voice_assistant.py
+├── voice_helpers.py
+├── async_helpers.py
+├── logging_utils.py
+├── file_storage.py
+└── static/                # web UI (served by web_server.py)
+    ├── jarvis.html        # markup + stylesheet/script includes
+    ├── css/               # tokens, base, layout, components/, responsive
+    ├── js/                # core/, screens/, voice.js, main.js
+    └── marked.min.js
 ```
 
 ### What each part does
 
+- `main.py`: FastAPI app startup and API endpoints
+- `web_server.py`: serves the web dashboard UI at `/` and static assets via `/static/`
+- `bot/`: Telegram bot — `bot.py` wires the client, `handlers/` hold one module per feature area
+- `api/`: REST layer for the web dashboard — routes, schemas, and service logic
 - `ai_analyzer.py`: AI-based analysis and report synthesis
 - `assets.py`: central asset registry and market metadata
 - `signal_engine.py`: news-to-signal pipeline and signal strength logic
 - `technical_analysis.py`: RSI and technical snapshots using market data
-- `telegram_handlers.py`: interactive Telegram navigation and dashboard actions
 - `news_fetcher.py`: RSS ingestion and deduplication
 - `models.py`: SQLite/SQLAlchemy persistence layer
-- `main.py`: FastAPI app startup and API endpoints
 
 ## 🛠️ Tech Stack
 

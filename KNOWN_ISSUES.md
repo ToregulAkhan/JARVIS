@@ -1,16 +1,30 @@
 # KNOWN ISSUES — pre-existing test failures
 
-These 5 tests were already failing before the `app/bot/` refactor and
+These tests were already failing before the `app/bot/` refactor and
 remain unchanged by it. Tracked here so they are not forgotten.
 
 Verified 2026-07-31: `tests/test_calendar_engine.py` run 3× in a row
 (2 failed / 32 passed each time). The two calendar failures are
 **deterministic**, not flaky — see below.
 
+> **Phase 4 re-check (2026-08-09):** §1 (calendar) is **fixed** — commit
+> `fcb178e` replaced `is` with `==` in the test's tz mock; 34/34 pass now.
+> §4 (portfolio) fails **only on Tuesdays** (its `closed_at = week_start+1`
+> trade lands on today); the condition below was misdescribed. **Currently
+> failing: §2 (market, 3 tests) + §5 (voice, 1 test) — 4 total**, unchanged
+> by this session's frontend work.
+
 ---
 
-## 1. Calendar engine — 2 deterministic tz-mock failures
+## 1. Calendar engine — 2 deterministic tz-mock failures [FIXED 2026-07-31]
 **File:** `tests/test_calendar_engine.py`
+
+> ✅ Closed by commit `fcb178e` (2026-07-31): the test's `datetime.now` mock
+> fired only on `is` identity, but `get_today_events()` builds a fresh
+> `timezone(timedelta(hours=5))` each call — equal (`==`) but not identical
+> (`is`). Swapping the comparison to `==` in the test made the mock fire;
+> both tests pass (34/34, verified 2026-08-09). Section kept for history.
+
 **Tests:**
 - `TestTimezoneConversion::test_midnight_crossing_included_in_today`
 - `TestTimezoneFiltering::test_event_crossing_midnight_included`
@@ -89,20 +103,21 @@ synthesis itself was only 17.5s). The periods run in the background via
 
 Ошибка: `assert stats["today_pnl"] == 0.0` → `assert 200.0 == 0.0`.
 
-Тест создаёт две сделки: одна закрыта в этот вторник (result_amount=200.0),
-другая — на прошлой неделе. `today_pnl` считается как сумма `result_amount`
-всех сделок, закрытых сегодня (`closed_at == today`). Но `closed_at` у сделки
-установлен на `week_start + timedelta(days=1)` (вторник), а `today` — это
-реальный текущий день. В день, отличный от вторника, тест падает:
-`today_pnl` то 0.0 (когда сегодня не вторник, а среда-понедельник),
-то 200.0 (когда сегодня вторник).
+Тест создаёт две сделки: одна закрыта `week_start + timedelta(days=1)`
+(вторник, result_amount=200.0), другая — неделей раньше. `today_pnl` — сумма
+`result_amount` сделок с `closed_at >= today_start` (сегодня, с 00:00 UTC;
+см. `portfolio_engine.py`, `# --- today P&L ---`). Когда сегодня **вторник**,
+`closed_at` первой сделки попадает в `today` → `today_pnl` = 200.0, а тест
+ожидает 0.0 → падает. В любой другой день недели обе сделки закрыты раньше
+сегодня → `today_pnl` = 0.0 → тест проходит.
 
-**Не мой регресс:** подтверждено `git stash` + прогоном — тест падает
+**Не мой регресс:** подтверждено `git stash` + прогоном — тест ведёт себя
 идентично на оригинальном коде без изменений в этой сессии.
 
-**Детерминированность:** падает всегда, когда день недели ≠ вторник.
-Понедельник, среда–воскресенье — `today_pnl` = 0.0, но тест ожидает 200.0.
-Во вторник тест проходит, но по случайности, не по замыслу.
+**Детерминированность:** падает **только во вторник** (когда
+`closed_at = week_start+1` совпадает с сегодняшним днём). Остальные 6 дней
+недели проходит. (Документ изначально описал условие наоборот — исправлено
+при Phase 4 re-check 2026-08-09.)
 
 ---
 
