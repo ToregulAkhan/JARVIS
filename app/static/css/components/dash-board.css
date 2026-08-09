@@ -147,12 +147,13 @@
 .dash-board > .w-cum > #dash-cumulative { display: flex; flex-direction: column; overflow: hidden; }
 .dash-board .chart-line-wrap .chart-svg { height: 110px; flex: none; width: 100%; }
 /* Радар: карточка растёт по контенту, SVG — квадрат, центрирован по
-   горизонтали и не шире 200px. !important перебивает inline width,
-   который JS ставит как фолбэк-размер (252px за пределами виджета). */
+   горизонтали и не шире 200px. Фаза 2: JS больше не ставит инлайн width
+   (фолбэк-размер был мёртв — графики живут только на дашборде), поэтому
+   !important не нужен. */
 .dash-board > .w-radar svg {
   aspect-ratio: 1 / 1;
-  width: min(100%, 200px) !important;
-  height: auto !important;
+  width: min(100%, 200px);
+  height: auto;
   max-width: 100%;
   flex: 0 0 auto;
 }
@@ -161,8 +162,10 @@
 .dash-board .donut-wrap { height: auto; min-height: 0; gap: var(--space-2); }
 .dash-board .donut-wrap svg {
   aspect-ratio: 1 / 1;
-  width: 120px !important;
-  height: auto !important;
+  width: 120px;
+  height: auto;
+  /* max-width: 100% раньше ставил JS инлайн — переехало в CSS (Фаза 2). */
+  max-width: 100%;
   flex: 0 0 auto;
 }
 .dash-board .donut-wrap .legend { line-height: 1.6; flex: 0 1 auto; min-width: 0; }

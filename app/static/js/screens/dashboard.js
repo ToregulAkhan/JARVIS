@@ -189,7 +189,8 @@
     // Размер задаёт CSS (в дашборде «один экран» — по высоте виджета);
     // viewBox сохраняет пропорции, поэтому width/height в атрибутах не нужны.
     svg.setAttribute("viewBox", "0 0 120 120");
-    svg.style.width = "120px"; svg.style.maxWidth = "100%";
+    // Размер задаёт CSS (.dash-board .donut-wrap svg). Инлайн width больше
+    // не ставим: фолбэк-размер был мёртв — график живёт только на дашборде.
     var g = document.createElementNS(ns, "g");
     g.setAttribute("transform", "translate(60,60) rotate(-90)");
 
@@ -274,7 +275,8 @@
     var svg = document.createElementNS(ns, "svg");
     // Размер — из CSS (виджет в сетке дашборда), пропорции держит viewBox.
     svg.setAttribute("viewBox", "0 0 " + SIZE + " " + SIZE);
-    svg.style.width = SIZE + "px"; svg.style.maxWidth = "100%";
+    // Размер задаёт CSS (.dash-board > .w-radar svg). Инлайн width больше
+    // не ставим: фолбэк-размер был мёртв — график живёт только на дашборде.
 
     // Углы: ровно 360/n между осями, первая ось строго вверх (-90°).
     function ang(i) { return -Math.PI / 2 + 2 * Math.PI * i / n; }
