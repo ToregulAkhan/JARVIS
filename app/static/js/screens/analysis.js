@@ -35,72 +35,91 @@
 
   // --- 📈 Market Analysis (полный технический анализ как в Telegram-боте) ---
 
-  function menuAnalysis() {
+  // Кэш последнего результата (в памяти, уровень модуля): переживает переход
+  // между разделами сайдбара, сбрасывается только при перезагрузке страницы.
+  // menuAnalysis(force=false) показывает кэш без нового запроса; force=true
+  // (кнопка «Обновить») шлёт свежий запрос к ИИ и обновляет кэш.
+  var _analysisCache = null;
+
+  function renderAnalysis(d) {
+    var el0 = resultContainers["analysis"];
+    if (!el0) return;
+    var a = d.analysis || {};
+    var wrap = mkEl("div", "result-wrap");
+
+    // 1. Verdict — акцентный баннер (зелёный для Favorable, жёлтый для Wait)
+    var favorable = String(a.verdict_label || "").indexOf("Favorable") !== -1;
+    var verdict = mkEl("div", "verdict-banner " + (favorable ? "good" : "warn"));
+    verdict.appendChild(mkEl("div", "vb-title", a.verdict_label || "—"));
+    if (a.verdict_reason) verdict.appendChild(mkEl("div", "vb-reason", a.verdict_reason));
+    wrap.appendChild(verdict);
+
+    // 2. Market Structure — плитки по таймфреймам + alignment
+    var tfs = ["Daily", "4H", "1H", "15M"];
+    var tfCard = panelCard();
+    tfCard.appendChild(mkEl("div", "sb-title", "📈 Market Structure"));
+    var tfGrid = mkEl("div", "tf-grid");
+    tfs.forEach(function (tf) {
+      var label = (a.structures && a.structures[tf]) || "Range";
+      var ago = (a.recency && a.recency[tf]) || 0;
+      var tile = mkEl("div", "tf-tile");
+      tile.appendChild(mkEl("span", "tf-name", tf));
+      tile.appendChild(mkEl("span", "tf-structure " + structureTone(label), label));
+      tile.appendChild(mkEl("span", "tf-ago", ago === 0 ? "now" : ago + "c ago"));
+      tfGrid.appendChild(tile);
+    });
+    tfCard.appendChild(tfGrid);
+    if (a.alignment_text) {
+      var align = mkEl("div", "sb-text");
+      align.style.marginTop = "10px";
+      align.textContent = "Timeframe Alignment: " + a.alignment_text;
+      tfCard.appendChild(align);
+    }
+    wrap.appendChild(tfCard);
+
+    // 3. Остальные секции — единообразные блоки с иконкой и заголовком
+    wrap.appendChild(sectionBlock("📍", "Liquidity",
+      "Buy Side: " + (a.buy_liquidity || "—") + "\nSell Side: " + (a.sell_liquidity || "—")));
+    wrap.appendChild(sectionBlock("🏦", "Order Blocks",
+      "Bullish: " + (a.bullish_ob || "—") + "\nBearish: " + (a.bearish_ob || "—")));
+    wrap.appendChild(sectionBlock("⚡", "Fair Value Gap",
+      "Bullish: " + (a.bullish_fvg || "—") + "\nBearish: " + (a.bearish_fvg || "—")));
+    wrap.appendChild(sectionBlock("⭐", "Confluence", a.confluence_text || "No significant confluence detected"));
+    wrap.appendChild(sectionBlock("💰", "Premium / Discount", a.premium_discount || "—"));
+    var momentumText = (a.momentum_label || "—") + (a.divergence_text ? "\n" + a.divergence_text : "");
+    wrap.appendChild(sectionBlock("📈", "Momentum", momentumText));
+    wrap.appendChild(sectionBlock("⚠", "News Risk", a.news_risk || "—"));
+    wrap.appendChild(sectionBlock("🧠", "AI Technical Summary", a.ai_summary || "—"));
+
+    // 4. График — в рамке под секциями
+    if (d.chart_b64) {
+      var chartCard = panelCard();
+      chartCard.appendChild(mkEl("div", "sb-title", "📊 График цены"));
+      var im = document.createElement("img");
+      im.src = "data:image/png;base64," + d.chart_b64;
+      im.style.cssText = "width:100%; border-radius:8px; border:1px solid var(--border); display:block;";
+      im.alt = (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " — график";
+      chartCard.appendChild(im);
+      wrap.appendChild(chartCard);
+    }
+
+    renderInto(el0, wrap);
+  }
+
+  function menuAnalysis(force) {
+    if (_analysisCache && !force) {
+      renderAnalysis(_analysisCache);
+      return;
+    }
     menuRun("analysis", function () { return menuRequest("/api/market-analysis?asset=" + MENU_ASSET); }, function (d) {
-      var el0 = resultContainers["analysis"];
-      if (!el0) return;
-      var a = d.analysis || {};
-      var wrap = mkEl("div", "result-wrap");
-
-      // 1. Verdict — акцентный баннер (зелёный для Favorable, жёлтый для Wait)
-      var favorable = String(a.verdict_label || "").indexOf("Favorable") !== -1;
-      var verdict = mkEl("div", "verdict-banner " + (favorable ? "good" : "warn"));
-      verdict.appendChild(mkEl("div", "vb-title", a.verdict_label || "—"));
-      if (a.verdict_reason) verdict.appendChild(mkEl("div", "vb-reason", a.verdict_reason));
-      wrap.appendChild(verdict);
-
-      // 2. Market Structure — плитки по таймфреймам + alignment
-      var tfs = ["Daily", "4H", "1H", "15M"];
-      var tfCard = panelCard();
-      tfCard.appendChild(mkEl("div", "sb-title", "📈 Market Structure"));
-      var tfGrid = mkEl("div", "tf-grid");
-      tfs.forEach(function (tf) {
-        var label = (a.structures && a.structures[tf]) || "Range";
-        var ago = (a.recency && a.recency[tf]) || 0;
-        var tile = mkEl("div", "tf-tile");
-        tile.appendChild(mkEl("span", "tf-name", tf));
-        tile.appendChild(mkEl("span", "tf-structure " + structureTone(label), label));
-        tile.appendChild(mkEl("span", "tf-ago", ago === 0 ? "now" : ago + "c ago"));
-        tfGrid.appendChild(tile);
-      });
-      tfCard.appendChild(tfGrid);
-      if (a.alignment_text) {
-        var align = mkEl("div", "sb-text");
-        align.style.marginTop = "10px";
-        align.textContent = "Timeframe Alignment: " + a.alignment_text;
-        tfCard.appendChild(align);
-      }
-      wrap.appendChild(tfCard);
-
-      // 3. Остальные секции — единообразные блоки с иконкой и заголовком
-      wrap.appendChild(sectionBlock("📍", "Liquidity",
-        "Buy Side: " + (a.buy_liquidity || "—") + "\nSell Side: " + (a.sell_liquidity || "—")));
-      wrap.appendChild(sectionBlock("🏦", "Order Blocks",
-        "Bullish: " + (a.bullish_ob || "—") + "\nBearish: " + (a.bearish_ob || "—")));
-      wrap.appendChild(sectionBlock("⚡", "Fair Value Gap",
-        "Bullish: " + (a.bullish_fvg || "—") + "\nBearish: " + (a.bearish_fvg || "—")));
-      wrap.appendChild(sectionBlock("⭐", "Confluence", a.confluence_text || "No significant confluence detected"));
-      wrap.appendChild(sectionBlock("💰", "Premium / Discount", a.premium_discount || "—"));
-      var momentumText = (a.momentum_label || "—") + (a.divergence_text ? "\n" + a.divergence_text : "");
-      wrap.appendChild(sectionBlock("📈", "Momentum", momentumText));
-      wrap.appendChild(sectionBlock("⚠", "News Risk", a.news_risk || "—"));
-      wrap.appendChild(sectionBlock("🧠", "AI Technical Summary", a.ai_summary || "—"));
-
-      // 4. График — в рамке под секциями
-      if (d.chart_b64) {
-        var chartCard = panelCard();
-        chartCard.appendChild(mkEl("div", "sb-title", "📊 График цены"));
-        var im = document.createElement("img");
-        im.src = "data:image/png;base64," + d.chart_b64;
-        im.style.cssText = "width:100%; border-radius:8px; border:1px solid var(--border); display:block;";
-        im.alt = (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " — график";
-        chartCard.appendChild(im);
-        wrap.appendChild(chartCard);
-      }
-
-      renderInto(el0, wrap);
+      _analysisCache = d;
+      renderAnalysis(d);
     });
   }
+
+  // Кнопка «Обновить»: явный свежий запрос к ИИ, минуя кэш.
+  var refreshBtn = document.getElementById("analysis-refresh");
+  if (refreshBtn) refreshBtn.addEventListener("click", function () { menuAnalysis(true); });
 
   /* --- экспорты для других модулей --- */
   Object.assign(J, {
