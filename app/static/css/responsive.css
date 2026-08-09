@@ -53,6 +53,9 @@
   .sb-nav { flex-direction: row; gap: var(--space-1); justify-content: space-around; flex: 1; }
   .sb-item {
     flex: 1 0 auto;
+    /* Перекрываем базовое width:100% — иначе flex-basis:auto берёт его и
+       каждый пункт раздувается на всю ширину, а flex-shrink:0 не даёт сжаться */
+    width: auto;
     flex-direction: column; gap: var(--space-1);
     padding: var(--space-2) 4px;
     font-size: var(--fs-xs);
@@ -83,6 +86,10 @@
   }
   .dash-board > .widget { overflow: visible; }
   .dash-board > .widget > div:not(.w-title) { overflow: visible; }
+  /* Таблица «Последние сделки» не ужимается ниже суммы min-content колонок
+     (~330px) — на узкой колонке она вылезала на соседний виджет. Скролл
+     внутри виджета вместо наезда (темат. скроллбар уже задан в dash-board.css). */
+  .dash-board > .w-recent > #dash-recent { overflow-x: auto; }
 }
 /* Узкие экраны: одна колонка. */
 @media (max-width: 700px) {
