@@ -25,6 +25,7 @@ JARVIS (открыть/свернуть), делегирование клико�
   var initSimilarForm = J.initSimilarForm;
   var menuScreenshots = J.menuScreenshots;
   var menuNews = J.menuNews;
+  var showNewsCached = J.showNewsCached;
 
   /* ===== тело модуля (перенесено 1:1 из jarvis.html) ===== */
 
@@ -109,6 +110,7 @@ JARVIS (открыть/свернуть), делегирование клико�
     showScreen(id);
     // Автозагрузка данных для экранов-результатов
     if (id === "main" || id === "dashboard") { menuDashboard(); }
+    else if (id === "news") { showNewsCached(); }
     else if (id === "calendar-pnl") { menuCalendarPnl(); }
     else if (id === "analysis") { menuAnalysis(); }
     else if (id === "calendar") { menuCalendar(); }
@@ -216,6 +218,7 @@ JARVIS (открыть/свернуть), делегирование клико�
     showScreen(id);
     // Автозагрузка как в navigate()
     if (id === "main" || id === "dashboard") { menuDashboard(); }
+    else if (id === "news") { showNewsCached(); }
     else if (id === "calendar-pnl") { menuCalendarPnl(); }
     else if (id === "analysis") { menuAnalysis(); }
     else if (id === "calendar") { menuCalendar(); }

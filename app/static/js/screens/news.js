@@ -115,101 +115,148 @@
 
 
 
+  // Кэш отчётов по периодам в sessionStorage (ключи "cache:news:24h/5d/15d/30d",
+  // последний выбранный период — "cache:news:last"): переживает переходы между
+  // разделами и перезагрузку страницы (F5), очищается браузером при закрытии
+  // вкладки/окна. Чтение/запись обёрнуты в try/catch — в приватном режиме или
+  // при переполнении квоты кэш просто отключается (запросы уходят как обычно).
+  var _newsCacheKeys = { 24: "cache:news:24h", 120: "cache:news:5d", 360: "cache:news:15d", 720: "cache:news:30d" };
+  var _newsCacheLastKey = "cache:news:last";
+
+  function readNewsCache(hours) {
+    try { return JSON.parse(sessionStorage.getItem(_newsCacheKeys[hours] || "cache:news:" + hours) || "null"); }
+    catch (e) { return null; }
+  }
+
+  function writeNewsCache(hours, d) {
+    try {
+      sessionStorage.setItem(_newsCacheKeys[hours] || "cache:news:" + hours, JSON.stringify(d));
+      sessionStorage.setItem(_newsCacheLastKey, String(hours));
+    } catch (e) { /* кэш недоступен — не сохраняем */ }
+  }
+
+  function readNewsLastPeriod() {
+    try {
+      var h = parseInt(sessionStorage.getItem(_newsCacheLastKey) || "0", 10);
+      return h || null;
+    } catch (e) { return null; }
+  }
+
+  var periodLabels = { 24: "Последние 24 часа", 120: "Последние 5 дней", 360: "Последние 15 дней", 720: "Последние 30 дней" };
+
+  function renderNewsReport(d, hours, container) {
+    var el0 = container || resultContainers["news-result"];
+    if (!el0) return;
+    if (d.empty) {
+      renderInto(el0, emptyCard("📭", "Новостей за период нет",
+        d.message || "Пока нечего анализировать по золоту за выбранный период."));
+      return;
+    }
+    var rep = d.report || {};
+    var periodLabel = periodLabels[hours] || ("Последние " + hours + " часов");
+
+    // Время анализа в таймзоне пользователя (GMT+5, как в formatters.py).
+    var now = new Date();
+    var utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+    var gmt5 = new Date(utcMs + 5 * 3600 * 1000);
+    var timeStr = pad2(gmt5.getUTCDate()) + "." + pad2(gmt5.getUTCMonth() + 1) + "." + gmt5.getUTCFullYear() +
+                  " " + pad2(gmt5.getUTCHours()) + ":" + pad2(gmt5.getUTCMinutes());
+
+    var sentiment = String(rep.sentiment || "NEUTRAL").toUpperCase();
+    var sentimentIcon = { BULLISH: "🟢", NEUTRAL: "🟡", BEARISH: "🔴" }[sentiment] || "🟡";
+    var sentimentLabel = { BULLISH: "Бычье", NEUTRAL: "Нейтральное", BEARISH: "Медвежье" }[sentiment] || "Нейтральное";
+
+    var wrap = mkEl("div", "result-wrap");
+
+    // 1. Meta-чипы: период / новостей / время анализа
+    var chipsRow = mkEl("div", "meta-chips");
+    chipsRow.appendChild(chip("📅 Период", periodLabel));
+    chipsRow.appendChild(chip("📊 Проанализировано", String(d.selected_count || 0) + " новостей"));
+    chipsRow.appendChild(chip("🕒 Анализ", timeStr + " GMT+5"));
+    wrap.appendChild(chipsRow);
+
+    // 2. Sentiment banner — крупный блок настроения рынка
+    var banner = mkEl("div", "sentiment-banner " + sentiment.toLowerCase());
+    banner.appendChild(mkEl("span", "s-icon", sentimentIcon));
+    var btext = mkEl("div");
+    btext.appendChild(mkEl("div", "s-title", "Настроение рынка"));
+    btext.appendChild(mkEl("div", "s-text", sentimentLabel));
+    banner.appendChild(btext);
+    wrap.appendChild(banner);
+
+    // 3. Источники — карточка с чипами
+    var srcCard = panelCard();
+    srcCard.appendChild(mkEl("div", "sb-title", "🔗 Источники"));
+    srcCard.appendChild(buildSourceChips(d.selected_news, hours));
+    wrap.appendChild(srcCard);
+
+    // 4. Факторы — два цветных блока рядом + причины на всю ширину
+    var grid = mkEl("div", "factors-grid");
+    grid.appendChild(factorBlock("green", "🟢 Позитивные факторы", rep.positive_factors));
+    grid.appendChild(factorBlock("red", "🔴 Негативные факторы", rep.negative_factors));
+    wrap.appendChild(grid);
+    wrap.appendChild(factorBlock("", "📌 Основные причины", rep.main_reasons));
+
+    // 5. Общий анализ — выделенная цитата
+    var quote = mkEl("div", "analysis-quote");
+    quote.appendChild(mkEl("div", "sb-title", "🧠 Общий анализ новостей"));
+    quote.appendChild(mkEl("p", null, rep.general_analysis || "Недостаточно данных для развёрнутого анализа."));
+    wrap.appendChild(quote);
+
+    // 6. Отобранные новости — карточки с severity-пиллом
+    if (d.selected_news && d.selected_news.length) {
+      var newsCard = panelCard();
+      newsCard.appendChild(mkEl("div", "sb-title", "📌 Отобранные новости"));
+      var list = mkEl("div", "news-list");
+      d.selected_news.slice(0, 6).forEach(function (n) {
+        var item = mkEl("div", "news-item");
+        item.appendChild(mkEl("span", "pill n-sev " + String(n.severity || "MEDIUM").toLowerCase(), n.severity || "—"));
+        var body = mkEl("div");
+        body.appendChild(mkEl("div", "n-title", n.translated_title || n.title || ""));
+        if (n.source || n.link) {
+          var srcLine = mkEl("div", "n-source", n.source || "");
+          if (n.link) {
+            var lnk = document.createElement("a");
+            lnk.href = n.link; lnk.target = "_blank"; lnk.rel = "noopener noreferrer";
+            lnk.textContent = " 🔗";
+            srcLine.appendChild(lnk);
+          }
+          body.appendChild(srcLine);
+        }
+        item.appendChild(body);
+        list.appendChild(item);
+      });
+      newsCard.appendChild(list);
+      wrap.appendChild(newsCard);
+    }
+
+    renderInto(el0, wrap);
+  }
+
+  // Показ последнего выбранного периода при заходе на экран news: читает
+  // кэш из sessionStorage и рендерит его в превью-контейнер экрана news.
+  // Если за сессию период не выбирался (или кэш недоступен) — ничего не
+  // делает, экран остаётся просто меню периодов (пустое состояние).
+  function showNewsCached() {
+    var last = readNewsLastPeriod();
+    if (!last) return;
+    var cached = readNewsCache(last);
+    var el = document.getElementById("news-cached-content");
+    if (!el || !cached) return;
+    renderNewsReport(cached, last, el);
+  }
+
   function menuNews(hours) {
     hours = hours || 24;
-    var periodLabels = { 24: "Последние 24 часа", 120: "Последние 5 дней", 360: "Последние 15 дней", 720: "Последние 30 дней" };
-    var periodLabel = periodLabels[hours] || ("Последние " + hours + " часов");
     menuRun("news-result", function () { return menuRequest("/api/news/period?asset=" + MENU_ASSET + "&hours=" + hours); }, function (d) {
-      var el0 = resultContainers["news-result"];
-      if (!el0) return;
-      if (d.empty) {
-        renderInto(el0, emptyCard("📭", "Новостей за период нет",
-          d.message || "Пока нечего анализировать по золоту за выбранный период."));
-        return;
-      }
-      var rep = d.report || {};
-
-      // Время анализа в таймзоне пользователя (GMT+5, как в formatters.py).
-      var now = new Date();
-      var utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
-      var gmt5 = new Date(utcMs + 5 * 3600 * 1000);
-      var timeStr = pad2(gmt5.getUTCDate()) + "." + pad2(gmt5.getUTCMonth() + 1) + "." + gmt5.getUTCFullYear() +
-                    " " + pad2(gmt5.getUTCHours()) + ":" + pad2(gmt5.getUTCMinutes());
-
-      var sentiment = String(rep.sentiment || "NEUTRAL").toUpperCase();
-      var sentimentIcon = { BULLISH: "🟢", NEUTRAL: "🟡", BEARISH: "🔴" }[sentiment] || "🟡";
-      var sentimentLabel = { BULLISH: "Бычье", NEUTRAL: "Нейтральное", BEARISH: "Медвежье" }[sentiment] || "Нейтральное";
-
-      var wrap = mkEl("div", "result-wrap");
-
-      // 1. Meta-чипы: период / новостей / время анализа
-      var chipsRow = mkEl("div", "meta-chips");
-      chipsRow.appendChild(chip("📅 Период", periodLabel));
-      chipsRow.appendChild(chip("📊 Проанализировано", String(d.selected_count || 0) + " новостей"));
-      chipsRow.appendChild(chip("🕒 Анализ", timeStr + " GMT+5"));
-      wrap.appendChild(chipsRow);
-
-      // 2. Sentiment banner — крупный блок настроения рынка
-      var banner = mkEl("div", "sentiment-banner " + sentiment.toLowerCase());
-      banner.appendChild(mkEl("span", "s-icon", sentimentIcon));
-      var btext = mkEl("div");
-      btext.appendChild(mkEl("div", "s-title", "Настроение рынка"));
-      btext.appendChild(mkEl("div", "s-text", sentimentLabel));
-      banner.appendChild(btext);
-      wrap.appendChild(banner);
-
-      // 3. Источники — карточка с чипами
-      var srcCard = panelCard();
-      srcCard.appendChild(mkEl("div", "sb-title", "🔗 Источники"));
-      srcCard.appendChild(buildSourceChips(d.selected_news, hours));
-      wrap.appendChild(srcCard);
-
-      // 4. Факторы — два цветных блока рядом + причины на всю ширину
-      var grid = mkEl("div", "factors-grid");
-      grid.appendChild(factorBlock("green", "🟢 Позитивные факторы", rep.positive_factors));
-      grid.appendChild(factorBlock("red", "🔴 Негативные факторы", rep.negative_factors));
-      wrap.appendChild(grid);
-      wrap.appendChild(factorBlock("", "📌 Основные причины", rep.main_reasons));
-
-      // 5. Общий анализ — выделенная цитата
-      var quote = mkEl("div", "analysis-quote");
-      quote.appendChild(mkEl("div", "sb-title", "🧠 Общий анализ новостей"));
-      quote.appendChild(mkEl("p", null, rep.general_analysis || "Недостаточно данных для развёрнутого анализа."));
-      wrap.appendChild(quote);
-
-      // 6. Отобранные новости — карточки с severity-пиллом
-      if (d.selected_news && d.selected_news.length) {
-        var newsCard = panelCard();
-        newsCard.appendChild(mkEl("div", "sb-title", "📌 Отобранные новости"));
-        var list = mkEl("div", "news-list");
-        d.selected_news.slice(0, 6).forEach(function (n) {
-          var item = mkEl("div", "news-item");
-          item.appendChild(mkEl("span", "pill n-sev " + String(n.severity || "MEDIUM").toLowerCase(), n.severity || "—"));
-          var body = mkEl("div");
-          body.appendChild(mkEl("div", "n-title", n.translated_title || n.title || ""));
-          if (n.source || n.link) {
-            var srcLine = mkEl("div", "n-source", n.source || "");
-            if (n.link) {
-              var lnk = document.createElement("a");
-              lnk.href = n.link; lnk.target = "_blank"; lnk.rel = "noopener noreferrer";
-              lnk.textContent = " 🔗";
-              srcLine.appendChild(lnk);
-            }
-            body.appendChild(srcLine);
-          }
-          item.appendChild(body);
-          list.appendChild(item);
-        });
-        newsCard.appendChild(list);
-        wrap.appendChild(newsCard);
-      }
-
-      renderInto(el0, wrap);
+      writeNewsCache(hours, d);
+      renderNewsReport(d, hours);
     });
   }
 
   /* --- экспорты для других модулей --- */
   Object.assign(J, {
     menuNews: menuNews,
+    showNewsCached: showNewsCached,
   });
 })(window.JARVIS);
