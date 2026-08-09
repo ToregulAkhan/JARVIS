@@ -10,7 +10,6 @@
      уходит вправо — контент держится рядом с sidebar, без разрыва. */
   max-width: 1180px;
 }
-.wrap { width: 100%; }
 
 header { text-align: center; margin-bottom: 16px; }
 header h1 {
