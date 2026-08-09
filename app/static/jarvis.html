@@ -190,7 +190,7 @@
         <button type="button" class="back-btn" data-back="portfolio">⬅️ Back</button>
       </div>
       <div class="page-title">💰 Пополнить</div>
-      <p style="margin-bottom:8px">Введите сумму пополнения:</p>
+      <p class="form-label">Введите сумму пополнения:</p>
       <input id="deposit-amount" type="number" step="any" class="form-field" placeholder="Сумма в $">
       <div class="form-actions">
         <button type="button" class="form-btn" id="deposit-submit">Пополнить</button>
@@ -205,7 +205,7 @@
         <button type="button" class="back-btn" data-back="portfolio">⬅️ Back</button>
       </div>
       <div class="page-title">💸 Снять</div>
-      <p style="margin-bottom:8px">Введите сумму снятия:</p>
+      <p class="form-label">Введите сумму снятия:</p>
       <input id="withdraw-amount" type="number" step="any" class="form-field" placeholder="Сумма в $">
       <div class="form-actions">
         <button type="button" class="form-btn" id="withdraw-submit">Снять</button>
@@ -302,7 +302,7 @@
       <label class="file-label">Скриншот графика (анализ AI) — необязательно</label>
       <input id="screenshot-file" type="file" accept="image/*" class="form-field">
       <div id="screenshot-file-preview" class="file-preview-box"></div>
-      <p style="margin:10px 0 4px">Или опишите ситуацию текстом (поиск похожих):</p>
+      <p class="form-label form-label--lead">Или опишите ситуацию текстом (поиск похожих):</p>
       <input id="screenshot-desc" type="text" class="form-field" placeholder="Например: пробой сопротивления 2450 с ретестом">
       <div class="form-actions">
         <button type="button" class="form-btn" id="screenshot-submit">Анализировать</button>
@@ -363,10 +363,9 @@
       Или напишите фразу в поле ниже и нажмите Enter
       <br>Примеры: «как дела с золотом сегодня» · «покажи статистику по стратегиям» · «что по новостям за сутки»
     </p>
-    <div style="display:flex; gap:8px; margin-top:12px;">
-      <input id="text-input" type="text" placeholder="Введите сообщение для JARVIS…"
-             style="flex:1; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px;">
-      <button id="text-send" style="background:var(--accent); color:#000; border:none; border-radius:8px; padding:0 18px; font-weight:600; cursor:pointer;">→</button>
+    <div class="chat-form">
+      <input id="text-input" type="text" placeholder="Введите сообщение для JARVIS…">
+      <button id="text-send" type="button">→</button>
     </div>
   </div>
   <button id="jarvis-fab" type="button" title="Открыть JARVIS">🤖</button>
