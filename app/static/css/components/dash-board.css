@@ -9,9 +9,9 @@
 }
 .dash-btn {
   background: var(--accent); color: #000;
-  border: none; border-radius: 6px;
-  padding: 4px 10px;
-  font-size: 10px; font-weight: 700;
+  border: none; border-radius: var(--radius-sm);
+  padding: 4px var(--space-3);
+  font-size: var(--fs-xs); font-weight: 700;
   cursor: pointer; font-family: inherit;
 }
 .dash-btn:hover { opacity: .88; }
@@ -96,7 +96,7 @@
 .dash-board > .widget ::-webkit-scrollbar { width: 8px; height: 8px; }
 .dash-board > .widget ::-webkit-scrollbar-track { background: transparent; }
 .dash-board > .widget ::-webkit-scrollbar-thumb {
-  background: var(--panel-2); border-radius: 4px;
+  background: var(--panel-2); border-radius: var(--radius-sm);
 }
 .dash-board > .widget ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 /* Графики центрируем в отведённой им высоте. У радара под SVG ещё строка
@@ -117,8 +117,8 @@
   border-radius: var(--radius-md); padding: var(--space-3);
   box-shadow: var(--shadow-card);
 }
-.widget .w-title { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: 8px; }
-.widget .w-empty { color: var(--muted); font-size: var(--fs-xs); text-align: center; padding: 21px 8px; line-height: 1.5; }
+.widget .w-title { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: var(--space-2); }
+.widget .w-empty { color: var(--muted); font-size: var(--fs-xs); text-align: center; padding: 21px var(--space-2); line-height: 1.5; }
 
 /* SVG-графики: линия (кумулятивная прибыль), donut, radar */
 .chart-svg { display: block; width: 100%; height: auto; }
@@ -140,7 +140,7 @@
 }
 .radar-score .rs-value.pos { color: var(--green); }
 .radar-score .rs-value.neg { color: var(--red); }
-.radar-score .rs-note { font-size: 10px; opacity: .75; }
+.radar-score .rs-note { font-size: var(--fs-xs); opacity: .75; }
 .chart-line-wrap .chart-svg { height: 120px; }
 /* В сетке «один экран» линия тянется по доступной высоте виджета,
    а donut/radar вписываются в неё без обрезки. */
@@ -207,36 +207,36 @@
 /* P&L-календарь (месячная сетка, Пн-Вс) */
 .cal-month {
   display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 6px;
+  margin-bottom: var(--space-2);
 }
-.cal-month .cal-title { font-size: 11px; font-weight: 700; color: var(--text); }
+.cal-month .cal-title { font-size: var(--fs-sm); font-weight: 700; color: var(--text); }
 .cal-nav { display: flex; gap: var(--space-1); }
 .cal-nav button {
   background: var(--panel-2); color: var(--text);
-  border: 1px solid var(--border); border-radius: 6px;
-  width: 24px; height: 24px; cursor: pointer; font-size: 10px; line-height: 1;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  width: 24px; height: 24px; cursor: pointer; font-size: var(--fs-xs); line-height: 1;
 }
 .cal-nav button:hover:not(:disabled) { border-color: var(--accent); }
 .cal-nav button:disabled { opacity: .35; cursor: not-allowed; }
-.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.cal-weekdays { margin-bottom: 2px; }
-.cal-weekdays span { text-align: center; font-size: 10px; line-height: 1.6; color: var(--muted); text-transform: uppercase; padding: 2px 0; }
+.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-1); }
+.cal-weekdays { margin-bottom: var(--space-1); }
+.cal-weekdays span { text-align: center; font-size: var(--fs-xs); line-height: 1.6; color: var(--muted); text-transform: uppercase; padding: var(--space-1) 0; }
 .cal-cell {
   min-height: 42px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: var(--panel-2);
 }
-.cal-cell .cc-day { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.cal-cell .cc-pnl { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cal-cell .cc-day { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.cal-cell .cc-pnl { font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; }
 .cal-cell.win { background: rgba(63,185,80,.14); border-color: rgba(63,185,80,.35); }
 .cal-cell.win .cc-pnl { color: var(--green); }
 .cal-cell.loss { background: rgba(248,81,73,.14); border-color: rgba(248,81,73,.35); }
 .cal-cell.loss .cc-pnl { color: var(--red); }
-.cal-cell .cc-count { font-size: 10px; color: var(--muted); margin-top: 1px; }
-.cal-week { display: flex; justify-content: space-between; font-size: 11px; line-height: 1.7; color: var(--muted); margin-top: var(--space-1); }
+.cal-cell .cc-count { font-size: var(--fs-xs); color: var(--muted); margin-top: 1px; }
+.cal-week { display: flex; justify-content: space-between; font-size: var(--fs-sm); line-height: 1.7; color: var(--muted); margin-top: var(--space-1); }
 
 /* Календарь в «одноэкранном» дашборде: сетка растягивается по высоте
    колонки, ячейки делят её поровну (min-height снимаем — иначе сетка
@@ -253,10 +253,10 @@
 .cal-week b.pos { color: var(--green); } .cal-week b.neg { color: var(--red); }
 
 /* Таблица «Последние сделки» на дашборде */
-.dash-trades-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.dash-trades-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
 .dash-trades-table th {
-  text-align: left; padding: 5px 6px;
-  color: var(--muted); font-weight: 500; font-size: 10px;
+  text-align: left; padding: var(--space-1) var(--space-2);
+  color: var(--muted); font-weight: 500; font-size: var(--fs-xs);
   text-transform: uppercase; letter-spacing: .4px;
   border-bottom: 1px solid var(--border);
 }
@@ -264,15 +264,15 @@
 .dash-trades-table tr:last-child td { border-bottom: none; }
 
 /* Блок «Статистика» — список ключ/значение */
-.stats-block { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) 14px; font-size: 11px; line-height: 1.6; }
+.stats-block { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) 14px; font-size: var(--fs-sm); line-height: 1.6; }
 .stats-block .sb-k { color: var(--muted); }
 .stats-block .sb-v { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .stats-block .sb-v.pos { color: var(--green); } .stats-block .sb-v.neg { color: var(--red); }
 
 /* Лучшее/Худшее время суток */
 .best-time { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--fs-xs); }
-.best-time .bt-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.best-time .bt-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
 .best-time .bt-label { color: var(--muted); }
 .best-time .bt-val { font-weight: 700; font-variant-numeric: tabular-nums; }
 .best-time .bt-val.pos { color: var(--green); } .best-time .bt-val.neg { color: var(--red); }
-.best-time .bt-block { font-size: var(--fs-xs); font-weight: 600; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; }
+.best-time .bt-block { font-size: var(--fs-xs); font-weight: 600; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); }

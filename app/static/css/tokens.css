@@ -19,7 +19,7 @@
   --radius-lg: 14px;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --space-5: 24px;
-  --fs-xs: 12px; --fs-sm: 13px; --fs-base: 14px; --fs-lg: 17px;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-base: 14px; --fs-md: 15px; --fs-lg: 17px;
   --fs-2xl: 26px;
   --shadow-card: 0 6px 24px rgba(0,0,0,.45);
 }

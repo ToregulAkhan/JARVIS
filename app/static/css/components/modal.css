@@ -15,17 +15,17 @@
   width: 100%; max-width: 288px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 18px 16px 14px;
+  border-radius: var(--radius-md);
+  padding: 18px 16px var(--space-4);
   text-align: center;
   box-shadow: 0 10px 32px rgba(0,0,0,.5);
   transform: scale(.94);
   transition: transform .18s ease;
 }
 .confirm-overlay.show .confirm-card { transform: scale(1); }
-.confirm-icon { font-size: 22px; line-height: 1; margin-bottom: 8px; }
-.confirm-msg { font-size: 12px; color: var(--text); line-height: 1.5; margin-bottom: 14px; word-break: break-word; }
-.confirm-actions { display: flex; gap: 8px; justify-content: center; }
+.confirm-icon { font-size: 22px; line-height: 1; margin-bottom: var(--space-2); }
+.confirm-msg { font-size: var(--fs-xs); color: var(--text); line-height: 1.5; margin-bottom: var(--space-4); word-break: break-word; }
+.confirm-actions { display: flex; gap: var(--space-2); justify-content: center; }
 .confirm-actions .form-btn { flex: 1 1 auto; min-width: 0; }
 .confirm-yes { background: var(--red); color: #fff; }
 .confirm-yes:hover:not(:disabled) { opacity: .85; }

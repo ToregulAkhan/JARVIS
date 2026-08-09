@@ -1,6 +1,6 @@
 /* Кнопка push-to-talk + статус записи/воспроизведения. */
 /* Кнопка push-to-talk */
-.ptt-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 19px; }
+.ptt-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-bottom: 19px; }
 .ptt {
   width: 83px; height: 83px;
   border-radius: 50%;

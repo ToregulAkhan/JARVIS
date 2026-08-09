@@ -3,7 +3,7 @@
    как в оригинале: gap/tc-pnl/tc-del там были перекрыты базовыми ниже,
    и перенос в responsive.css (последний в каскаде) изменил бы мобильный вид. */
 @media (max-width: 480px) {
-  .trade-card { flex-direction: column; gap: 8px; }
+  .trade-card { flex-direction: column; gap: var(--space-2); }
   .trade-card .tc-pnl { align-items: flex-start; min-width: 0; text-align: left; }
   /* Мобильный: корзина не втискивается в угол — уходит в отдельную строку карточки снизу */
   .tc-del { align-self: flex-start; }
@@ -12,11 +12,11 @@
 /* Карточка сделки (Trade History) */
 .trade-card {
   position: relative;
-  display: flex; gap: 10px; align-items: center;
+  display: flex; gap: var(--space-3); align-items: center;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 11px 10px 14px;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
   overflow: hidden;
 }
 .trade-card::before {
@@ -28,8 +28,8 @@
 .trade-card.open::before { background: #d29922; }
 .trade-card .tc-main { flex: 1; min-width: 0; }
 .trade-card .tc-head { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
-.trade-card .tc-dir { font-size: 12px; font-weight: 700; }
-.trade-card .tc-status { font-size: var(--fs-xs); padding: 1px 6px; border-radius: 8px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
+.trade-card .tc-dir { font-size: var(--fs-xs); font-weight: 700; }
+.trade-card .tc-status { font-size: var(--fs-xs); padding: 1px var(--space-2); border-radius: var(--radius-md); background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
 .trade-card .tc-date { font-size: var(--fs-xs); color: var(--muted); margin-left: auto; }
 .trade-card .tc-kv { display: flex; gap: var(--space-3); margin-top: var(--space-2); flex-wrap: wrap; }
 .trade-card .tc-kv .k { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
@@ -38,7 +38,7 @@
   display: flex; flex-direction: column; align-items: flex-end; justify-content: center;
   min-width: 67px; text-align: right;
 }
-.trade-card .tc-pnl .p { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.trade-card .tc-pnl .p { font-size: var(--fs-base); font-weight: 700; font-variant-numeric: tabular-nums; }
 .trade-card .tc-pnl .p.pos { color: var(--green); }
 .trade-card .tc-pnl .p.neg { color: var(--red); }
 .trade-card .tc-pnl .a { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -58,7 +58,7 @@
   padding: 0;
   background: rgba(248,81,73,.12);
   border: 1px solid rgba(248,81,73,.35);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--red);
   line-height: 1;
   cursor: pointer;
@@ -77,7 +77,7 @@
 
 /* Пагинация */
 .pager {
-  display: flex; align-items: center; justify-content: center; gap: 10px;
+  display: flex; align-items: center; justify-content: center; gap: var(--space-3);
   margin-top: var(--space-3);
 }
 .pager .page-info { font-size: var(--fs-xs); color: var(--muted); }

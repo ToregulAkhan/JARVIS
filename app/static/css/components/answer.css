@@ -4,10 +4,10 @@
   display: none;
   background: var(--panel-2);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 11px;
-  margin-bottom: 10px;
-  font-size: 12px;
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  font-size: var(--fs-xs);
 }
 .user-msg .label { color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .8px; margin-bottom: var(--space-1); }
 
@@ -17,31 +17,31 @@
   background: var(--panel);
   border: 1px solid var(--border);
   border-left: 2px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-3) 61px;
   margin-bottom: var(--space-3);
   line-height: 1.55;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
-.answer.text-mode { font-size: 14px; line-height: 1.7; }
+.answer.text-mode { font-size: var(--fs-base); line-height: 1.7; }
 .answer p { margin: .5em 0; }
 .answer p:first-child { margin-top: 0; }
 .answer p:last-child { margin-bottom: 0; }
 .answer h1, .answer h2, .answer h3, .answer h4 {
   margin: .6em 0 .3em; color: var(--accent); font-weight: 600;
 }
-.answer h1 { font-size: 14px; } .answer h2 { font-size: 14px; }
-.answer h3 { font-size: 13px; } .answer h4 { font-size: 12px; }
+.answer h1 { font-size: var(--fs-base); } .answer h2 { font-size: var(--fs-base); }
+.answer h3 { font-size: var(--fs-sm); } .answer h4 { font-size: var(--fs-xs); }
 .answer ul, .answer ol { margin: .5em 0; padding-left: 18px; }
-.answer li { margin-bottom: 2px; }
+.answer li { margin-bottom: var(--space-1); }
 .answer table { display: block; max-width: 100%; overflow-x: auto; margin: .6em 0; }
-.answer code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-size: var(--fs-xs);
+.answer code { background: var(--panel-2); padding: 1px var(--space-1); border-radius: var(--radius-sm); font-size: var(--fs-xs);
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
-.answer pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
-  padding: 8px 10px; overflow-x: auto; margin: .6em 0; }
+.answer pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3); overflow-x: auto; margin: .6em 0; }
 .answer pre code { background: none; padding: 0; }
 .answer a { color: var(--blue); }
-.answer blockquote { border-left: 2px solid var(--border); margin: .6em 0; padding-left: 10px; color: var(--muted); }
+.answer blockquote { border-left: 2px solid var(--border); margin: .6em 0; padding-left: var(--space-3); color: var(--muted); }
 
 /* Фаза 2: задвоенный блок (.user-msg/.answer и подселекторы, в оригинале
    jarvis.html 297–339) объединён с идентичным выше — свойства не изменились. */

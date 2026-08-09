@@ -24,7 +24,7 @@
   overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   padding: var(--space-3);
   box-shadow: 0 13px 38px rgba(0,0,0,.6);
 }
@@ -33,13 +33,13 @@
 #jarvis-backdrop { display: none; }
 .jw-head {
   display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: var(--space-3);
 }
 .jw-title { font-size: var(--fs-xs); font-weight: 700; color: var(--accent); }
 .jw-close {
   background: var(--panel-2); color: var(--muted);
-  border: 1px solid var(--border); border-radius: 6px;
-  width: 24px; height: 24px; cursor: pointer; font-size: 11px; line-height: 1;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  width: 24px; height: 24px; cursor: pointer; font-size: var(--fs-sm); line-height: 1;
 }
 .jw-close:hover { border-color: var(--red); color: var(--red); }
 /* В панели круг меньше — экономия места */
