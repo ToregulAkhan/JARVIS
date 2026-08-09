@@ -1,0 +1,35 @@
+/* Отобранные новости, источники-чипы, карточка похожей ситуации. */
+/* Отобранные новости */
+.news-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.news-item { display: flex; gap: 8px; align-items: flex-start; }
+.news-item .n-sev { flex-shrink: 0; padding-top: 1px; }
+.news-item .n-title { font-size: var(--fs-xs); line-height: 1.45; }
+.news-item .n-source { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
+.news-item a { color: var(--blue); text-decoration: none; }
+.news-item a:hover { text-decoration: underline; }
+
+/* Источники — чипы */
+.src-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.src-chip {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: var(--space-1) var(--space-2); font-size: var(--fs-xs); color: var(--text);
+  max-width: 100%;
+}
+.src-chip .sc-icon { font-size: var(--fs-xs); flex-shrink: 0; }
+.src-chip a { color: var(--blue); text-decoration: none; word-break: break-all; }
+.src-chip a:hover { text-decoration: underline; }
+
+/* Карточка похожей ситуации */
+.situation-card {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 11px;
+}
+.situation-card .sc-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); flex-wrap: wrap; }
+.situation-card .sc-date { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.situation-card .sc-outcome { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.situation-card .sc-result { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.situation-card .sc-result.pos { color: var(--green); }
+.situation-card .sc-result.neg { color: var(--red); }
+.situation-card .sc-meta { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-2); line-height: 1.5; }
+.situation-card .sc-notes { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }

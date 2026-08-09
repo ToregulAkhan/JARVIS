@@ -1,0 +1,46 @@
+/* JARVIS — плавающий ассистент (кнопка в углу + панель). Медиа-правило для
+   мобильного (bottom sheet) перенесено в responsive.css. */
+#jarvis-widget { position: fixed; right: 14px; bottom: 14px; z-index: 1500; }
+#jarvis-fab {
+  /* Не меньше 48px: комфортная зона нажатия пальцем. */
+  width: 48px; height: 48px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 21px;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 5px 19px rgba(0,0,0,.5);
+  transition: transform .15s, box-shadow .15s;
+}
+#jarvis-fab:hover { transform: scale(1.06); box-shadow: 0 6px 22px rgba(var(--accent-rgb),.25); }
+#jarvis-fab:active { transform: scale(.96); }
+#jarvis-panel {
+  display: none;
+  position: absolute; right: 0; bottom: 56px;
+  width: 304px; max-width: calc(100vw - 19px);
+  max-height: min(78vh, 512px);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: var(--space-3);
+  box-shadow: 0 13px 38px rgba(0,0,0,.6);
+}
+#jarvis-panel.open { display: block; }
+/* Затемнение фона позади bottom sheet — только на мобильном (см. media ниже) */
+#jarvis-backdrop { display: none; }
+.jw-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.jw-title { font-size: var(--fs-xs); font-weight: 700; color: var(--accent); }
+.jw-close {
+  background: var(--panel-2); color: var(--muted);
+  border: 1px solid var(--border); border-radius: 6px;
+  width: 24px; height: 24px; cursor: pointer; font-size: 11px; line-height: 1;
+}
+.jw-close:hover { border-color: var(--red); color: var(--red); }
+/* В панели круг меньше — экономия места */
+#jarvis-panel .ptt { width: 61px; height: 61px; font-size: 19px; }

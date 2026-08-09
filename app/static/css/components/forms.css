@@ -1,0 +1,103 @@
+/* Формы: поля, действия, живые превью, P/L-тоггл, чат-форма.
+   Подключается ДО modal.css: .form-btn и .confirm-yes имеют одинаковую
+   специфичность, и в jarvis.html .confirm-yes шёл ПОСЛЕ .form-btn. */
+.form-field {
+  width: 100%;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) 10px;
+  font-size: var(--fs-xs);
+  font-family: inherit;
+  margin-bottom: var(--space-2);
+}
+.form-field:focus { outline: none; border-color: var(--accent); }
+
+.form-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.form-btn {
+  background: var(--accent);
+  color: #000;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-4);
+  min-height: 34px;     /* после уменьшения масштаба кнопка не должна «схлопываться» */
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+}
+.form-btn:disabled { opacity: .5; cursor: not-allowed; }
+.form-btn.secondary {
+  background: var(--panel-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.form-btn:hover:not(:disabled) { opacity: .85; }
+
+/* Живое превью результата перед отправкой (закрытая сделка):
+   небольшая зелёная/красная подпись «≈ +1.92%» под полями */
+.nt-preview {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: var(--space-2);
+  min-height: 14px;
+}
+.nt-preview.pos { color: var(--green); }
+.nt-preview.neg { color: var(--red); }
+/* Тоггл «Прибыль / Убыток» рядом с суммой в $ */
+.nt-pl-row {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+.nt-pl-row .form-field { margin-bottom: 0; flex: 1 1 96px; min-width: 0; }
+.pl-toggle { display: flex; gap: var(--space-1); }
+.pl-tab {
+  padding: var(--space-2) var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.pl-tab:hover { color: var(--text); }
+.pl-tab[data-pl="profit"].active { background: rgba(63,185,80,.12); border-color: var(--green); color: var(--green); }
+.pl-tab[data-pl="loss"].active { background: rgba(248,81,73,.12); border-color: var(--red); color: var(--red); }
+.nt-success { font-weight: 600; color: var(--green); font-size: var(--fs-xs); margin-bottom: var(--space-2); }
+
+.chat-form {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: 10px;
+}
+.chat-form input {
+  flex: 1;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) 10px;
+  font-size: var(--fs-xs);
+}
+.chat-form input:focus { outline: none; border-color: var(--accent); }
+.chat-form button {
+  background: var(--accent);
+  color: #000;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-4);
+  font-weight: 600;
+  cursor: pointer;
+}

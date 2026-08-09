@@ -1,0 +1,98 @@
+/* Мобильные/узкие экраны. Подключается ПОСЛЕДНИМ: медиа-правила должны
+   перебивать базовые (как в jarvis.html, где они шли после базовых правил).
+   Порядок блоков соответствует порядку в jarvis.html.
+
+   Примечание: правило #tools, .answer, #content .screen { padding-bottom: 120px }
+   из jarvis.html содержало селектор #content .screen, который ПОЗЖЕ перебивался
+   базовым #content .screen { padding-bottom: 61px } (был мёртв). Здесь он
+   опущен — #content .screen остаётся 61px на всех экранах, как в оригинале. */
+
+/* JARVIS-панель на мобильном: bottom sheet поверх экрана (jarvis.html 386–401) */
+@media (max-width: 480px) {
+  #jarvis-widget { right: 12px; bottom: 64px; }
+  #jarvis-panel {
+    /* Bottom sheet: занимает низ экрана поверх текущего раздела */
+    position: fixed; left: 8px; right: 8px; bottom: 8px;
+    width: auto; max-width: none; max-height: 76vh;
+    z-index: 1501;
+  }
+  /* Затемнение фона позади sheet — только когда панель открыта */
+  #jarvis-backdrop.open {
+    display: block;
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.55);
+    z-index: 1499;
+  }
+}
+
+/* Мобильные сетки и sidebar → нижняя навигация (jarvis.html 482–524) */
+@media (max-width: 480px) {
+  .menu-grid { grid-template-columns: 1fr; }
+  .stat-grid { grid-template-columns: 1fr 1fr; }
+  /* Мобильный: больше воздуха снизу — системная панель/клавиатура крадёт высоту */
+  #tools, .answer { padding-bottom: 120px; }
+  /* Модалка подтверждения: кнопки друг под другом, карточка с отступами по бокам */
+  .confirm-actions { flex-direction: column; }
+
+  /* ── Мобильный: sidebar превращается в нижнюю навигацию-иконки ── */
+  .app { flex-direction: column; }
+  #sidebar {
+    position: fixed; top: auto; right: 0; bottom: 0; left: 0;
+    width: 100%; height: 58px;
+    flex-direction: row;
+    align-items: center;
+    border-right: none;
+    border-top: 1px solid var(--border);
+    padding: 0 4px;
+    overflow-x: auto; overflow-y: hidden;
+    z-index: 100;
+    background: rgba(22,27,34,.97);
+    backdrop-filter: blur(8px);
+  }
+  .sb-brand { display: none; }
+  .sb-nav { flex-direction: row; gap: 2px; justify-content: space-around; flex: 1; }
+  .sb-item {
+    flex: 1 0 auto;
+    flex-direction: column; gap: 2px;
+    padding: 6px 4px;
+    font-size: 9.5px;
+    border-radius: 8px;
+    min-width: 52px;
+    justify-content: center;
+  }
+  .sb-item .sb-ico { font-size: 17px; width: auto; }
+  #content { margin-left: 0; padding: 14px 12px 84px; }
+}
+
+/* Стат-карточки дашборда (jarvis.html 549–550) */
+@media (max-width: 1040px) { .dash-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px)  { .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Дашборд «в один экран» — средние и узкие экраны (jarvis.html 641–662) */
+@media (max-width: 1040px) {
+  #screen-dashboard.screen.active { height: auto; overflow: visible; display: block; }
+  .dash-board {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "cum    cum"
+      "cal    cal"
+      "donut  radar"
+      "bt     bt"
+      "recent stats";
+  }
+  .dash-board > .widget { overflow: visible; }
+  .dash-board > .widget > div:not(.w-title) { overflow: visible; }
+}
+/* Узкие экраны: одна колонка. */
+@media (max-width: 700px) {
+  .dash-board {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "cum" "cal" "donut" "radar" "bt" "recent" "stats";
+  }
+}
+
+/* Галерея скриншотов — одна колонка (jarvis.html 1469–1471) */
+@media (max-width: 480px) {
+  .shot-grid { grid-template-columns: 1fr; }
+}

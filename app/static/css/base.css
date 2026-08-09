@@ -1,0 +1,41 @@
+/* Базовые стили: сброс, типографика body, общие элементы (table, kbd, spin, num/pos/neg). */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+audio { width: 100%; margin-top: 8px; }
+/* Скрываем нативный audio-плеер — воспроизведение управляется через PTT-круг */
+audio:not([id]) { display: none; }
+
+table { width: 100%; border-collapse: collapse; font-size: 10px; }
+th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 500; font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
+tr:last-child td { border-bottom: none; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pos { color: var(--green); } .neg { color: var(--red); }
+
+ul.dots { margin: 0; padding-left: 14px; }
+ul.dots li { margin-bottom: var(--space-1); }
+.muted { color: var(--muted); }
+
+.spin {
+  display: inline-block;
+  width: 13px; height: 13px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: rot .8s linear infinite;
+  vertical-align: -2px;
+  margin-right: 5px;
+}
+@keyframes rot { to { transform: rotate(360deg); } }
+
+kbd {
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-bottom-width: 2px; border-radius: 4px;
+  padding: 1px 5px; font-size: 10px;
+}

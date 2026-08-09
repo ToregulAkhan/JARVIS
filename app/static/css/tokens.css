@@ -1,0 +1,25 @@
+/* Дизайн-токены. Источник: :root из app/static/jarvis.html (Фаза 1 — перенос без изменений). */
+:root {
+  --bg: #0d1117;
+  --panel: #161b22;
+  --panel-2: #1c222d;
+  --border: #2d333b;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #8b5cf6;       /* фиолетовый (как в референсе) */
+  /* RGB-компоненты акцента — для rgba(...) с прозрачностью.
+     Меняется в одном месте вместе с --accent. */
+  --accent-rgb: 139, 92, 246;
+  --green: #3fb950;
+  --red: #f85149;
+  --blue: #58a6ff;
+  --purple: #bc8cff;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 24px;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-base: 14px; --fs-lg: 17px;
+  --fs-2xl: 26px;
+  --shadow-card: 0 6px 24px rgba(0,0,0,.45);
+}

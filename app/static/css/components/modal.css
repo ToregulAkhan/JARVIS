@@ -1,0 +1,35 @@
+/* Модалка подтверждения (замена window.confirm). Подключается ПОСЛЕ forms.css:
+   .confirm-yes перебивает .form-btn (одинаковая специфичность, в jarvis.html
+   идёт позже). */
+/* ── Модалка подтверждения (замена window.confirm) ──────────────────── */
+.confirm-overlay {
+  position: fixed; inset: 0; z-index: 2000;
+  background: rgba(0,0,0,.6);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  opacity: 0; pointer-events: none;
+  transition: opacity .18s ease;
+}
+.confirm-overlay.show { opacity: 1; pointer-events: auto; }
+.confirm-card {
+  width: 100%; max-width: 288px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 16px 14px;
+  text-align: center;
+  box-shadow: 0 10px 32px rgba(0,0,0,.5);
+  transform: scale(.94);
+  transition: transform .18s ease;
+}
+.confirm-overlay.show .confirm-card { transform: scale(1); }
+.confirm-icon { font-size: 22px; line-height: 1; margin-bottom: 8px; }
+.confirm-msg { font-size: 12px; color: var(--text); line-height: 1.5; margin-bottom: 14px; word-break: break-word; }
+.confirm-actions { display: flex; gap: 8px; justify-content: center; }
+.confirm-actions .form-btn { flex: 1 1 auto; min-width: 0; }
+.confirm-yes { background: var(--red); color: #fff; }
+.confirm-yes:hover:not(:disabled) { opacity: .85; }
+.confirm-yes .spin {
+  border: 2px solid rgba(255,255,255,.35);
+  border-top-color: #fff;
+}

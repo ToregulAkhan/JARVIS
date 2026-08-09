@@ -1,0 +1,275 @@
+/* Дашборд «Обзор» — виджеты, стат-карточки, графики, P&L-календарь,
+   таблица сделок, блок статистики, лучшее время. Медиа-правила в responsive.css. */
+/* ══ Дашборд «Обзор» — виджеты (как трейдинг-дневник) ══ */
+.dash-header {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: var(--radius-md); flex-wrap: wrap;
+  margin-bottom: var(--space-1);
+  flex: 0 0 auto;
+}
+.dash-btn {
+  background: var(--accent); color: #000;
+  border: none; border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 10px; font-weight: 700;
+  cursor: pointer; font-family: inherit;
+}
+.dash-btn:hover { opacity: .88; }
+.dash-btn:active { transform: scale(.98); }
+
+/* Верхний ряд — большие стат-карточки */
+.dash-stats {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--space-2); margin-bottom: var(--space-2);
+  flex: 0 0 auto;
+}
+.dash-stat {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: var(--space-2) var(--space-3);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+.dash-stat .ds-label { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: var(--space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-stat .ds-value { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-stat .ds-value.pos { color: var(--green); }
+.dash-stat .ds-value.neg { color: var(--red); }
+.dash-stat .ds-value.muted { color: var(--muted); }
+/* Значение-фраза («🟢 3 победы подряд») вместо числа: мельче и переносится,
+   иначе не влезает в узкую карточку и обрезается многоточием. */
+.dash-stat .ds-value--text {
+  font-size: var(--fs-sm); line-height: 1.3;
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.dash-stat .ds-note { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
+
+/* ══ Дашборд «в один экран» ══
+   Экран «Обзор» — flex-колонка высотой во вьюпорт: шапка и стат-карточки
+   занимают свою высоту, .dash-board забирает остаток (flex:1) и делит его
+   между рядами. Скролла по странице нет; если данных в виджете больше,
+   чем влезает, скроллится сам виджет (.w-body). */
+#screen-dashboard.screen.active {
+  display: block;
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+}
+.dash-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.5fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  grid-template-areas:
+    "cum    cal  donut"
+    "radar  cal  bt"
+    "recent cal  stats";
+  gap: var(--space-2);
+  /* Высота карточек — по содержимому: ряд грида растёт до самой высокой
+     карточки ряда. Жёсткие fr-высоты резали контент внутренним скроллом
+     или оставляли пустоту под короткими карточками. */
+  align-items: start;
+}
+.dash-board > .w-cum    { grid-area: cum; }
+.dash-board > .w-cal    { grid-area: cal; align-self: stretch; }
+.dash-board > .w-donut  { grid-area: donut; }
+.dash-board > .w-radar  { grid-area: radar; }
+.dash-board > .w-bt     { grid-area: bt; }
+.dash-board > .w-recent { grid-area: recent; }
+.dash-board > .w-stats  { grid-area: stats; }
+
+/* Виджет внутри сетки: заголовок фиксирован, тело забирает остаток.
+   min-height:0 обязателен — иначе grid-элемент не даёт содержимому сжиматься. */
+.dash-board > .widget {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-3) var(--space-4);
+}
+.dash-board > .widget > .w-title { flex: 0 0 auto; margin-bottom: var(--space-1); }
+.dash-board > .widget > div:not(.w-title) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: visible;   /* без внутреннего скролла: карточка растёт по контенту */
+}
+/* Легитимный скролл внутри виджетов (календарь, блок статистики):
+   тематический скроллбар проще голого системного. */
+.dash-board > .widget ::-webkit-scrollbar { width: 8px; height: 8px; }
+.dash-board > .widget ::-webkit-scrollbar-track { background: transparent; }
+.dash-board > .widget ::-webkit-scrollbar-thumb {
+  background: var(--panel-2); border-radius: 4px;
+}
+.dash-board > .widget ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* Графики центрируем в отведённой им высоте. У радара под SVG ещё строка
+   «Общий балл» — поэтому колонка, а не ряд. */
+.dash-board > .w-donut > #dash-donut {
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
+}
+.dash-board > .w-radar > #dash-radar {
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  overflow: visible;
+}
+.dash-board > .w-cal > #dash-calendar { overflow: hidden; display: flex; flex-direction: column; }
+
+.widget {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: var(--space-3);
+  box-shadow: var(--shadow-card);
+}
+.widget .w-title { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: 8px; }
+.widget .w-empty { color: var(--muted); font-size: var(--fs-xs); text-align: center; padding: 21px 8px; line-height: 1.5; }
+
+/* SVG-графики: линия (кумулятивная прибыль), donut, radar */
+.chart-svg { display: block; width: 100%; height: auto; }
+/* Цвета SVG-фигур задаём классами: var() в SVG-атрибутах не работает. */
+.chart-area { fill: rgba(var(--accent-rgb),.12); }
+.chart-line { fill: none; stroke: var(--accent); }
+.radar-poly { fill: rgba(var(--accent-rgb),.2); stroke: var(--accent); }
+.radar-dot { fill: var(--accent); }
+/* Строка «Общий балл» под радаром (как в референсе) */
+.radar-score {
+  display: flex; align-items: baseline; justify-content: center;
+  gap: var(--space-2); flex-wrap: wrap;
+  margin-top: var(--space-1);
+  font-size: var(--fs-xs); color: var(--muted);
+}
+.radar-score .rs-value {
+  font-size: var(--fs-lg); font-weight: 700; color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.radar-score .rs-value.pos { color: var(--green); }
+.radar-score .rs-value.neg { color: var(--red); }
+.radar-score .rs-note { font-size: 10px; opacity: .75; }
+.chart-line-wrap .chart-svg { height: 120px; }
+/* В сетке «один экран» линия тянется по доступной высоте виджета,
+   а donut/radar вписываются в неё без обрезки. */
+.dash-board > .w-cum > #dash-cumulative { display: flex; flex-direction: column; overflow: hidden; }
+.dash-board .chart-line-wrap .chart-svg { height: 110px; flex: none; width: 100%; }
+/* Радар: карточка растёт по контенту, SVG — квадрат, центрирован по
+   горизонтали и не шире 200px. !important перебивает inline width,
+   который JS ставит как фолбэк-размер (252px за пределами виджета). */
+.dash-board > .w-radar svg {
+  aspect-ratio: 1 / 1;
+  width: min(100%, 200px) !important;
+  height: auto !important;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+.dash-board > .w-radar .radar-score { flex: 0 0 auto; }
+/* Donut: svg и легенда в ряд, оба — по содержимому. */
+.dash-board .donut-wrap { height: auto; min-height: 0; gap: var(--space-2); }
+.dash-board .donut-wrap svg {
+  aspect-ratio: 1 / 1;
+  width: 120px !important;
+  height: auto !important;
+  flex: 0 0 auto;
+}
+.dash-board .donut-wrap .legend { line-height: 1.6; flex: 0 1 auto; min-width: 0; }
+/* Таблица сделок и блок статистики: плотнее строки, чтобы ряд не переполнялся */
+.dash-board .dash-trades-table th,
+.dash-board .dash-trades-table td { padding: var(--space-1) var(--space-2); }
+.dash-board .stats-block { gap: var(--space-1) var(--space-3); align-content: start; }
+.dash-board .best-time { gap: var(--space-1); }
+.dash-board .w-empty { padding: var(--space-2); }
+/* Футер «Ещё N → вся история» под урезанной таблицей сделок.
+   Виджет внутренний скролл не использует — иначе верхняя строка режется
+   пополам и выглядит как бег. Содержимое целиком, клинки — в футере. */
+.dash-board > .w-recent > #dash-recent {
+  overflow: visible;
+  display: flex; flex-direction: column; gap: var(--space-1);
+}
+.recent-more {
+  display: flex; justify-content: center;
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--panel-2);
+  margin-top: var(--space-1);
+}
+.recent-more-btn {
+  background: none; border: none; cursor: pointer;
+  color: var(--accent); font-size: var(--fs-xs); font-weight: 600;
+  padding: 0; font-family: inherit; text-decoration: none;
+}
+.recent-more-btn:hover { text-decoration: underline; }
+.chart-line-sum { font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; margin-bottom: var(--space-1); }
+.chart-line-sum.pos { color: var(--green); } .chart-line-sum.neg { color: var(--red); }
+.donut-win  { fill: none; stroke: var(--green); }
+.donut-loss { fill: none; stroke: var(--red); }
+.donut-wrap { display: flex; align-items: center; gap: var(--space-3); justify-content: center; }
+.donut-wrap .legend { font-size: var(--fs-xs); color: var(--muted); line-height: 1.9; }
+.donut-wrap .legend b { font-variant-numeric: tabular-nums; }
+.legend .lg-win b { color: var(--green); }
+.legend .lg-loss b { color: var(--red); }
+
+/* P&L-календарь (месячная сетка, Пн-Вс) */
+.cal-month {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 6px;
+}
+.cal-month .cal-title { font-size: 11px; font-weight: 700; color: var(--text); }
+.cal-nav { display: flex; gap: var(--space-1); }
+.cal-nav button {
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px;
+  width: 24px; height: 24px; cursor: pointer; font-size: 10px; line-height: 1;
+}
+.cal-nav button:hover:not(:disabled) { border-color: var(--accent); }
+.cal-nav button:disabled { opacity: .35; cursor: not-allowed; }
+.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-weekdays { margin-bottom: 2px; }
+.cal-weekdays span { text-align: center; font-size: 10px; line-height: 1.6; color: var(--muted); text-transform: uppercase; padding: 2px 0; }
+.cal-cell {
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--panel-2);
+}
+.cal-cell .cc-day { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cal-cell .cc-pnl { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cal-cell.win { background: rgba(63,185,80,.14); border-color: rgba(63,185,80,.35); }
+.cal-cell.win .cc-pnl { color: var(--green); }
+.cal-cell.loss { background: rgba(248,81,73,.14); border-color: rgba(248,81,73,.35); }
+.cal-cell.loss .cc-pnl { color: var(--red); }
+.cal-cell .cc-count { font-size: 10px; color: var(--muted); margin-top: 1px; }
+.cal-week { display: flex; justify-content: space-between; font-size: 11px; line-height: 1.7; color: var(--muted); margin-top: var(--space-1); }
+
+/* Календарь в «одноэкранном» дашборде: сетка растягивается по высоте
+   колонки, ячейки делят её поровну (min-height снимаем — иначе сетка
+   выше виджета и появляется скролл). */
+.dash-board > .w-cal > #dash-calendar > .cal-grid {
+  flex: 1; min-height: 0;
+  grid-auto-rows: minmax(0, 1fr);
+}
+.dash-board > .w-cal .cal-cell { min-height: 0; }
+.dash-board > .w-cal .cal-month,
+.dash-board > .w-cal .cal-weekdays,
+.dash-board > .w-cal .cal-week { flex: 0 0 auto; }
+.cal-week b { font-variant-numeric: tabular-nums; }
+.cal-week b.pos { color: var(--green); } .cal-week b.neg { color: var(--red); }
+
+/* Таблица «Последние сделки» на дашборде */
+.dash-trades-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.dash-trades-table th {
+  text-align: left; padding: 5px 6px;
+  color: var(--muted); font-weight: 500; font-size: 10px;
+  text-transform: uppercase; letter-spacing: .4px;
+  border-bottom: 1px solid var(--border);
+}
+.dash-trades-table td { padding: var(--space-2); border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.dash-trades-table tr:last-child td { border-bottom: none; }
+
+/* Блок «Статистика» — список ключ/значение */
+.stats-block { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) 14px; font-size: 11px; line-height: 1.6; }
+.stats-block .sb-k { color: var(--muted); }
+.stats-block .sb-v { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.stats-block .sb-v.pos { color: var(--green); } .stats-block .sb-v.neg { color: var(--red); }
+
+/* Лучшее/Худшее время суток */
+.best-time { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--fs-xs); }
+.best-time .bt-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.best-time .bt-label { color: var(--muted); }
+.best-time .bt-val { font-weight: 700; font-variant-numeric: tabular-nums; }
+.best-time .bt-val.pos { color: var(--green); } .best-time .bt-val.neg { color: var(--red); }
+.best-time .bt-block { font-size: var(--fs-xs); font-weight: 600; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; }
