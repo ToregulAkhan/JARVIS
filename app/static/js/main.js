@@ -13,6 +13,7 @@
   var bindDepositWithdraw = J.bindDepositWithdraw;
   var bindNewTrade = J.bindNewTrade;
   var bindScreenshot = J.bindScreenshot;
+  var bindShotsToolbar = J.bindShotsToolbar;
   var menuDashboard = J.menuDashboard;
 
   /* ===== тело модуля (перенесено 1:1 из jarvis.html) ===== */
@@ -26,6 +27,8 @@
   bindNewTrade();
 
   bindScreenshot();
+
+  bindShotsToolbar();
 
 
 

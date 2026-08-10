@@ -6,49 +6,57 @@
   background: var(--panel-2);
   border: 1px solid var(--border);
   color: var(--text);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-3);
   font-size: var(--fs-xs);
   font-family: inherit;
   margin-bottom: var(--space-2);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
-.form-field:focus { outline: none; border-color: var(--accent); }
+.form-field::placeholder { color: var(--text-tertiary); }
+.form-field:hover { border-color: var(--border-hover); }
+.form-field:focus { outline: none; border-color: var(--accent); background: var(--panel-hover); box-shadow: var(--shadow-accent-glow); }
 
 /* Подпись над полем ввода (заменила инлайн margin-ы в jarvis.html) */
-.form-label { margin-bottom: var(--space-2); }
+.form-label { margin-bottom: var(--space-2); font-size: var(--fs-xs); color: var(--text-secondary); font-weight: 600; }
 /* Вариант с верхним отступом — там, где подпись идёт после превью, а не под заголовком */
-.form-label--lead { margin: var(--space-3) 0 var(--space-1); }
+.form-label--lead { margin: var(--space-4) 0 var(--space-2); }
 
 .form-actions {
   display: flex;
   gap: var(--space-2);
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
 }
 .form-btn {
-  background: var(--accent);
-  color: #000;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent-strong));
+  color: #fff;
   border: none;
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  min-height: 34px;     /* после уменьшения масштаба кнопка не должна «схлопываться» */
-  font-weight: 600;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  min-height: 38px;     /* после уменьшения масштаба кнопка не должна «схлопываться» */
+  font-weight: 700;
   cursor: pointer;
   font-family: inherit;
   font-size: var(--fs-xs);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb), .3);
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
 }
-.form-btn:disabled { opacity: .5; cursor: not-allowed; }
+.form-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(var(--accent-rgb), .4); opacity: 1; }
+.form-btn:active:not(:disabled) { transform: translateY(0) scale(.98); }
+.form-btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 .form-btn.secondary {
   background: var(--panel-2);
-  color: var(--muted);
+  color: var(--text-secondary);
   border: 1px solid var(--border);
+  box-shadow: none;
 }
-.form-btn:hover:not(:disabled) { opacity: .85; }
+.form-btn.secondary:hover:not(:disabled) { border-color: var(--border-hover); color: var(--text); background: var(--panel-hover); box-shadow: none; }
 
 /* Живое превью результата перед отправкой (закрытая сделка):
    небольшая зелёная/красная подпись «≈ +1.92%» под полями */
 .nt-preview {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   margin-bottom: var(--space-2);
   min-height: 14px;
@@ -64,13 +72,13 @@
   margin-bottom: var(--space-2);
 }
 .nt-pl-row .form-field { margin-bottom: 0; flex: 1 1 96px; min-width: 0; }
-.pl-toggle { display: flex; gap: var(--space-1); }
+.pl-toggle { display: flex; gap: var(--space-1); background: var(--panel-2); padding: 3px; border-radius: var(--radius-md); border: 1px solid var(--border); }
 .pl-tab {
-  padding: var(--space-2) var(--space-2);
+  padding: var(--space-2) var(--space-3);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 700;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -78,31 +86,35 @@
   transition: background .15s, color .15s, border-color .15s;
 }
 .pl-tab:hover { color: var(--text); }
-.pl-tab[data-pl="profit"].active { background: rgba(63,185,80,.12); border-color: var(--green); color: var(--green); }
-.pl-tab[data-pl="loss"].active { background: rgba(248,81,73,.12); border-color: var(--red); color: var(--red); }
-.nt-success { font-weight: 600; color: var(--green); font-size: var(--fs-xs); margin-bottom: var(--space-2); }
+.pl-tab[data-pl="profit"].active { background: rgba(var(--green-rgb), .15); border-color: rgba(var(--green-rgb), .4); color: var(--green); }
+.pl-tab[data-pl="loss"].active { background: rgba(var(--red-rgb), .15); border-color: rgba(var(--red-rgb), .4); color: var(--red); }
+.nt-success { font-weight: 700; color: var(--green); font-size: var(--fs-xs); margin-bottom: var(--space-2); }
 
 .chat-form {
   display: flex;
   gap: var(--space-2);
-  margin-top: var(--space-3);
+  margin-top: var(--space-4);
 }
 .chat-form input {
   flex: 1;
-  background: var(--panel);
+  background: var(--panel-2);
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-3);
   font-size: var(--fs-base);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
-.chat-form input:focus { outline: none; border-color: var(--accent); }
+.chat-form input:focus { outline: none; border-color: var(--accent); box-shadow: var(--shadow-accent-glow); }
 .chat-form button {
-  background: var(--accent);
-  color: #000;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent-strong));
+  color: #fff;
   border: none;
   border-radius: var(--radius-md);
-  padding: 0 18px;
-  font-weight: 600;
+  padding: 0 20px;
+  font-weight: 700;
   cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb), .3);
 }
+.chat-form button:hover { transform: translateY(-1px); }

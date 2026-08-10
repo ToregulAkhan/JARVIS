@@ -1,22 +1,23 @@
 /* Кнопка push-to-talk + статус записи/воспроизведения. */
 /* Кнопка push-to-talk */
-.ptt-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-bottom: 19px; }
+.ptt-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-bottom: 20px; }
 .ptt {
-  width: 83px; height: 83px;
+  width: 84px; height: 84px;
   border-radius: 50%;
   border: 2px solid var(--border);
-  background: var(--panel);
-  color: var(--accent);
+  background: radial-gradient(circle at 35% 30%, var(--panel-hover), var(--panel));
+  color: var(--accent-2);
   font-size: 24px;
   cursor: pointer;
   transition: transform .1s, background .15s, border-color .15s, box-shadow .15s;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+  box-shadow: var(--shadow-md);
 }
-.ptt:hover { border-color: var(--accent); }
+.ptt:hover { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .12), var(--shadow-md); }
 .ptt.recording {
-  background: var(--red);
+  background: radial-gradient(circle at 35% 30%, #ff6b62, var(--red));
   border-color: var(--red);
   color: #fff;
   animation: pulse 1.2s infinite;
@@ -24,22 +25,18 @@
 .ptt:disabled { opacity: .5; cursor: not-allowed; }
 .ptt.speaking {
   transform: scale(var(--pulse-scale, 1));
-  box-shadow: 0 0 0 0 rgba(var(--accent-rgb),var(--glow-intensity,.3));
+  box-shadow: 0 0 0 0 rgba(var(--accent-rgb), var(--glow-intensity, .3));
 }
 @keyframes speak-pulse {
-  0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(var(--accent-rgb),.35); }
-  50%  { transform: scale(1.08); box-shadow: 0 0 16px 11px rgba(var(--accent-rgb),0); }
-  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(var(--accent-rgb),0); }
+  0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(var(--accent-rgb), .35); }
+  50%  { transform: scale(1.08); box-shadow: 0 0 16px 11px rgba(var(--accent-rgb), 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0); }
 }
 @keyframes pulse {
-  0%   { box-shadow: 0 0 0 0 rgba(248,81,73,.5); }
-  70%  { box-shadow: 0 0 0 18px rgba(248,81,73,0); }
-  100% { box-shadow: 0 0 0 0 rgba(248,81,73,0); }
+  0%   { box-shadow: 0 0 0 0 rgba(var(--red-rgb), .5); }
+  70%  { box-shadow: 0 0 0 18px rgba(var(--red-rgb), 0); }
+  100% { box-shadow: 0 0 0 0 rgba(var(--red-rgb), 0); }
 }
-.ptt-status { color: var(--muted); font-size: var(--fs-xs); min-height: 14px; }
+.ptt-status { color: var(--muted); font-size: var(--fs-xs); min-height: 14px; font-weight: 600; }
 .ptt-status.listening { color: var(--blue); }
 .ptt-status.speaking { color: var(--green); }
-
-/* Фаза 2: задвоенный блок (.ptt-status/.ptt.speaking/@keyframes speak-pulse,
-   в оригинале jarvis.html 279–295) объединён с идентичным выше —
-   свойства не изменились. */

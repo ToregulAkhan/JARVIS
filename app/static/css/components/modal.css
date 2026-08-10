@@ -4,7 +4,8 @@
 /* ── Модалка подтверждения (замена window.confirm) ──────────────────── */
 .confirm-overlay {
   position: fixed; inset: 0; z-index: 2000;
-  background: rgba(0,0,0,.6);
+  background: rgba(6, 8, 12, .68);
+  backdrop-filter: blur(2px);
   display: flex; align-items: center; justify-content: center;
   padding: 16px;
   opacity: 0; pointer-events: none;
@@ -12,24 +13,24 @@
 }
 .confirm-overlay.show { opacity: 1; pointer-events: auto; }
 .confirm-card {
-  width: 100%; max-width: 288px;
-  background: var(--panel);
+  width: 100%; max-width: 300px;
+  background: linear-gradient(165deg, var(--panel) 0%, var(--bg-elevated) 140%);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 18px 16px var(--space-4);
+  border-radius: var(--radius-lg);
+  padding: 22px var(--space-4) var(--space-4);
   text-align: center;
-  box-shadow: 0 10px 32px rgba(0,0,0,.5);
+  box-shadow: var(--shadow-lg);
   transform: scale(.94);
   transition: transform .18s ease;
 }
 .confirm-overlay.show .confirm-card { transform: scale(1); }
-.confirm-icon { font-size: 22px; line-height: 1; margin-bottom: var(--space-2); }
-.confirm-msg { font-size: var(--fs-xs); color: var(--text); line-height: 1.5; margin-bottom: var(--space-4); word-break: break-word; }
+.confirm-icon { font-size: 24px; line-height: 1; margin-bottom: var(--space-3); }
+.confirm-msg { font-size: var(--fs-xs); color: var(--text); line-height: 1.55; margin-bottom: var(--space-4); word-break: break-word; }
 .confirm-actions { display: flex; gap: var(--space-2); justify-content: center; }
 .confirm-actions .form-btn { flex: 1 1 auto; min-width: 0; }
-.confirm-yes { background: var(--red); color: #fff; }
-.confirm-yes:hover:not(:disabled) { opacity: .85; }
+.confirm-yes { background: linear-gradient(135deg, #ff6b62, var(--red)); color: #fff; box-shadow: 0 4px 14px rgba(var(--red-rgb), .35); }
+.confirm-yes:hover:not(:disabled) { opacity: 1; transform: translateY(-1px); box-shadow: 0 6px 18px rgba(var(--red-rgb), .45); }
 .confirm-yes .spin {
-  border: 2px solid rgba(255,255,255,.35);
+  border: 2px solid rgba(255, 255, 255, .35);
   border-top-color: #fff;
 }

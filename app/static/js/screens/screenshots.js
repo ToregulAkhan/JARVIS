@@ -1,9 +1,8 @@
 /* ============================================================
  * js/screenshots.js
- * Скриншоты: выбор файла, анализ картинки, галерея, удаление,
-переход к сделке из скриншота.
+ * Скриншоты: выбор файла, анализ картинки, галерея (шапка-статистика,
+ * поиск/фильтры/сортировка/вид), удаление, переход к сделке из скриншота.
  * ============================================================
- * Модуль Фазы 1: выделен из jarvis.html без изменения поведения.
  * Паттерн: (function (J) { ... })(window.JARVIS); импорты —
  * алиасы из J, экспорты — Object.assign(J, {...}).
  */
@@ -26,9 +25,15 @@
   var menuRequest = J.menuRequest;
   var menuRun = J.menuRun;
   var fmtDateTime = J.fmtDateTime;
+  var _fmtDate = J._fmtDate;
   var renderSimilarResults = J.renderSimilarResults;
 
-  /* ===== тело модуля (перенесено 1:1 из jarvis.html) ===== */
+  /* Кэш последней загруженной галереи + текущее состояние фильтров —
+     чтобы поиск/фильтр/сортировка/вид работали без повторного запроса. */
+  var _shotsCache = [];
+  var _shotsView = "grid-lg";
+
+  /* ===== тело модуля ===== */
 
 
 
@@ -112,22 +117,127 @@
   // --- 🖼 Галерея сохранённых скриншотов ---
 
   function menuScreenshots() {
-    menuRun("screenshots", function () { return menuRequest("/api/screenshots?limit=20"); }, function (d) {
-      var el0 = resultContainers["screenshots"];
-      if (!el0) return;
-      var wrap = mkEl("div", "result-wrap");
-      var items = d.items || [];
-      if (!items.length) {
-        wrap.appendChild(emptyCard("📷", "Пока нет сохранённых скриншотов",
-          "Добавить скриншот можно через «📷 Analyze Screenshot», «🧠 Похожие ситуации» или приложив его к новой сделке в «➕ New Trade»."));
-        renderInto(el0, wrap);
-        return;
-      }
-      var grid = mkEl("div", "shot-grid");
-      items.forEach(function (it) { grid.appendChild(screenshotCard(it)); });
-      wrap.appendChild(grid);
-      renderInto(el0, wrap);
+    menuRun("screenshots", function () { return menuRequest("/api/screenshots?limit=100"); }, function (d) {
+      _shotsCache = d.items || [];
+      renderShotsHeader(_shotsCache);
+      applyShotsFilters();
     });
+  }
+
+
+
+  // Шапка со статистикой: всего / за этот месяц / инструмент / последний.
+
+  function renderShotsHeader(items) {
+    var el = document.getElementById("shots-stats");
+    if (!el) return;
+    el.innerHTML = "";
+    var now = new Date();
+    var thisMonth = items.filter(function (it) {
+      var d = it.created_at ? new Date(it.created_at) : null;
+      return d && !isNaN(d.getTime()) && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }).length;
+    var last = items.length ? items.slice().sort(function (a, b) {
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    })[0] : null;
+
+    el.appendChild(shotsStatCard("Всего скриншотов", String(items.length), "c-purple", "🗂"));
+    el.appendChild(shotsStatCard("Этот месяц", String(thisMonth), "c-blue", "📅"));
+    el.appendChild(shotsStatCard("Инструмент", MENU_ASSET, "c-amber", "🥇"));
+    el.appendChild(shotsStatCard("Последний скриншот", last ? fmtDateTime(last.created_at) : "—", "c-green", "🕒"));
+
+    // Инструмент-фильтр — единственный актив приложения, но выпадашка
+    // остаётся расширяемой на будущее (несколько активов в журнале).
+    var sel = document.getElementById("shots-filter-asset");
+    if (sel && !sel.dataset.filled) {
+      sel.innerHTML = '<option value="">Все инструменты</option><option value="' + MENU_ASSET + '">' + MENU_ASSET + '</option>';
+      sel.dataset.filled = "1";
+    }
+  }
+
+  function shotsStatCard(label, value, iconClass, icon) {
+    var card = mkEl("div", "dash-stat");
+    var top = mkEl("div", "ds-top");
+    var body = mkEl("div", "ds-body");
+    body.appendChild(mkEl("div", "ds-label", label.toUpperCase()));
+    body.appendChild(mkEl("div", "ds-value", value));
+    top.appendChild(body);
+    top.appendChild(mkEl("div", "ds-icon-box " + iconClass, icon));
+    card.appendChild(top);
+    return card;
+  }
+
+
+
+  // Применяет поиск/фильтр по инструменту/фильтр по метке/сортировку
+  // к закэшированному списку и перерисовывает сетку — без повторного fetch.
+
+  function applyShotsFilters() {
+    var el0 = resultContainers["screenshots"];
+    if (!el0) return;
+    var search = (document.getElementById("shots-search-input") || {}).value || "";
+    var tagFilter = (document.getElementById("shots-filter-tag") || {}).value || "";
+    var sortMode = (document.getElementById("shots-sort") || {}).value || "new";
+    search = search.trim().toLowerCase();
+
+    var items = _shotsCache.filter(function (it) {
+      if (tagFilter && it.source !== tagFilter) return false;
+      if (search) {
+        var text = ((it.pattern_summary || "") + " " + screenshotSummary(it.raw_analysis)).toLowerCase();
+        if (text.indexOf(search) === -1) return false;
+      }
+      return true;
+    });
+    items.sort(function (a, b) {
+      var da = new Date(a.created_at || 0), db = new Date(b.created_at || 0);
+      return sortMode === "old" ? (da - db) : (db - da);
+    });
+
+    var wrap = mkEl("div", "result-wrap");
+    if (!items.length) {
+      wrap.appendChild(emptyCard("📷", _shotsCache.length ? "Ничего не найдено" : "Пока нет сохранённых скриншотов",
+        _shotsCache.length ? "Попробуйте изменить поиск или фильтры." :
+        "Добавить скриншот можно через «📷 Analyze Screenshot», «🧠 Похожие ситуации» или приложив его к новой сделке в «➕ New Trade»."));
+      renderInto(el0, wrap);
+      return;
+    }
+    var grid = mkEl("div", "shot-grid view-" + _shotsView);
+    items.forEach(function (it) { grid.appendChild(screenshotCard(it)); });
+    wrap.appendChild(grid);
+    renderInto(el0, wrap);
+  }
+
+
+
+  // Привязка панели поиска/фильтров/сортировки/переключателя вида.
+  // Вызывается один раз при инициализации (main.js).
+
+  function bindShotsToolbar() {
+    var search = document.getElementById("shots-search-input");
+    if (search) search.addEventListener("input", debounce(applyShotsFilters, 200));
+    ["shots-filter-asset", "shots-filter-tag", "shots-sort"].forEach(function (id) {
+      var elx = document.getElementById(id);
+      if (elx) elx.addEventListener("change", applyShotsFilters);
+    });
+    var toggle = document.getElementById("shots-view-toggle");
+    if (toggle) toggle.addEventListener("click", function (e) {
+      var btn = e.target.closest(".svt-btn");
+      if (!btn) return;
+      toggle.querySelectorAll(".svt-btn").forEach(function (b) { b.classList.remove("active"); });
+      btn.classList.add("active");
+      _shotsView = btn.getAttribute("data-view");
+      var grid = document.querySelector("#screenshots-content .shot-grid");
+      if (grid) grid.className = "shot-grid view-" + _shotsView;
+    });
+  }
+
+  function debounce(fn, ms) {
+    var t = null;
+    return function () {
+      var args = arguments;
+      clearTimeout(t);
+      t = setTimeout(function () { fn.apply(null, args); }, ms);
+    };
   }
 
 
@@ -153,7 +263,7 @@
     });
     wrap.appendChild(im);
 
-    // Оверлей-бейдж источника поверх картинки (а не строкой под датой).
+    // Оверлей-бейдж источника поверх картинки.
     var srcKey = it.source === "trade_journal" ? "journal"
       : (it.source === "market_history" ? "history" : "analyze");
     var srcText = it.source === "trade_journal" ? "Журнал"
@@ -162,8 +272,18 @@
     card.appendChild(wrap);
 
     var body = mkEl("div", "shot-body");
+
+    // Строка «инструмент — дата» над заметкой (инструмент фиксирован — в
+    // приложении сейчас торгуется только один актив).
+    var toprow = mkEl("div", "shot-toprow");
+    toprow.appendChild(mkEl("span", "shot-asset", MENU_ASSET));
+    toprow.appendChild(mkEl("span", "shot-date2", _fmtDate(it.created_at)));
+    body.appendChild(toprow);
+
     var summary = it.pattern_summary || screenshotSummary(it.raw_analysis);
     if (summary) body.appendChild(mkEl("div", "shot-summary", summary));
+
+    var footer = mkEl("div", "shot-footer");
 
     // Кликабельный чип сделки — переводит на Trade History и подсвечивает сделку.
     if (it.trade_id) {
@@ -175,15 +295,45 @@
           e.stopPropagation();
           openTradeFromScreenshot(tid);
         });
-        body.appendChild(chip);
+        footer.appendChild(chip);
       })(it.trade_id);
+    } else {
+      footer.appendChild(mkEl("span", "shot-date", fmtDateTime(it.created_at)));
     }
 
-    body.appendChild(mkEl("div", "shot-date", fmtDateTime(it.created_at)));
-    card.appendChild(body);
+    var actions = mkEl("div", "shot-footer-actions");
 
-    // 🗑 Удаление скриншота: подтверждение обязательно, после успеха карточка
-    // убирается из DOM на месте. Связанная сделка не затрагивается.
+    // «⋯» меню: Открыть / Удалить (та же логика, что у отдельной корзины,
+    // но собранная в компактное выпадающее меню, как в референсе).
+    var more = mkEl("button", "shot-more", "⋯");
+    more.type = "button";
+    more.title = "Действия";
+    more.addEventListener("click", function (e) {
+      e.stopPropagation();
+      closeAllShotMenus();
+      var menu = mkEl("div", "shot-menu");
+      var openBtn = mkEl("button", null, "🖼 Открыть");
+      openBtn.type = "button";
+      openBtn.addEventListener("click", function (e2) {
+        e2.stopPropagation();
+        openScreenshotModal(imgUrl, "Скриншот #" + it.id);
+        menu.remove();
+      });
+      var delBtn = mkEl("button", "danger", "🗑 Удалить");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", function (e2) {
+        e2.stopPropagation();
+        menu.remove();
+        deleteScreenshot(it.id, card);
+      });
+      menu.appendChild(openBtn);
+      menu.appendChild(delBtn);
+      more.appendChild(menu);
+      document.addEventListener("click", closeAllShotMenus, { once: true });
+    });
+    actions.appendChild(more);
+
+    // 🗑 Удаление скриншота: подтверждение обязательно.
     var del = mkEl("button", "shot-del");
     del.type = "button";
     del.appendChild(trashIcon());
@@ -193,19 +343,26 @@
       ev.stopPropagation();
       deleteScreenshot(it.id, card);
     });
-    card.appendChild(del);
+    actions.appendChild(del);
 
-    // Клик по карточке (не по чипу сделки) — лайтбокс с полным изображением.
+    footer.appendChild(actions);
+    body.appendChild(footer);
+    card.appendChild(body);
+
+    // Клик по карточке (не по чипу/меню/корзине) — лайтбокс с полным изображением.
     card.addEventListener("click", function () {
       openScreenshotModal(imgUrl, "Скриншот #" + it.id);
     });
     return card;
   }
 
+  function closeAllShotMenus() {
+    document.querySelectorAll(".shot-menu").forEach(function (m) { m.remove(); });
+  }
+
 
 
   // Перейти на Trade History и подсветить сделку #id, если она на текущей странице
-
   // (пока история грузится, опрашиваем DOM пару секунд).
 
   function openTradeFromScreenshot(tradeId) {
@@ -228,24 +385,21 @@
 
 
   // 🗑 Удаление скриншота из галереи. Сделку не трогаем: удаляется только
-
-  // сам ScreenshotAnalysis (файл + запись). Та же модалка, что в Trade History.
+  // сам ScreenshotAnalysis (файл + запись).
 
   function deleteScreenshot(screenshotId, cardNode) {
     if (!cardNode || !screenshotId) return;
-    var listEl = cardNode.parentNode;
-    var screenEl = cardNode.closest(".screen");
     showConfirmModal("Удалить скриншот безвозвратно?", function () {
       return menuRequest("/api/screenshots/" + screenshotId, { method: "DELETE" }).then(function (res) {
         if (!res.ok) {
           setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
-          return false; // ошибка — модалка закроется, карточку из DOM не убираем
+          return false;
         }
+        _shotsCache = _shotsCache.filter(function (it) { return it.id !== screenshotId; });
+        renderShotsHeader(_shotsCache);
         if (cardNode.parentNode) cardNode.parentNode.removeChild(cardNode);
         setMenuOk("Скриншот #" + screenshotId + " удалён.");
-        if (listEl && listEl.querySelectorAll(".shot-card").length === 0) {
-          if (screenEl && screenEl.id === "screen-screenshots") menuScreenshots();
-        }
+        if (!_shotsCache.length) applyShotsFilters();
         return true;
       }).catch(function () {
         setMenuError("Не удалось связаться с сервером.");
@@ -269,7 +423,6 @@
       var file = picker.getFile();
       var desc = document.getElementById("screenshot-desc").value.trim();
       if (file) {
-        // Есть файл — AI-анализ скриншота (POST /api/screenshots/analyze).
         var fd = new FormData();
         fd.append("image", file);
         menuRun("screenshot", function () {
@@ -292,5 +445,6 @@
   Object.assign(J, {
     menuScreenshots: menuScreenshots,
     bindScreenshot: bindScreenshot,
+    bindShotsToolbar: bindShotsToolbar,
   });
 })(window.JARVIS);

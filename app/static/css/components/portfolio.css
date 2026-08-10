@@ -1,0 +1,234 @@
+/* Портфель — шапка, стат-карточки с иконками, доска виджетов, баннер.
+   Скриншоты — шапка со статистикой, панель фильтров, переключатель вида. */
+
+/* ══ Общая шапка страницы (Портфель / Скриншоты) ══ */
+.pf-header, .shots-header {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-3); flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+.pf-title-group { display: flex; align-items: center; gap: var(--space-3); }
+.pf-title-ico {
+  width: 40px; height: 40px; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px; border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), .28), rgba(var(--accent-rgb), .1));
+  border: 1px solid rgba(var(--accent-rgb), .35);
+}
+.pf-title-main { font-size: var(--fs-xl); font-weight: 800; color: var(--text); letter-spacing: -.2px; }
+.pf-title-sub { font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
+.pf-header-right { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.pf-export-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Пополнить / Снять */
+.pf-actions { display: flex; gap: var(--space-3); margin-bottom: var(--space-4); }
+.pf-action-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--fs-sm); font-weight: 700; cursor: pointer; font-family: inherit;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.pf-action-btn:hover { border-color: var(--border-hover); background: var(--panel-hover); transform: translateY(-1px); }
+.pf-action-btn.primary {
+  background: linear-gradient(135deg, var(--accent-2), var(--accent-strong));
+  border-color: transparent; color: #fff;
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb), .35);
+}
+.pf-action-btn.primary:hover { box-shadow: 0 6px 18px rgba(var(--accent-rgb), .45); }
+
+/* ══ Стат-карточки (Портфель шапка / Скриншоты шапка) — с цветной иконкой ══ */
+.pf-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: var(--space-4); }
+.shots-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: var(--space-4); }
+.dash-stat .ds-icon-box {
+  width: 42px; height: 42px; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px; border-radius: var(--radius-md);
+  border: 1px solid transparent;
+}
+.ds-icon-box.c-purple { background: rgba(var(--accent-rgb), .18); border-color: rgba(var(--accent-rgb), .35); color: var(--accent-2); }
+.ds-icon-box.c-blue   { background: rgba(var(--blue-rgb), .18);   border-color: rgba(var(--blue-rgb), .35);   color: var(--blue); }
+.ds-icon-box.c-green  { background: rgba(var(--green-rgb), .18);  border-color: rgba(var(--green-rgb), .35);  color: var(--green); }
+.ds-icon-box.c-amber  { background: rgba(var(--amber-rgb), .18);  border-color: rgba(var(--amber-rgb), .35);  color: var(--amber); }
+.dash-stat .ds-note.pos { color: var(--green); }
+.dash-stat .ds-note.neg { color: var(--red); }
+
+/* ══ Доска виджетов Портфеля ══ */
+.pf-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "cum   d1    d2"
+    "best  best  best"
+    "stats recent recent";
+  gap: var(--space-3);
+  align-items: start;
+  margin-bottom: var(--space-4);
+}
+.pf-board > .pf-cum          { grid-area: cum; }
+.pf-board > .pf-donut-trades { grid-area: d1; }
+.pf-board > .pf-donut-assets { grid-area: d2; }
+.pf-board > .pf-best         { grid-area: best; }
+.pf-board > .pf-statsblock   { grid-area: stats; }
+.pf-board > .pf-recent       { grid-area: recent; }
+
+.pf-board .w-title-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
+.pf-board .w-title-row .w-title { margin-bottom: 0; }
+.pf-info { cursor: help; opacity: .7; }
+.pf-period-mini { padding: 5px 10px; font-size: 11px; }
+
+.pf-board .chart-svg { height: 150px; }
+.pf-cum .chart-line-sum { font-size: var(--fs-lg); }
+
+/* Y-axis подписи графика капитала */
+.pf-chart-wrap { display: flex; gap: var(--space-2); }
+.pf-chart-yaxis {
+  display: flex; flex-direction: column; justify-content: space-between;
+  font-size: 10px; color: var(--text-tertiary); font-variant-numeric: tabular-nums;
+  padding: 2px 0; flex: 0 0 auto; text-align: right; min-width: 44px;
+}
+.pf-chart-main { flex: 1 1 auto; min-width: 0; }
+.pf-chart-xaxis {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: var(--text-tertiary); margin-top: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Donut c легендой построчно (точка + подпись + % + N) */
+.pf-legend-row { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 2px; }
+.pf-legend-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.pf-legend-label { flex: 1 1 auto; }
+.pf-legend-pct { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.pf-legend-count { color: var(--text-tertiary); font-size: 11px; }
+
+/* Таблица «Лучшие инструменты» */
+.pf-best-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.pf-best-table th {
+  text-align: left; padding: var(--space-2); color: var(--text-tertiary);
+  font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .5px;
+  border-bottom: 1px solid var(--border);
+}
+.pf-best-table td { padding: var(--space-2); border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.pf-best-table tr:last-child td { border-bottom: none; }
+.pf-best-table td:first-child { font-weight: 700; }
+.pf-best-table th.num, .pf-best-table td.num { text-align: right; }
+
+/* Статистика торговли: две колонки label/value, ключ-значение */
+.pf-dualstats { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-4); }
+.pf-dualstats .stats-block { grid-template-columns: 1fr auto; gap: var(--space-2) var(--space-3); }
+
+/* Последние сделки таблица (Портфель) */
+.pf-trades-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.pf-trades-table th {
+  text-align: left; padding: var(--space-1) var(--space-2); color: var(--text-tertiary);
+  font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .5px;
+  border-bottom: 1px solid var(--border);
+}
+.pf-trades-table td { padding: var(--space-2); border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.pf-trades-table tr:last-child td { border-bottom: none; }
+.pf-trades-table tbody tr:hover { background: rgba(255, 255, 255, .025); }
+.pf-trades-table .num { text-align: right; }
+.pf-dir { font-weight: 700; padding: 2px 8px; border-radius: var(--radius-pill); font-size: 10px; }
+.pf-dir.buy  { color: var(--green); background: rgba(var(--green-rgb), .14); }
+.pf-dir.sell { color: var(--red); background: rgba(var(--red-rgb), .14); }
+.pf-eye {
+  background: none; border: none; cursor: pointer; color: var(--text-tertiary);
+  padding: 4px; border-radius: var(--radius-sm); transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.pf-eye:hover { color: var(--accent-2); background: rgba(var(--accent-rgb), .12); }
+
+/* Баннер снизу («Держите темп!») */
+.pf-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap;
+  background: linear-gradient(120deg, rgba(var(--accent-rgb), .16), rgba(var(--green-rgb), .08));
+  border: 1px solid rgba(var(--accent-rgb), .3);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
+}
+.pf-banner.warn {
+  background: linear-gradient(120deg, rgba(var(--amber-rgb), .16), rgba(var(--red-rgb), .08));
+  border-color: rgba(var(--amber-rgb), .3);
+}
+.pf-banner-text .pfb-title { font-size: var(--fs-md); font-weight: 800; color: var(--text); margin-bottom: 2px; }
+.pf-banner-text .pfb-sub { font-size: var(--fs-xs); color: var(--text-secondary); }
+.pf-banner-btn {
+  background: linear-gradient(135deg, var(--accent-2), var(--accent-strong));
+  color: #fff; border: none; border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4); font-size: var(--fs-xs); font-weight: 700;
+  cursor: pointer; font-family: inherit; white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb), .35);
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.pf-banner-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(var(--accent-rgb), .45); }
+
+/* ══ Скриншоты: панель поиска/фильтров/сортировки/вида ══ */
+.shots-toolbar {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+.shots-search {
+  flex: 1 1 220px; min-width: 180px;
+  display: flex; align-items: center; gap: var(--space-2);
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+}
+.shots-search-ico { color: var(--text-tertiary); font-size: var(--fs-sm); }
+.shots-search input {
+  flex: 1; background: none; border: none; outline: none; color: var(--text);
+  font-family: inherit; font-size: var(--fs-xs);
+}
+.shots-search input::placeholder { color: var(--text-tertiary); }
+.shots-select {
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--fs-xs); font-family: inherit; cursor: pointer;
+}
+.shots-select:hover { border-color: var(--border-hover); }
+.shots-view-toggle {
+  display: flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden;
+  flex: 0 0 auto;
+}
+.svt-btn {
+  background: var(--panel); color: var(--text-tertiary); border: none;
+  width: 34px; height: 34px; cursor: pointer; font-size: 14px;
+  border-right: 1px solid var(--border);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.svt-btn:last-child { border-right: none; }
+.svt-btn:hover { background: var(--panel-hover); color: var(--text); }
+.svt-btn.active { background: linear-gradient(135deg, var(--accent-2), var(--accent-strong)); color: #fff; }
+
+/* Карточка скриншота: инструмент + дата над текстом, чип сделки внизу
+   слева, «⋯» меню + корзина справа. */
+.shot-toprow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.shot-asset { font-size: var(--fs-xs); font-weight: 800; color: var(--accent-2); }
+.shot-date2 { font-size: 10px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.shot-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: auto; padding-top: var(--space-1); }
+.shot-footer-actions { display: flex; align-items: center; gap: 6px; }
+.shot-more {
+  width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  color: var(--text-tertiary); cursor: pointer; font-size: 14px; line-height: 1;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.shot-more:hover { border-color: var(--border-hover); color: var(--text); }
+.shot-menu {
+  position: absolute; z-index: 5; min-width: 140px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.shot-menu button {
+  display: block; width: 100%; text-align: left; padding: var(--space-2) var(--space-3);
+  background: none; border: none; color: var(--text); font-size: var(--fs-xs); cursor: pointer; font-family: inherit;
+}
+.shot-menu button:hover { background: var(--panel-hover); }
+.shot-menu button.danger { color: var(--red); }
+
+/* Вид «мелкая сетка» и «список» */
+.shot-grid.view-grid-sm { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-3); }
+.shot-grid.view-list { grid-template-columns: 1fr; gap: var(--space-2); }
+.shot-grid.view-list .shot-card { flex-direction: row; align-items: stretch; }
+.shot-grid.view-list .shot-thumb-wrap { aspect-ratio: auto; width: 160px; flex: 0 0 160px; }
+.shot-grid.view-list .shot-body { flex: 1 1 auto; }

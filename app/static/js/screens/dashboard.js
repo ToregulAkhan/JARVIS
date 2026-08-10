@@ -515,14 +515,29 @@
       var streak = formatStreak(o.current_streak || computeStreak(closed));
       var counts = countTradesByPeriod(closed);
 
+      var winWins = Math.round((o.total_trades || 0) * (winRate || 0) / 100);
+      var winLosses = (o.total_trades || 0) - winWins;
+      var closedAmounts = closed.map(function (t) { return Number(t.result_amount); }).filter(function (n) { return isFinite(n); });
+      var bestAmt = closedAmounts.length ? Math.max.apply(null, closedAmounts) : 0;
+      var worstAmt = closedAmounts.length ? Math.min.apply(null, closedAmounts) : 0;
+      var streakRaw = String(o.current_streak || computeStreak(closed) || "");
+      var streakMatch = streakRaw.match(/^(\d+)\s*([WLwl])$/);
+      var streakN = streakMatch ? parseInt(streakMatch[1], 10) : 0;
+      var streakIsWin = streakMatch ? streakMatch[2].toUpperCase() === "W" : true;
+      var streakRingPct = Math.min(streakN / 6 * 100, 100);
+
       var cards = [
-        statTileCard("Net P&L", (netPnl >= 0 ? "+" : "") + money(netPnl) + " $", cls(netPnl)),
-        statTileCard("Win Rate", winRate === null || winRate === undefined ? "—" : winRate.toFixed(1) + "%"),
-        statTileCard("Avg R:R", avgRR === null || avgRR === undefined ? "—" : avgRR.toFixed(2)),
-        statTileCard("Profit Factor", pf >= 999 ? "∞" : (pf > 0 ? pf.toFixed(2) : "—"), pf >= 1 && pf < 999 ? "pos" : (pf > 0 ? "neg" : "")),
-        // Текст серии длиннее числа — уменьшаем кегль, иначе обрежется ellipsis'ом
-        statTileCard("Серия", streak.text, streak.cls + " ds-value--text"),
-        statTileCard("Сделки", counts.today + " · " + counts.week + " · " + counts.month, null, "Сегодня / неделя / месяц")
+        statTileCard("Чистая прибыль", (netPnl >= 0 ? "+" : "") + money(netPnl) + " $", cls(netPnl), null,
+          '<span class="ds-trend ' + cls(netPnl) + '">' + (netPnl >= 0 ? "▲" : "▼") + '</span>'),
+        statTileCard("Win Rate", winRate === null || winRate === undefined ? "—" : winRate.toFixed(2) + "%", null, null,
+          svgWinGauge(winRate || 0, winWins, winLosses)),
+        statTileCard("Средний R:R", avgRR === null || avgRR === undefined ? "—" : avgRR.toFixed(2), null, null,
+          svgRatioBar(Math.min((avgRR || 0) / 3 * 100, 100), bestAmt, worstAmt)),
+        statTileCard("Profit Factor", pf >= 999 ? "∞" : (pf > 0 ? pf.toFixed(2) : "—"), null, null,
+          svgSparkTrend(pf >= 1)),
+        statTileCard("Текущая серия", streak.text, streak.cls + " ds-value--text", null,
+          svgRing(streakRingPct, streakIsWin ? "var(--green)" : "var(--red)")),
+        statTileCardTrades(counts)
       ];
       for (var i = 0; i < cards.length; i++) statsEl.appendChild(cards[i]);
     }
@@ -578,13 +593,72 @@
 
   // Стат-карточка дашборда (большое число + подпись).
 
-  function statTileCard(label, value, clsName, note) {
+  function statTileCard(label, value, clsName, note, visualHtml) {
     var c = mkEl("div", "dash-stat");
-    c.appendChild(mkEl("div", "ds-label", label));
+    var top = mkEl("div", "ds-top");
+    var body = mkEl("div", "ds-body");
+    body.appendChild(mkEl("div", "ds-label", label));
     var v = mkEl("div", "ds-value " + (clsName || ""), value);
-    c.appendChild(v);
-    if (note) c.appendChild(mkEl("div", "ds-note", note));
+    body.appendChild(v);
+    if (note) body.appendChild(mkEl("div", "ds-note", note));
+    top.appendChild(body);
+    if (visualHtml) {
+      var vis = mkEl("div", "ds-visual");
+      vis.innerHTML = visualHtml;
+      top.appendChild(vis);
+    }
+    c.appendChild(top);
     return c;
+  }
+
+  // Карточка «Сделки»: три мини-колонки (сегодня / неделя / месяц) как в референсе.
+  function statTileCardTrades(counts) {
+    var c = mkEl("div", "dash-stat");
+    var top = mkEl("div", "ds-top");
+    var body = mkEl("div", "ds-body");
+    body.appendChild(mkEl("div", "ds-label", "Сделки"));
+    var cols = mkEl("div", "ds-trade-cols");
+    [["Сегодня", counts.today], ["Неделя", counts.week], ["Месяц", counts.month]].forEach(function (p) {
+      var col = mkEl("div", "ds-trade-col");
+      col.appendChild(mkEl("div", "ds-trade-col-v", String(p[1])));
+      col.appendChild(mkEl("div", "ds-trade-col-l", p[0]));
+      cols.appendChild(col);
+    });
+    body.appendChild(cols);
+    top.appendChild(body);
+    c.appendChild(top);
+    return c;
+  }
+
+  // ── Мини-визуализации в стат-карточках (чистый CSS через conic-gradient) ──
+
+  function svgWinGauge(winRate, wins, losses) {
+    var p = Math.max(0, Math.min(100, winRate || 0));
+    return '<div class="ds-ring ds-ring--split" style="--p:' + p + '">' +
+      '<div class="ds-ring-hole"></div></div>' +
+      '<div class="ds-ring-legend"><b class="pos">' + wins + '</b><span>·</span><b class="neg">' + losses + '</b></div>';
+  }
+
+  function svgRatioBar(pct, bestAmt, worstAmt) {
+    var p = Math.max(0, Math.min(100, pct || 0));
+    return '<div class="ds-bar-wrap">' +
+      '<div class="ds-bar-track"><div class="ds-bar-fill" style="width:' + p + '%"></div></div>' +
+      '<div class="ds-bar-ends"><span class="pos">' + (bestAmt >= 0 ? "+" : "") + bestAmt.toFixed(0) + '$</span>' +
+      '<span class="neg">' + worstAmt.toFixed(0) + '$</span></div></div>';
+  }
+
+  function svgSparkTrend(isUp) {
+    return '<svg class="ds-spark" viewBox="0 0 60 28" preserveAspectRatio="none">' +
+      (isUp
+        ? '<polyline points="0,22 12,18 24,20 36,10 48,12 60,4" class="ds-spark-line pos"/>'
+        : '<polyline points="0,6 12,10 24,8 36,18 48,16 60,24" class="ds-spark-line neg"/>') +
+      '</svg>';
+  }
+
+  function svgRing(pct, color) {
+    var p = Math.max(0, Math.min(100, pct || 0));
+    return '<div class="ds-ring" style="--p:' + p + ';--ring-color:' + color + '">' +
+      '<div class="ds-ring-hole"></div></div>';
   }
 
 

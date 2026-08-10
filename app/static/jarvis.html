@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/css/components/trade-card.css">
   <link rel="stylesheet" href="/static/css/components/menu-card.css">
   <link rel="stylesheet" href="/static/css/components/dash-board.css">
+  <link rel="stylesheet" href="/static/css/components/portfolio.css">
   <link rel="stylesheet" href="/static/css/components/calendar.css">
   <link rel="stylesheet" href="/static/css/components/result-cards.css">
   <link rel="stylesheet" href="/static/css/components/news.css">
@@ -56,7 +57,14 @@
     <!-- ══ 📊 Обзор (дашборд) — открывается по умолчанию ══ -->
     <div id="screen-dashboard" class="screen active">
       <div class="dash-header">
-        <button type="button" class="dash-btn" data-screen="trades-new" title="Записать сделку">➕ Записать</button>
+        <div class="dash-date"><span class="dash-date-ico">📅</span><span id="dash-date-text">—</span></div>
+        <div class="dash-header-right">
+          <button type="button" class="dash-period-btn" type="button">Этот месяц <span class="dash-caret">▾</span></button>
+          <button type="button" class="dash-icon-btn" title="Фильтр">🧰</button>
+          <button type="button" class="dash-icon-btn" title="Настройки">⚙️</button>
+          <button type="button" class="dash-icon-btn" title="Уведомления">🔔</button>
+          <button type="button" class="dash-btn" data-screen="trades-new" title="Записать сделку">➕ Записать сделку</button>
+        </div>
       </div>
       <div id="dash-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю дашборд…</div>
       <div id="dash-error" class="error" style="display:none"></div>
@@ -155,18 +163,67 @@
 
     <!-- ══ 💼 Portfolio ══ -->
     <div id="screen-portfolio" class="screen">
-      <div class="page-title">💼 Portfolio</div>
-      <div class="menu-grid menu-grid--compact">
-        <button type="button" class="menu-card" data-screen="portfolio-deposit">
-          <span class="mc-icon green">💰</span>
-          <span class="mc-body"><span class="mc-title">Пополнить</span></span>
-        </button>
-        <button type="button" class="menu-card" data-screen="portfolio-withdraw">
-          <span class="mc-icon red">💸</span>
-          <span class="mc-body"><span class="mc-title">Снять</span></span>
-        </button>
+      <div class="pf-header">
+        <div class="pf-title-group">
+          <span class="pf-title-ico">💼</span>
+          <div>
+            <div class="pf-title-main">Портфель</div>
+            <div class="pf-title-sub">Управляйте своим капиталом и анализируйте результаты торговли</div>
+          </div>
+        </div>
+        <div class="pf-header-right">
+          <button type="button" class="dash-period-btn" id="pf-range-btn">
+            <span id="pf-range-text">Весь период</span> <span class="dash-caret">📅</span>
+          </button>
+          <button type="button" class="dash-icon-btn" title="Фильтр">🧰</button>
+          <button type="button" class="dash-btn pf-export-btn" id="pf-export-btn">⤓ Экспорт отчёта</button>
+        </div>
       </div>
-      <div id="portfolio-content" class="answer"></div>
+
+      <div class="pf-actions">
+        <button type="button" class="pf-action-btn primary" data-screen="portfolio-deposit">➕ Пополнить</button>
+        <button type="button" class="pf-action-btn" data-screen="portfolio-withdraw">⇅ Снять</button>
+      </div>
+
+      <div id="pf-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю портфель…</div>
+      <div id="pf-error" class="error" style="display:none"></div>
+
+      <div id="pf-stats" class="dash-stats pf-stats"></div>
+
+      <div class="pf-board" id="pf-board">
+        <div class="widget pf-cum">
+          <div class="w-title-row">
+            <div class="w-title">📈 Динамика капитала <span class="pf-info" title="Кумулятивный результат закрытых сделок">ⓘ</span></div>
+            <button type="button" class="dash-period-btn pf-period-mini">Всё время <span class="dash-caret">▾</span></button>
+          </div>
+          <div id="pf-cumulative"></div>
+        </div>
+        <div class="widget pf-donut-trades">
+          <div class="w-title">Распределение сделок</div>
+          <div id="pf-donut-trades"></div>
+        </div>
+        <div class="widget pf-donut-assets">
+          <div class="w-title">Распределение по инструментам</div>
+          <div id="pf-donut-assets"></div>
+        </div>
+        <div class="widget pf-best">
+          <div class="w-title">Лучшие инструменты</div>
+          <div id="pf-best"></div>
+        </div>
+        <div class="widget pf-statsblock">
+          <div class="w-title">Статистика торговли</div>
+          <div id="pf-statsblock"></div>
+        </div>
+        <div class="widget pf-recent">
+          <div class="w-title-row">
+            <div class="w-title">Последние сделки</div>
+            <button type="button" class="dash-period-btn pf-period-mini" data-screen="trades-history">Все сделки ▾</button>
+          </div>
+          <div id="pf-recent"></div>
+        </div>
+      </div>
+
+      <div id="pf-banner" class="pf-banner"></div>
     </div>
 
     <!-- ══ 💰 Пополнить ══ -->
@@ -295,7 +352,42 @@
 
     <!-- ══ 🖼 Скриншоты (галерея) ══ -->
     <div id="screen-screenshots" class="screen">
-      <div class="page-title">🖼 Скриншоты</div>
+      <div class="shots-header">
+        <div class="pf-title-group">
+          <span class="pf-title-ico">🖼</span>
+          <div>
+            <div class="pf-title-main">Скриншоты</div>
+            <div class="pf-title-sub">Все сохранённые скриншоты ваших графиков и торговых ситуаций</div>
+          </div>
+        </div>
+        <button type="button" class="dash-btn" data-screen="screenshot">➕ Добавить скриншот</button>
+      </div>
+
+      <div id="shots-stats" class="dash-stats shots-stats"></div>
+
+      <div class="shots-toolbar">
+        <div class="shots-search">
+          <span class="shots-search-ico">🔍</span>
+          <input type="text" id="shots-search-input" placeholder="Поиск по заметкам…">
+        </div>
+        <select id="shots-filter-asset" class="shots-select"></select>
+        <select id="shots-filter-tag" class="shots-select">
+          <option value="">Все метки</option>
+          <option value="analyze_screenshot">Анализ</option>
+          <option value="trade_journal">Журнал</option>
+          <option value="market_history">История</option>
+        </select>
+        <select id="shots-sort" class="shots-select">
+          <option value="new">Сначала новые</option>
+          <option value="old">Сначала старые</option>
+        </select>
+        <div class="shots-view-toggle" id="shots-view-toggle">
+          <button type="button" class="svt-btn active" data-view="grid-lg" title="Крупная сетка">▦</button>
+          <button type="button" class="svt-btn" data-view="grid-sm" title="Мелкая сетка">▩</button>
+          <button type="button" class="svt-btn" data-view="list" title="Список">☰</button>
+        </div>
+      </div>
+
       <div id="screenshots-content" class="answer">Загрузка…</div>
     </div>
 
@@ -361,6 +453,16 @@
 <script src="/static/js/screens/screenshots.js"></script>
 <script src="/static/js/core/navigation.js"></script>
 <script src="/static/js/main.js"></script>
+<script>
+  (function () {
+    var el = document.getElementById("dash-date-text");
+    if (!el) return;
+    var d = new Date();
+    var months = ["янв.","февр.","марта","апр.","мая","июня","июля","авг.","сент.","окт.","нояб.","дек."];
+    var pad = function (n) { return String(n).padStart(2, "0"); };
+    el.textContent = pad(d.getDate()) + " " + months[d.getMonth()] + " " + d.getFullYear() + " г. " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  })();
+</script>
 
 </body>
 </html>

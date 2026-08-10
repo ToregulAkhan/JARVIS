@@ -1,25 +1,76 @@
-/* Дизайн-токены. Источник: :root из app/static/jarvis.html (Фаза 1 — перенос без изменений). */
+/* Дизайн-токены JARVIS. Профессиональная тёмная тема финтех-дашборда. */
 :root {
-  --bg: #0d1117;
-  --panel: #161b22;
-  --panel-2: #1c222d;
-  --border: #2d333b;
-  --text: #e6edf3;
-  --muted: #8b949e;
-  --accent: #8b5cf6;       /* фиолетовый (как в референсе) */
-  /* RGB-компоненты акцента — для rgba(...) с прозрачностью.
-     Меняется в одном месте вместе с --accent. */
+  /* ── Поверхности ── */
+  --bg: #090c11;
+  --bg-elevated: #0d1119;
+  --panel: #12161f;
+  --panel-2: #191f2b;
+  --panel-hover: #202836;
+  --border: #262e3d;
+  --border-hover: #38445a;
+
+  /* ── Текст ── */
+  --text: #eef1f6;
+  --text-secondary: #aab3c2;
+  --muted: #7d8896;
+  --text-tertiary: #58626f;
+
+  /* ── Акцент бренда ── */
+  --accent: #8b5cf6;
   --accent-rgb: 139, 92, 246;
+  --accent-2: #a78bfa;
+  --accent-strong: #7c3aed;
+
+  /* ── Семантика ── */
   --green: #3fb950;
+  --green-rgb: 63, 185, 80;
   --red: #f85149;
+  --red-rgb: 248, 81, 73;
+  --amber: #e3b341;
+  --amber-rgb: 227, 179, 65;
   --blue: #58a6ff;
+  --blue-rgb: 88, 166, 255;
   --purple: #bc8cff;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --purple-rgb: 188, 140, 255;
+
+  /* ── Радиусы ── */
+  --radius-sm: 7px;
+  --radius-md: 11px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* ── Отступы (8px-сетка) ── */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
   --space-5: 24px;
-  --fs-xs: 12px; --fs-sm: 13px; --fs-base: 14px; --fs-md: 15px; --fs-lg: 17px;
+  --space-6: 32px;
+  --space-7: 40px;
+  --space-8: 48px;
+
+  /* ── Типографика ── */
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 20px;
   --fs-2xl: 26px;
-  --shadow-card: 0 6px 24px rgba(0,0,0,.45);
+  --fs-3xl: 32px;
+
+  /* ── Тени ── */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, .38);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, .48);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, .02) inset, 0 6px 20px rgba(0, 0, 0, .38);
+  --shadow-accent-glow: 0 0 0 3px rgba(var(--accent-rgb), .16);
+
+  /* ── Движение ── */
+  --ease: cubic-bezier(.4, 0, .2, 1);
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-slow: 320ms;
 }

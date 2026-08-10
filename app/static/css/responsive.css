@@ -9,7 +9,7 @@
 
 /* JARVIS-панель на мобильном: bottom sheet поверх экрана (jarvis.html 386–401) */
 @media (max-width: 480px) {
-  #jarvis-widget { right: 12px; bottom: 64px; }
+  #jarvis-widget { right: 12px; bottom: 66px; }
   #jarvis-panel {
     /* Bottom sheet: занимает низ экрана поверх текущего раздела */
     position: fixed; left: 8px; right: 8px; bottom: 8px;
@@ -20,7 +20,8 @@
   #jarvis-backdrop.open {
     display: block;
     position: fixed; inset: 0;
-    background: rgba(0,0,0,.55);
+    background: rgba(0, 0, 0, .6);
+    backdrop-filter: blur(1px);
     z-index: 1499;
   }
 }
@@ -38,7 +39,7 @@
   .app { flex-direction: column; }
   #sidebar {
     position: fixed; top: auto; right: 0; bottom: 0; left: 0;
-    width: 100%; height: 58px;
+    width: 100%; height: 60px;
     flex-direction: row;
     align-items: center;
     border-right: none;
@@ -46,8 +47,9 @@
     padding: 0 4px;
     overflow-x: auto; overflow-y: hidden;
     z-index: 100;
-    background: rgba(22,27,34,.97);
-    backdrop-filter: blur(8px);
+    background: rgba(13, 17, 25, .97);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 -6px 20px rgba(0, 0, 0, .35);
   }
   .sb-brand { display: none; }
   .sb-nav { flex-direction: row; gap: var(--space-1); justify-content: space-around; flex: 1; }
@@ -56,15 +58,17 @@
     /* Перекрываем базовое width:100% — иначе flex-basis:auto берёт его и
        каждый пункт раздувается на всю ширину, а flex-shrink:0 не даёт сжаться */
     width: auto;
-    flex-direction: column; gap: var(--space-1);
+    flex-direction: column; gap: 2px;
     padding: var(--space-2) 4px;
-    font-size: var(--fs-xs);
+    font-size: 10px;
     border-radius: var(--radius-md);
     min-width: 52px;
     justify-content: center;
+    padding-left: 4px !important;
   }
+  .sb-item.active::before { display: none; }
   .sb-item .sb-ico { font-size: 17px; width: auto; }
-  #content { margin-left: 0; padding: var(--space-4) 12px 84px; }
+  #content { margin-left: 0; padding: var(--space-4) var(--space-3) 88px; }
 }
 
 /* Стат-карточки дашборда (jarvis.html 549–550) */
