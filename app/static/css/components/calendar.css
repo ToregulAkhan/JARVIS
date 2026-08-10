@@ -1,0 +1,28 @@
+/* Полноразмерный экран P&L-календаря + Economic Calendar (таймлайн). */
+/* Полноразмерный экран P&L-календаря */
+.cal-full .cal-grid { gap: var(--space-2); }
+.cal-full .cal-cell { min-height: 58px; }
+
+/* Economic Calendar — таймлайн */
+.timeline { position: relative; padding-left: 20px; }
+.timeline::before { content: ""; position: absolute; left: 6px; top: 5px; bottom: 5px; width: 2px; background: linear-gradient(180deg, var(--accent), transparent); border-radius: 1px; }
+.tl-item { position: relative; padding: 0 0 var(--space-4) var(--space-2); }
+.tl-item:last-child { padding-bottom: 0; }
+.tl-item::before {
+  content: ""; position: absolute; left: -15px; top: 4px;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent-2); border: 2px solid var(--bg);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .35);
+}
+.tl-item .tl-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.tl-item .tl-time { font-size: var(--fs-xs); font-weight: 800; color: var(--accent-2); font-variant-numeric: tabular-nums; min-width: 35px; }
+.tl-item .tl-currency { font-size: var(--fs-2xs); font-weight: 700; color: var(--muted); text-transform: uppercase; }
+.tl-item .tl-event { font-size: var(--fs-xs); font-weight: 600; }
+.tl-item .tl-impact { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); line-height: 1.5; }
+
+.imp-badge { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; padding: 3px var(--space-2); border-radius: var(--radius-pill); border: 1px solid transparent; }
+.imp-badge.high { background: rgba(var(--red-rgb), .15); color: var(--red); border-color: rgba(var(--red-rgb), .3); }
+.imp-badge.medium { background: rgba(var(--amber-rgb), .15); color: var(--amber); border-color: rgba(var(--amber-rgb), .3); }
+
+/* Пустое состояние календаря (таймзона + «событий нет») получает те же
+   отступы/акцент, что и .empty-card из result-cards.css. */

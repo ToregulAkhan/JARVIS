@@ -1,0 +1,18 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+.venv/
+venv/
+logs/
+tmp/
+*.log
+data/screenshots/
+et --hard 9768250
+test_*.json
+test_*.jsonl
+test_*.wav
+test_*.mp3
+_c.js

@@ -1,0 +1,87 @@
+/* Карточка сделки (Trade History) + кнопка удаления + пагинация.
+   Медиа-блок (из jarvis.html 482–490) оставлен ЗДЕСЬ, ДО базовых правил —
+   как в оригинале: gap/tc-pnl/tc-del там были перекрыты базовыми ниже,
+   и перенос в responsive.css (последний в каскаде) изменил бы мобильный вид. */
+@media (max-width: 480px) {
+  .trade-card { flex-direction: column; gap: var(--space-2); }
+  .trade-card .tc-pnl { align-items: flex-start; min-width: 0; text-align: left; }
+  /* Мобильный: корзина не втискивается в угол — уходит в отдельную строку карточки снизу */
+  .tc-del { align-self: flex-start; }
+}
+
+/* Карточка сделки (Trade History) */
+.trade-card {
+  position: relative;
+  display: flex; gap: var(--space-3); align-items: center;
+  background: linear-gradient(165deg, var(--panel) 0%, var(--bg-elevated) 140%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.trade-card:hover { border-color: var(--border-hover); transform: translateY(-1px); }
+.trade-card::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--muted);
+}
+.trade-card.win::before { background: linear-gradient(180deg, var(--green), #2ea043); }
+.trade-card.loss::before { background: linear-gradient(180deg, var(--red), #c9382f); }
+.trade-card.open::before { background: linear-gradient(180deg, var(--amber), #bb8009); }
+.trade-card .tc-main { flex: 1; min-width: 0; }
+.trade-card .tc-head { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.trade-card .tc-dir { font-size: var(--fs-xs); font-weight: 800; letter-spacing: .3px; }
+.trade-card .tc-status { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
+.trade-card .tc-date { font-size: var(--fs-2xs); color: var(--text-tertiary); margin-left: auto; font-variant-numeric: tabular-nums; }
+.trade-card .tc-kv { display: flex; gap: var(--space-3); margin-top: var(--space-2); flex-wrap: wrap; }
+.trade-card .tc-kv .k { font-size: 10px; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: .4px; }
+.trade-card .tc-kv .v { font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; }
+.trade-card .tc-pnl {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: center;
+  min-width: 67px; text-align: right;
+}
+.trade-card .tc-pnl .p { font-size: var(--fs-md); font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.2px; }
+.trade-card .tc-pnl .p.pos { color: var(--green); }
+.trade-card .tc-pnl .p.neg { color: var(--red); }
+.trade-card .tc-pnl .a { font-size: var(--fs-2xs); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+/* Кнопка удаления сделки — красная «плашка» в правом верхнем углу карточки.
+   Видна В ПОКОЕ, без hover: полупрозрачный красный фон + иконка var(--red)
+   (SVG, stroke=currentColor). 32×26px — комфортный тач-таргет для мобильных,
+   где hover нет. Один класс для всех карточек независимо от статуса. */
+.tc-del {
+  /* Отдельная flex-колонка карточки ПОСЛЕ блока P/L — не absolute поверх него.
+     Зазор от P/L даёт gap карточки (10px), перекрытие невозможно ни при
+     какой длине чисел: flex-элементы в потоке физически не наезжают друг
+     на друга. flex-shrink:0 — кнопка не сжимается на узких экранах. */
+  flex-shrink: 0;
+  align-self: center;
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
+  background: rgba(var(--red-rgb), .12);
+  border: 1px solid rgba(var(--red-rgb), .3);
+  border-radius: var(--radius-sm);
+  color: var(--red);
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, box-shadow .15s, transform .15s;
+}
+.tc-del svg { display: block; }
+.tc-del:hover,
+.tc-del:focus-visible {
+  background: rgba(var(--red-rgb), .25);
+  border-color: rgba(var(--red-rgb), .55);
+  box-shadow: 0 2px 8px rgba(var(--red-rgb), .35);
+  transform: scale(1.05);
+  outline: none;
+}
+.tc-del:active { transform: scale(.96); }
+
+/* Пагинация */
+.pager {
+  display: flex; align-items: center; justify-content: center; gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+.pager .page-info { font-size: var(--fs-xs); color: var(--muted); }
+.pager .page-info b { color: var(--text); font-variant-numeric: tabular-nums; }

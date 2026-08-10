@@ -1,0 +1,99 @@
+/* Главное меню: крупные тайлы + подменю + состояния результата (.error/.menu-ok). */
+/* Главное меню: крупные тайлы с цветной иконкой + заголовок + подзаголовок.
+   Подменю (сетки с .menu-grid--compact) используют те же карточки компактнее. */
+.menu-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.menu-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  min-height: 58px;
+  background: linear-gradient(165deg, var(--panel) 0%, var(--bg-elevated) 140%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: border-color .15s var(--ease), background .15s var(--ease), transform .12s var(--ease), box-shadow .15s var(--ease);
+}
+.menu-card:hover { border-color: rgba(var(--accent-rgb), .5); background: var(--panel-hover); transform: translateY(-1px); box-shadow: var(--shadow-md); }
+.menu-card:active { transform: scale(.985); }
+.mc-icon {
+  flex-shrink: 0;
+  width: 34px; height: 34px;
+  border-radius: var(--radius-md);
+  display: flex; align-items: center; justify-content: center;
+  font-size: var(--fs-base); line-height: 1;
+  background: rgba(var(--accent-rgb), .12);
+  border: 1px solid rgba(var(--accent-rgb), .25);
+}
+.mc-icon.gold   { background: rgba(var(--accent-rgb), .12); border-color: rgba(var(--accent-rgb), .28); }
+.mc-icon.green  { background: rgba(var(--green-rgb), .12);  border-color: rgba(var(--green-rgb), .28); }
+.mc-icon.blue   { background: rgba(var(--blue-rgb), .12); border-color: rgba(var(--blue-rgb), .28); }
+.mc-icon.red    { background: rgba(var(--red-rgb), .12);  border-color: rgba(var(--red-rgb), .28); }
+.mc-icon.purple { background: rgba(var(--purple-rgb), .12); border-color: rgba(var(--purple-rgb), .28); }
+.mc-icon.muted { background: rgba(139, 148, 158, .12); border-color: rgba(139, 148, 158, .28); }
+.mc-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mc-title { font-size: var(--fs-xs); font-weight: 700; line-height: 1.25; }
+.mc-sub { font-size: var(--fs-2xs); color: var(--muted); line-height: 1.3; }
+/* Компактные подменю (24h/5d/15d/30d, Пополнить/Снять, действия Trades) */
+.menu-grid--compact { gap: var(--space-2); }
+.menu-grid--compact .menu-card { min-height: 44px; padding: var(--space-2) var(--space-3); gap: var(--space-2); }
+.menu-grid--compact .mc-icon { width: 26px; height: 26px; font-size: var(--fs-xs); border-radius: var(--radius-sm); }
+.menu-grid--compact .mc-sub { display: none; }
+
+.menu-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  padding: var(--space-3) var(--space-3);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-3);
+}
+
+.menu-trade-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--fs-xs);
+  font-family: inherit;
+  cursor: pointer;
+  margin-bottom: var(--space-2);
+  transition: border-color .15s, background .15s;
+}
+.menu-trade-btn:hover { border-color: var(--accent); background: var(--panel-hover); }
+
+.error {
+  background: rgba(var(--red-rgb), .1);
+  border: 1px solid rgba(var(--red-rgb), .4);
+  color: var(--red);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-3);
+  margin-bottom: var(--space-3);
+  font-size: var(--fs-xs);
+}
+.menu-ok {
+  background: rgba(var(--green-rgb), .1);
+  border: 1px solid rgba(var(--green-rgb), .4);
+  color: var(--green);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-3);
+  margin-bottom: var(--space-3);
+  font-size: var(--fs-xs);
+}

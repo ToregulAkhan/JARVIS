@@ -1,0 +1,64 @@
+/* Базовые стили: сброс, типографика body, общие элементы (table, kbd, spin, num/pos/neg). */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+html { color-scheme: dark; }
+body {
+  background:
+    radial-gradient(1100px 480px at 14% -8%, rgba(var(--accent-rgb), .07), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-size: var(--fs-base);
+  line-height: 1.5;
+}
+
+::selection { background: rgba(var(--accent-rgb), .35); color: #fff; }
+
+/* Тематический скроллбар на всю страницу */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: var(--radius-sm); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-hover); background-clip: padding-box; }
+
+audio { width: 100%; margin-top: var(--space-2); }
+/* Скрываем нативный audio-плеер — воспроизведение управляется через PTT-круг */
+audio:not([id]) { display: none; }
+
+table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+th, td { text-align: left; padding: var(--space-2) var(--space-2); border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 600; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .6px; }
+tr:last-child td { border-bottom: none; }
+tbody tr { transition: background var(--dur-fast) var(--ease); }
+tbody tr:hover { background: rgba(255, 255, 255, .025); }
+.num { text-align: right; font-variant-numeric: tabular-nums; font-family: "SF Mono", ui-monospace, "Cascadia Code", Consolas, monospace; }
+.pos { color: var(--green); } .neg { color: var(--red); }
+
+ul.dots { margin: 0; padding-left: var(--space-4); }
+ul.dots li { margin-bottom: var(--space-1); }
+.muted { color: var(--muted); }
+
+.spin {
+  display: inline-block;
+  width: 13px; height: 13px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: rot .8s linear infinite;
+  vertical-align: -2px;
+  margin-right: var(--space-1);
+}
+@keyframes rot { to { transform: rotate(360deg); } }
+
+kbd {
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-bottom-width: 2px; border-radius: var(--radius-sm);
+  padding: 1px var(--space-1); font-size: var(--fs-2xs);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), .55);
+  outline-offset: 2px;
+}

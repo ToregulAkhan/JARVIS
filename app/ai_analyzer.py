@@ -1,0 +1,1391 @@
+"""
+AI news analysis via OpenRouter — asset-aware.
+
+Two entry points:
+- analyze_news(title, asset)            -> per-headline signal extraction (unchanged behavior)
+- synthesize_asset_report(asset, ...)   -> combines several already-analyzed
+                                            headlines + technicals into ONE
+                                            professional-analyst report
+
+Both share the same low-level retry/backoff call (`_call_completion`) so the
+retry policy, error handling, and logging live in exactly one place.
+
+Return conventions (unchanged):
+- list[dict] / dict — successful response
+- None — API/network failure (caller must NOT mark news as processed)
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+from pydantic import ValidationError
+
+from openai import OpenAI
+
+from app.assets import get_asset, normalize_ticker
+from app.ai_schemas import AssetReport, ChartAnalysis, NewsSignalList, PatternSignature, PeriodReport
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+client = OpenAI(
+    api_key=settings.OPENROUTER_API_KEY or "missing",
+    base_url="https://openrouter.ai/api/v1",
+    timeout=settings.OPENROUTER_TIMEOUT_SECONDS,
+)
+
+_RETRYABLE_MARKERS = ("429", "500", "502", "503", "504", "timeout", "timed out")
+_MODEL_NOT_FOUND_MARKERS = (
+    "model not found",
+    "no longer available",
+    "does not exist",
+    "invalid model",
+    "no endpoints found",
+)
+# Default model lists used when a task's own setting is empty (and for the
+# "openrouter/free" safeguard below). The canonical values live in
+# app.config.Settings.DEFAULT_OPENROUTER_{TEXT,VISION}_MODEL — these lists are
+# just the parsed form of those comma-separated strings.
+_DEFAULT_TEXT_MODELS = [
+    m.strip() for m in settings.DEFAULT_OPENROUTER_TEXT_MODEL.split(",") if m.strip()
+]
+_DEFAULT_VISION_MODELS = [
+    m.strip() for m in settings.DEFAULT_OPENROUTER_VISION_MODEL.split(",") if m.strip()
+]
+_DEFAULT_CLASSIFY_MODELS = [
+    m.strip() for m in settings.DEFAULT_OPENROUTER_CLASSIFY_MODEL.split(",") if m.strip()
+]
+
+_DAILY_QUOTA_MARKERS = ("free-models-per-day", "daily quota", "per-day")
+
+# Per-request timeout (seconds) used for the one retry after an "Empty model
+# response". Thinking models (DeepSeek V4 Pro) can burn the whole max_tokens
+# budget on reasoning and return an empty answer; retrying with the default
+# timeout would risk waiting another ~30s for the same failure. A short cap
+# makes the retry a cheap hail-mary before falling through to the next model.
+_EMPTY_RESPONSE_RETRY_TIMEOUT = 15
+
+
+class ModelTask(str, Enum):
+    """Task family that selects which OpenRouter model list to use.
+
+    TEXT     -> settings.OPENROUTER_TEXT_MODEL     (news, synthesis, pattern/ranking)
+    VISION   -> settings.OPENROUTER_VISION_MODEL   (chart-screenshot analysis)
+    CLASSIFY -> settings.OPENROUTER_CLASSIFY_MODEL (per-news relevance/severity/translation)
+    """
+
+    TEXT = "text"
+    VISION = "vision"
+    CLASSIFY = "classify"
+
+
+def _get_model_candidates(task: ModelTask = ModelTask.TEXT) -> list[str]:
+    """Resolve the OpenRouter candidate list for a task family.
+
+    The list comes from settings.OPENROUTER_TEXT_MODEL / VISION_MODEL /
+    CLASSIFY_MODEL (which app.config already resolves with defaults and the
+    legacy OPENROUTER_MODEL fallback). Only the source of the list changes
+    here — the retry/fallback logic in _call_completion stays untouched.
+    """
+    if task == ModelTask.VISION:
+        raw = settings.OPENROUTER_VISION_MODEL
+        default_models = _DEFAULT_VISION_MODELS
+    elif task == ModelTask.CLASSIFY:
+        raw = settings.OPENROUTER_CLASSIFY_MODEL
+        default_models = _DEFAULT_CLASSIFY_MODELS
+    else:
+        raw = settings.OPENROUTER_TEXT_MODEL
+        default_models = _DEFAULT_TEXT_MODELS
+
+    configured = [m.strip() for m in (raw or "").split(",") if m.strip()]
+
+    # Safeguard: if only "openrouter/free" is configured, replace it with the
+    # default fallback list for this task. This prevents silent defeat of
+    # fallback since openrouter/free is a meta-router that randomly picks from
+    # a shared free pool, making it impossible to distinguish in logs.
+    if len(configured) == 1 and configured[0] == "openrouter/free":
+        var_names = {
+            ModelTask.TEXT: "OPENROUTER_TEXT_MODEL",
+            ModelTask.VISION: "OPENROUTER_VISION_MODEL",
+            ModelTask.CLASSIFY: "OPENROUTER_CLASSIFY_MODEL",
+        }
+        logger.warning(
+            f"{var_names[task]} is set to 'openrouter/free' alone, which hides real fallback. "
+            f"Substituting with explicit model list: {default_models}"
+        )
+        return default_models.copy()
+
+    if configured:
+        return configured
+    return default_models.copy()
+
+
+def _is_daily_quota_error(error: Exception) -> bool:
+    """Return True only for permanent OpenRouter daily free-model quota exhaustion."""
+    text = str(error).lower()
+    return any(marker in text for marker in _DAILY_QUOTA_MARKERS)
+
+
+def _is_model_not_found_error(error: Exception) -> bool:
+    """Return True for permanent model-not-found / removed model errors."""
+    text = str(error).lower()
+    return any(marker in text for marker in _MODEL_NOT_FOUND_MARKERS)
+
+
+def _is_retryable(error: Exception) -> bool:
+    text = str(error).lower()
+    return any(marker in text for marker in _RETRYABLE_MARKERS)
+
+
+def ai_unavailable_message() -> str | None:
+    """
+    Return a user-facing explanation when AI is unavailable.
+    
+    Checks if OpenRouter's daily free-model quota is exhausted.
+    Returns a specific message if so, otherwise None.
+    """
+    if not settings.OPENROUTER_API_KEY:
+        return None
+    return (
+        "⚠️ <i>OpenRouter daily free-model quota is exhausted right now. "
+        "AI analysis will resume after the daily reset.</i>"
+    )
+
+
+# NOTE: max_tokens is required here — do not remove, see history of 402 errors
+def _call_completion(
+    system_prompt: str,
+    user_content: str,
+    *,
+    label: str,
+    max_tokens: int | None = None,
+    task: ModelTask = ModelTask.TEXT,
+    disable_thinking: bool = False,
+) -> str | None:
+    """Single point of contact with the OpenRouter completion endpoint."""
+    if not settings.OPENROUTER_API_KEY:
+        logger.error("OPENROUTER_API_KEY is missing")
+        return None
+
+    last_error: Exception | None = None
+    models = _get_model_candidates(task)
+
+    for model_index, model_name in enumerate(models):
+        # Log before each attempt
+        logger.info(f"Attempting model: {model_name} for {label}")
+
+        # Set once a model returns an empty response: the next attempt for the
+        # same model runs with a short timeout so we fail fast instead of
+        # waiting out the full request timeout again.
+        empty_retried = False
+        for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
+            try:
+                kwargs: dict[str, Any] = {
+                    "model": model_name,
+                    "temperature": 0.2,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_content},
+                    ],
+                }
+                if max_tokens is not None:
+                    kwargs["max_tokens"] = max_tokens
+                # Disable chain-of-thought for cheap high-volume tasks (per-news
+                # classification). Only DeepSeek models support
+                # reasoning={"effort": "none"} to fully turn thinking off; other
+                # providers (e.g. Gemini) reject or ignore it, so leave them alone.
+                # Sent via extra_body because `reasoning` is an OpenRouter
+                # extension that the vanilla openai SDK rejects as a kwarg.
+                if disable_thinking and model_name.startswith("deepseek/"):
+                    kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
+                if empty_retried:
+                    kwargs["timeout"] = _EMPTY_RESPONSE_RETRY_TIMEOUT
+                response = client.chat.completions.create(**kwargs)
+
+                content = response.choices[0].message.content
+                if not content:
+                    raise ValueError("Empty model response")
+
+                text = content.strip().replace("```json", "").replace("```", "").strip()
+                logger.info(f"AI request succeeded using model {model_name} for {label}")
+                return text
+
+            except Exception as e:
+                last_error = e
+
+                # Empty content on a thinking model usually means the reasoning
+                # consumed the whole max_tokens budget, leaving no tokens for
+                # the answer. Retry the same model once with a short timeout,
+                # then fall through to the next model.
+                if str(e) == "Empty model response" and not empty_retried:
+                    empty_retried = True
+                    logger.warning(
+                        f"Empty model response from {model_name} for {label} - "
+                        f"retrying once with a {_EMPTY_RESPONSE_RETRY_TIMEOUT}s timeout"
+                    )
+                    time.sleep(1)
+                    continue
+
+                # Fast-fail for OpenRouter daily free-model quota exhaustion (no retries)
+                if _is_daily_quota_error(e):
+                    logger.warning(
+                        f"Model {model_name} hit daily free-model quota, "
+                        f"skipping retries and falling back for {label}"
+                    )
+                    if model_index < len(models) - 1:
+                        next_model = models[model_index + 1]
+                        logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
+                        break
+                    logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                    return None
+
+                # Fast-fail for model not found / removed model errors (no retries)
+                if _is_model_not_found_error(e):
+                    logger.warning(
+                        f"Model {model_name} not found or no longer available for {label}, "
+                        f"skipping retries and falling back"
+                    )
+                    if model_index < len(models) - 1:
+                        next_model = models[model_index + 1]
+                        logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
+                        break
+                    logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                    return None
+
+                # Transient errors - retry with exponential backoff
+                if attempt < settings.OPENROUTER_MAX_RETRIES and _is_retryable(e):
+                    wait = min(2 ** (attempt - 1), 8)
+                    logger.warning(
+                        f"Transient AI error ({attempt}/{settings.OPENROUTER_MAX_RETRIES}) "
+                        f"for {label} via {model_name}: {e}. Retry in {wait}s."
+                    )
+                    time.sleep(wait)
+                    continue
+
+                # Non-retryable error - move to next model
+                logger.warning(f"AI failed for {label} via {model_name}: {e}")
+                if model_index < len(models) - 1:
+                    next_model = models[model_index + 1]
+                    logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
+                    break
+                logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                return None
+
+    # All models exhausted (safety fallback - should not normally reach here)
+    logger.error(
+        f"All {len(models)} model(s) exhausted for {label}. Last error: {last_error}"
+    )
+    return None
+
+
+def _looks_russian(value: str | None) -> bool:
+    """Cheap check that a headline is actually in Russian.
+
+    The classify prompt asks for a natural-Russian translation, but the fast
+    flash model sometimes echoes the English input verbatim. This regex only
+    requires at least one Cyrillic character (English terms like CPI/FED stay
+    as-is in a valid translation), so it flags exactly the "echoed, not
+    translated" case without any AI call.
+    """
+    if not value:
+        return False
+    return bool(re.search(r"[А-Яа-яЁё]", str(value)))
+
+
+def _looks_like_english_text(value: str | None) -> bool:
+    if not value:
+        return False
+    text = str(value).strip()
+    if not text:
+        return False
+    has_latin = bool(re.search(r"[A-Za-z]", text))
+    has_cyrillic = bool(re.search(r"[А-Яа-яЁё]", text))
+    if not has_latin:
+        return False
+    if has_cyrillic:
+        return False
+    return True
+
+
+def _contains_english_explanatory_text(payload: Any) -> bool:
+    if isinstance(payload, dict):
+        if _looks_like_english_text(payload.get("reasoning")):
+            return True
+        if _looks_like_english_text(payload.get("recommendation")):
+            return True
+        if _looks_like_english_text(payload.get("news_summary")):
+            return True
+        if isinstance(payload.get("assets"), list):
+            return any(_contains_english_explanatory_text(item) for item in payload["assets"])
+        return False
+
+    if isinstance(payload, list):
+        return any(_contains_english_explanatory_text(item) for item in payload)
+
+    return False
+
+
+def _build_russian_regeneration_prompt(asset: str, payload: Any) -> str:
+    ticker = normalize_ticker(asset)
+    return (
+        f"You are correcting a previous AI response for {ticker}. "
+        "Rewrite only the explanatory text values in fluent Russian while preserving "
+        "the exact JSON shape, field names, ticker symbols, technical indicator names, "
+        "and English keyword values such as UP, DOWN, NEUTRAL, BUY, SELL, HOLD, HIGH, MEDIUM, LOW. "
+        "Do not translate the JSON keys or ticker symbols. Return only valid JSON.\n\n"
+        f"Previous payload:\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+
+
+def _ensure_russian_explanations(asset: str, payload: Any, *, label: str) -> Any:
+    if not _contains_english_explanatory_text(payload):
+        return payload
+
+    regenerated_text = _call_completion(
+        _build_russian_regeneration_prompt(asset, payload),
+        json.dumps(payload, ensure_ascii=False),
+        label=f"russian-regeneration / {label}",
+        max_tokens=2000,
+        disable_thinking=True,
+    )
+    if regenerated_text is None:
+        return payload
+
+    try:
+        regenerated = json.loads(regenerated_text)
+    except json.JSONDecodeError:
+        logger.warning(f"Regeneration response was not valid JSON for {label}")
+        return payload
+
+    if _contains_english_explanatory_text(regenerated):
+        logger.warning(f"Regenerated response still contained English explanation text for {label}")
+        return payload
+
+    return regenerated
+
+
+def _build_russian_text_fields_regeneration_prompt(fields: list[str], payload: Any) -> str:
+    field_list = ", ".join(fields)
+    return (
+        "You are correcting a previous AI response. Rewrite only the specified text fields in fluent Russian "
+        "while preserving the exact JSON shape, field names, ticker symbols, and English keyword values such as UP, DOWN, NEUTRAL, BUY, SELL, HOLD, HIGH, MEDIUM, LOW. "
+        "Do not translate JSON keys or ticker symbols. Return only valid JSON.\n\n"
+        f"Fields to rewrite: {field_list}\n"
+        f"Previous payload:\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+
+
+def _ensure_russian_text_fields(payload: Any, fields: list[str], *, label: str) -> Any:
+    if not isinstance(payload, dict):
+        return payload
+
+    if not any(_looks_like_english_text(payload.get(field)) for field in fields):
+        return payload
+
+    regenerated_text = _call_completion(
+        _build_russian_text_fields_regeneration_prompt(fields, payload),
+        json.dumps(payload, ensure_ascii=False),
+        label=f"russian-regeneration / {label}",
+        max_tokens=500,
+    )
+    if regenerated_text is None:
+        return payload
+
+    try:
+        regenerated = json.loads(regenerated_text)
+    except json.JSONDecodeError:
+        logger.warning(f"Regeneration response was not valid JSON for {label}")
+        return payload
+
+    if not isinstance(regenerated, dict):
+        logger.warning(f"Regenerated response was not a dict for {label}: {regenerated!r}")
+        return payload
+
+    return regenerated
+
+
+def _translate_text_to_russian_if_english(text: str, *, label: str) -> str:
+    if not _looks_like_english_text(text):
+        return text
+
+    prompt = (
+        "You are translating a short trading market summary or explanation into fluent Russian. "
+        "Preserve numeric values, ticker symbols, and standard English trading keywords such as UP, DOWN, NEUTRAL, BUY, SELL, HOLD, HIGH, MEDIUM, LOW. "
+        "Return only the translated text, with no markdown, no extra explanation."
+    )
+    response = _call_completion(prompt, text, label=label, max_tokens=300)
+    if response is None:
+        return text
+    return response.strip()
+
+
+# ---------------------------------------------------------------------------
+# Per-headline signal extraction (unchanged behavior)
+# ---------------------------------------------------------------------------
+
+
+def _build_system_prompt(asset: str) -> str:
+    ticker = normalize_ticker(asset)
+    cfg = get_asset(ticker)
+    display = cfg["name"] if cfg else ticker
+
+    return f"""You are a professional financial analyst.
+
+Analyze the news headline.
+
+Find impact ONLY on {display} ({ticker}).
+
+If the news does NOT affect {ticker}, return:
+
+{{
+  "assets": []
+}}
+
+If it does affect {ticker}, return:
+
+{{
+  "assets":[
+    {{
+      "ticker":"{ticker}",
+      "direction":"UP",
+      "confidence":80,
+      "reasoning":"Краткое объяснение на русском языке."
+    }}
+  ]
+}}
+
+direction must be one of: UP, DOWN, NEUTRAL.
+confidence is 0-100.
+
+Important:
+- Always write the explanation text in fluent Russian.
+- Keep all JSON field names, ticker symbols, and English keyword values exactly as shown above.
+- Do not translate ticker symbols, technical indicators, or JSON keys.
+- If the response would otherwise be in English, regenerate it in Russian before returning.
+
+Return ONLY JSON.
+No ```json and no other text."""
+
+
+def analyze_news(title: str, asset: str) -> list[dict] | None:
+    """
+    Analyze a single headline for one asset.
+
+    Success -> list of asset dicts (possibly empty).
+    Failure -> None (caller must NOT mark news as processed).
+    """
+    ticker = normalize_ticker(asset)
+    if not get_asset(ticker):
+        logger.error(f"Unknown asset for AI analysis: {asset}")
+        return []
+
+    if not settings.OPENROUTER_API_KEY:
+        logger.error("OPENROUTER_API_KEY is missing")
+        return None
+
+    system_prompt = _build_system_prompt(ticker)
+    text = _call_completion(system_prompt, title, label=f"'{title}' / {ticker}", max_tokens=500)
+
+    if text is None:
+        return None
+
+    try:
+        raw_data = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from AI for '{title}' / {ticker}: {e}")
+        return []
+
+    try:
+        data = NewsSignalList.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"AI response validation failed for '{title}' / {ticker}: {e}")
+        return []
+
+    data = _ensure_russian_explanations(
+        ticker, data.model_dump(), label=f"'{title}' / {ticker}"
+    )
+
+    assets = data.get("assets", [])
+    if not isinstance(assets, list):
+        logger.warning(f"AI returned non-list assets for '{title}' / {ticker}: {assets!r}")
+        return []
+
+    logger.info(f"[PARSED {ticker}] {title!r} -> {len(assets)} signal(s)")
+    return assets
+
+
+# ---------------------------------------------------------------------------
+# Whole-picture synthesis — combines several already-analyzed headlines
+# (+ optional technicals) into one cohesive analyst report
+# ---------------------------------------------------------------------------
+
+
+def _build_synthesis_prompt(asset: str) -> str:
+    ticker = normalize_ticker(asset)
+    cfg = get_asset(ticker)
+    display = cfg["name"] if cfg else ticker
+
+    return f"""You are a professional financial analyst preparing a single market
+report for {display} ({ticker}).
+
+You will receive JSON with:
+- "news_items": a list of news headlines that have ALREADY been individually
+  analyzed, each with its own AI-assessed direction, confidence, and short
+  reasoning.
+- "technical": an optional technical snapshot (last price, % change, daily
+  RSI, SMA20/SMA50, trend).
+
+Write ONE cohesive report that synthesizes ALL of this into the voice of a
+professional analyst. Do not just restate each news item one by one —
+weigh them together, note where they agree or conflict, and factor in the
+technical picture if present.
+
+Return ONLY JSON, no ```json fences, no other text, in exactly this shape:
+
+{{
+  "direction": "UP" | "DOWN" | "NEUTRAL",
+  "confidence": 0-100,
+  "news_summary": ["bullet point 1", "bullet point 2", "..."],
+  "reasoning": "2-5 sentence professional synthesis combining the news and technicals",
+  "recommendation": "BUY" | "SELL" | "HOLD",
+  "risk_level": "LOW" | "MEDIUM" | "HIGH"
+}}
+
+Rules:
+- All explanatory text inside the JSON values must be written in fluent Russian.
+- Keep all JSON field names, ticker symbols, technical indicator names, and English keyword values exactly as shown above.
+- Do not translate ticker symbols, technical indicators, or JSON keys.
+- If the response would otherwise be in English, regenerate it in Russian before returning.
+- news_summary must contain between 3 and 8 bullet points — only the most
+  market-relevant items, written concisely in your own words, not copied
+  headlines.
+- direction, confidence and recommendation must be internally consistent
+  with each other and with the overall weight of evidence.
+- risk_level should reflect signal agreement/disagreement and market
+  conditions, not direction alone (e.g. sharply conflicting signals or an
+  overbought/oversold RSI should push risk toward MEDIUM/HIGH)."""
+
+
+def synthesize_asset_report(
+    asset: str,
+    news_items: list[dict],
+    technical: dict | None,
+) -> dict | None:
+    """
+    One additional AI call that turns several already-analyzed headlines
+    (+ optional technical snapshot) into a single structured report.
+
+    `news_items`: [{"title": ..., "direction": ..., "confidence": ..., "reasoning": ...}, ...]
+
+    Success -> dict matching the schema in _build_synthesis_prompt.
+    Failure -> None (caller should fall back to a non-AI aggregation so the
+    user still gets a report).
+    """
+    ticker = normalize_ticker(asset)
+    system_prompt = _build_synthesis_prompt(ticker)
+
+    payload = {
+        "asset": ticker,
+        "news_items": news_items,
+        "technical": technical or {},
+    }
+    user_content = json.dumps(
+        payload,
+        ensure_ascii=False,
+        default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
+    )
+
+    # Synthesis runs with DeepSeek thinking disabled (same pattern as the cheap
+    # classify calls): a thinking-enabled synth took ~56s, far beyond the
+    # 15-40s end-to-end target. max_tokens=1500 caps the answer so generation
+    # stays fast while still fitting the report schema. (Thinking on with a
+    # small budget was also the original empty-response cause - reasoning ate
+    # the whole max_tokens.)
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label=f"report synthesis / {ticker}",
+        max_tokens=1500,
+        disable_thinking=True,
+    )
+    if text is None:
+        return None
+
+    try:
+        raw_data = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from AI synthesis for {ticker}: {e}")
+        return None
+
+    try:
+        validated = AssetReport.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"AI synthesis validation failed for {ticker}: {e}")
+        return None
+
+    data = _ensure_russian_explanations(ticker, validated.model_dump(), label=f"report synthesis / {ticker}")
+
+    if not isinstance(data, dict):
+        logger.warning(f"AI synthesis returned non-dict for {ticker}: {data!r}")
+        return None
+
+    return data
+
+
+def _build_period_report_prompt(asset: str) -> str:
+    """Build system prompt for period news report synthesis with calendar events."""
+    ticker = normalize_ticker(asset)
+    cfg = get_asset(ticker)
+    display = cfg["name"] if cfg else ticker
+
+    return f"""You are a professional financial analyst preparing a comprehensive
+market report for {display} ({ticker}) covering a specific time period.
+
+You will receive JSON with:
+- "news_items": a list of news headlines that have ALREADY been individually
+  analyzed, each with its own AI-assessed direction, confidence, and short
+  reasoning.
+- "calendar_events": an optional list of confirmed economic calendar events
+  (with actual/forecast/previous values) that occurred during the period.
+- "technical": an optional technical snapshot.
+
+Write ONE cohesive report that synthesizes ALL of this into the voice of a
+professional analyst. Weigh the news together, note where they agree or conflict,
+and factor in the technical picture and confirmed economic data if present.
+
+IMPORTANT: Calendar events are CONFIRMED FACTS (actual values), not interpretations.
+Use them as hard data points. News items are market interpretations. Distinguish
+between these when building your analysis.
+
+Return ONLY JSON, no ```json fences, no other text, in exactly this shape:
+
+{{
+  "main_reasons": ["reason 1", "reason 2", "..."],
+  "positive_factors": ["factor 1", "factor 2", "..."],
+  "negative_factors": ["factor 1", "factor 2", "..."],
+  "general_analysis": "2-5 sentence professional synthesis",
+  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL"
+}}
+
+Rules:
+- All explanatory text must be written in fluent Russian.
+- Keep all JSON field names, ticker symbols, and English keyword values exactly as shown.
+- Do not translate ticker symbols or JSON keys.
+- main_reasons: 3-5 bullet points summarizing the key drivers.
+- positive_factors: list of bullish factors from both news and calendar data.
+- negative_factors: list of bearish factors from both news and calendar data.
+- general_analysis: 2-5 sentences combining all evidence into a coherent narrative.
+- sentiment: overall market sentiment based on the weight of evidence.
+- If calendar_events is empty, base your analysis solely on news_items and technical."""
+
+
+def synthesize_news_period_report(
+    news_items: list[dict],
+    asset: str = "XAUUSD",
+    calendar_events: list[dict] | None = None,
+) -> dict:
+    """
+    Synthesize a period-based news report combining multiple analyzed news items
+    with optional calendar events.
+
+    Parameters
+    ----------
+    news_items : list[dict]
+        List of analyzed news items with keys like title, direction, confidence, reasoning.
+    asset : str
+        Asset ticker (default "XAUUSD").
+    calendar_events : list[dict] | None
+        Optional list of economic calendar events with keys like date, currency, event,
+        importance, forecast, previous, actual.
+
+    Returns
+    -------
+    dict
+        Report with keys: main_reasons, positive_factors, negative_factors,
+        general_analysis, sentiment. Falls back to non-AI aggregation if AI unavailable.
+    """
+    ticker = normalize_ticker(asset)
+    system_prompt = _build_period_report_prompt(ticker)
+
+    payload = {
+        "asset": ticker,
+        "news_items": news_items,
+        "calendar_events": calendar_events or [],
+    }
+    user_content = json.dumps(
+        payload,
+        ensure_ascii=False,
+        default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
+    )
+
+    # Thinking is disabled on synthesis too (see synthesize_asset_report): a
+    # thinking-enabled synth took ~56s, far beyond the 15-40s target. With
+    # thinking off, cap the answer at 1500 tokens so generation stays fast
+    # while still fitting the report JSON.
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label=f"period report synthesis / {ticker}",
+        max_tokens=1500,
+        disable_thinking=True,
+    )
+    if text is None:
+        # Fallback to non-AI aggregation
+        return _aggregate_period_report_fallback(news_items)
+
+    try:
+        raw_data = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
+        return _aggregate_period_report_fallback(news_items)
+
+    if not isinstance(raw_data, dict):
+        logger.warning(f"AI period synthesis returned non-dict for {ticker}: {raw_data!r}")
+        return _aggregate_period_report_fallback(news_items)
+
+    try:
+        validated = PeriodReport.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"AI period report validation failed for {ticker}: {e}")
+        return _aggregate_period_report_fallback(news_items)
+
+    return validated.model_dump()
+
+
+def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
+    """Non-AI fallback for period report synthesis.
+
+    news_items only carries title/translated_title/source/link/severity/published_at
+    (see async_generate_news_period_report) — there is no per-item direction/confidence/
+    reasoning here, that only exists in the separate per-headline analyze_news() pipeline.
+    Without AI we cannot honestly determine bullish/bearish — this fallback just gives
+    a plain, severity-ordered list of what was found, and always reports NEUTRAL sentiment
+    rather than guessing.
+
+    PeriodReport requires 3-5 main_reasons (min_length=3, max_length=5). When only 1-2
+    headlines are in scope we pad with honest meta-statements so the fallback output still
+    passes response_model validation instead of 500ing the endpoint with a schema error.
+    """
+    if not news_items:
+        return {
+            "main_reasons": [
+                "Нет данных для анализа",
+                "За период не найдено значимых новостей по золоту.",
+                "Повторите запрос позже или расширьте период.",
+            ],
+            "positive_factors": [],
+            "negative_factors": [],
+            "general_analysis": "За указанный период не найдено значимых новостей.",
+            "sentiment": "NEUTRAL",
+        }
+
+    severity_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
+    ordered = sorted(
+        news_items,
+        key=lambda n: (severity_order.get(str(n.get("severity") or "HIGH").upper(), 3), n.get("published_at") or ""),
+    )
+
+    reasons = []
+    for item in ordered[:5]:
+        title = item.get("translated_title") or item.get("title", "")
+        if title:
+            reasons.append(title)
+
+    # Pad to the 3-item minimum required by PeriodReport. ordered[:5] already
+    # caps the list at 5, so padding keeps main_reasons within 3..5.
+    _PAD_REASONS = (
+        "Свежих новостей за период немного — сигнал слабый.",
+        "AI-синтез факторов недоступен, приведён базовый список заголовков.",
+        "Оценка влияния на цену без AI-разбора не выполнялась.",
+    )
+    for pad in _PAD_REASONS:
+        if len(reasons) >= 3:
+            break
+        reasons.append(pad)
+
+    critical_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "CRITICAL")
+    high_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "HIGH")
+    medium_count = sum(1 for n in news_items if str(n.get("severity") or "").upper() == "MEDIUM")
+
+    return {
+        "main_reasons": reasons,
+        "positive_factors": [],
+        "negative_factors": [],
+        "general_analysis": (
+            f"AI-синтез временно недоступен, показан базовый список без оценки влияния на курс. "
+            f"Всего новостей за период: {len(news_items)} "
+            f"(критичных: {critical_count}, важных: {high_count}, средних: {medium_count})."
+        ),
+        "sentiment": "NEUTRAL",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Chart screenshot analysis (Trades > Analyze Screenshot)
+# ---------------------------------------------------------------------------
+# Independent from the trade journal / New Trade flow — just reads a chart
+# image and returns a structured technical read (SMC-style: structure,
+# liquidity, order blocks, FVGs) plus an entry idea. The model candidate list
+# comes from settings.OPENROUTER_VISION_MODEL (default: Gemini 3.1 Flash Lite
+# first, then gpt-4o-mini) — only models that accept image input belong there.
+
+_SCREENSHOT_SYSTEM_PROMPT = """You are an expert price-action / Smart Money Concepts (SMC) chart analyst.
+You will be shown a screenshot of a trading chart (TradingView / MetaTrader).
+Analyze it visually and return ONLY a single JSON object, no markdown, no commentary, with this exact shape:
+
+{
+  "trend": "...",
+  "market_structure": "...",
+  "liquidity": "...",
+  "order_blocks": "...",
+  "fair_value_gaps": "...",
+  "entry_idea": "...",
+  "stop_loss": "...",
+  "take_profit": "...",
+  "risk": "..."
+}
+
+Rules:
+- Every value must be a short, concrete string written in fluent Russian (2-3 sentences max, or "не определено" if not visible on the chart).
+- Base every field strictly on what is visible in the screenshot (candles, levels, drawn lines) — never invent price levels you cannot see.
+- stop_loss and take_profit should reference actual visible price levels/zones when possible, otherwise describe them relative to visible structure.
+- risk should be a short qualitative read (e.g. low/medium/high and why), not financial advice disclaimers.
+- Return valid JSON only — nothing before or after it."""
+
+
+def _call_vision_completion(image_b64: str, mime_type: str, *, label: str) -> str | None:
+    """Vision-capable variant of _call_completion: sends one image + prompt."""
+    if not settings.OPENROUTER_API_KEY:
+        logger.error("OPENROUTER_API_KEY is missing")
+        return None
+
+    last_error: Exception | None = None
+
+    models = _get_model_candidates(ModelTask.VISION)
+    for model_index, model_name in enumerate(models):
+        logger.info(f"Attempting vision model: {model_name} for {label}")
+        for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
+            try:
+                response = client.chat.completions.create(
+                    model=model_name,
+                    temperature=0.2,
+                    messages=[
+                        {"role": "system", "content": _SCREENSHOT_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": "Analyze this chart screenshot."},
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:{mime_type};base64,{image_b64}"},
+                                },
+                            ],
+                        },
+                    ],
+                )
+                content = response.choices[0].message.content
+                if not content:
+                    raise ValueError("Empty model response")
+                text = content.strip().replace("```json", "").replace("```", "").strip()
+                logger.info(f"Vision AI request succeeded using model {model_name} for {label}")
+                return text
+            except Exception as e:
+                last_error = e
+                if _is_retryable(e) and attempt < settings.OPENROUTER_MAX_RETRIES:
+                    wait = min(2 ** (attempt - 1), 8)
+                    logger.warning(f"Transient vision AI error for {label} via {model_name}: {e}. Retry in {wait}s.")
+                    time.sleep(wait)
+                    continue
+                logger.warning(f"Vision AI failed for {label} via {model_name}: {e}")
+                break
+
+    logger.error(f"All vision model(s) exhausted for {label}. Last error: {last_error}")
+    return None
+
+
+PATTERN_TAGS = [
+    "impulse_move",
+    "accumulation",
+    "distribution",
+    "liquidity_sweep",
+    "bos",
+    "choch",
+    "false_breakout",
+    "retest",
+    "deep_correction",
+    "trend_reversal",
+    "trend_continuation",
+    "premium_zone",
+    "discount_zone",
+    "range_bound",
+    "breakout_continuation",
+    "slow_recovery",
+    "sharp_drop",
+    "order_block_reaction",
+    "fvg_fill",
+]
+
+
+def _normalize_pattern_tags(raw_tags: list) -> list[str]:
+    if not isinstance(raw_tags, list):
+        return ["other"]
+
+    normalized: list[str] = []
+    for tag in raw_tags:
+        if isinstance(tag, str) and tag in PATTERN_TAGS:
+            normalized.append(tag)
+        elif isinstance(tag, str) and tag != "other":
+            logger.warning(f"Dropped unknown market history tag: {tag}")
+
+    if not normalized:
+        return ["other"]
+    return normalized
+
+
+def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
+    """Extract market logic tags and a short Russian summary from chart analysis or free text.
+
+    The caller may pass either:
+    - a dict from analyze_chart_screenshot(),
+    - a free-form text string,
+    - or a mixed payload dict containing both screenshot_analysis and user_text.
+    """
+    if isinstance(analysis_or_text, str):
+        payload = {"user_text": analysis_or_text}
+    else:
+        payload = analysis_or_text
+
+    system_prompt = (
+        "You are an AI that extracts the underlying market logic from a chart analysis and/or a trader's text. "
+        "Focus on the price movement logic and market structure, not on visual chart decorations or exact price levels. "
+        "Use ONLY the following tags, and never invent additional tags. If none of them fit, return [\"other\"].\n\n"
+        f"Allowed tags: {', '.join(PATTERN_TAGS)}\n\n"
+        "Return only valid JSON with exactly these fields:\n"
+        "{\n"
+        "  \"tags\": [ ... ],\n"
+        "  \"summary\": \"...\"\n"
+        " }\n"
+        "The summary must be written in fluent Russian. No extra fields, no markdown, no explanation."
+    )
+    user_content = json.dumps(payload, ensure_ascii=False)
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label="market_history pattern signature",
+        max_tokens=500,
+        disable_thinking=True,
+    )
+    if text is None:
+        return None
+
+    try:
+        raw_data = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from pattern signature AI: {e}")
+        return None
+
+    if not isinstance(raw_data, dict):
+        logger.warning(f"Pattern signature AI returned non-dict: {raw_data!r}")
+        return None
+
+    raw_data = _ensure_russian_text_fields(raw_data, ["summary"], label="market_history pattern signature")
+
+    tags = raw_data.get("tags")
+    summary = raw_data.get("summary")
+    if isinstance(summary, str):
+        summary = _translate_text_to_russian_if_english(summary, label="market_history summary translation")
+    if not isinstance(summary, str):
+        logger.warning("Pattern signature AI returned invalid summary")
+        return None
+
+    validated_tags = _normalize_pattern_tags(tags) if isinstance(tags, list) else ["other"]
+    result = {"tags": validated_tags, "summary": summary.strip()}
+
+    try:
+        validated = PatternSignature.model_validate(result)
+    except ValidationError as e:
+        logger.error(f"Pattern signature validation failed: {e}")
+        return None
+
+    return validated.model_dump()
+
+
+def rank_similar_market_situations(
+    query_summary: str,
+    query_tags: list[str],
+    candidates: list[dict],
+) -> list[dict] | None:
+    """Rank similar market situations by logic and return up to 5 results.
+
+    Note: the caller should pre-filter candidates to at most ~20 items before
+    calling this function, to keep the prompt size reasonable.
+    """
+    system_prompt = (
+        "You are a trader's memory assistant. You are given the current market situation "
+        "and a list of past candidate situations. Your task is to rank the truly similar "
+        "market movements by logic, not by wording or surface similarity. "
+        "Return at most 5 candidates, sorted from most to least similar. If none are genuinely similar, return an empty list. "
+        "Do not invent similarity. Only choose candidates that are really relevant. "
+        "Return strictly JSON: an array of objects with fields {\n"
+        "  \"id\": int,\n"
+        "  \"similarity_reason\": \"...\"\n"
+        "}. The similarity_reason must be written in fluent Russian. No additional fields, no markdown."
+    )
+    user_payload = {
+        "query_summary": query_summary,
+        "query_tags": query_tags,
+        "candidates": candidates,
+    }
+    user_content = json.dumps(user_payload, ensure_ascii=False)
+
+    text = _call_completion(
+        system_prompt,
+        user_content,
+        label="market_history rank candidates",
+        # 800 токенов не хватает, когда в candidates 20 сделок + сигналов:
+        # DeepSeek возвращает "Empty model response" (thinking не успевает),
+        # а fallback gpt-4o-mini обрубает JSON на середине ("unterminated string").
+        # 1500 — запас для полного JSON-массива с 5-ю результатами и reasons.
+        max_tokens=1500,
+        disable_thinking=True,
+    )
+    if text is None:
+        return None
+
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from similarity ranking AI: {e}")
+        return None
+
+    if not isinstance(result, list):
+        logger.warning(f"Similarity ranking AI returned non-list: {result!r}")
+        return None
+
+    result = [
+        _ensure_russian_text_fields(item, ["similarity_reason"], label="market_history rank candidates")
+        if isinstance(item, dict)
+        else item
+        for item in result
+    ]
+
+    parsed_results: list[dict] = []
+    for item in result:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id")
+        similarity_reason = item.get("similarity_reason")
+        if isinstance(similarity_reason, str):
+            similarity_reason = _translate_text_to_russian_if_english(
+                similarity_reason,
+                label="market_history similarity_reason translation",
+            )
+        if not isinstance(item_id, int) or not isinstance(similarity_reason, str):
+            continue
+        parsed_results.append({"id": item_id, "similarity_reason": similarity_reason.strip()})
+
+    return parsed_results
+
+
+def analyze_chart_screenshot(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict | None:
+    """Analyze a chart screenshot and return a structured SMC-style read.
+
+    Returns a dict with keys: trend, market_structure, liquidity,
+    order_blocks, fair_value_gaps, entry_idea, stop_loss, take_profit, risk.
+    Returns None on any AI/network failure.
+    """
+    import base64
+
+    image_b64 = base64.b64encode(image_bytes).decode("ascii")
+    text = _call_vision_completion(image_b64, mime_type, label="chart screenshot analysis")
+    if text is None:
+        return None
+
+    try:
+        raw_data = json.loads(text)
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON from vision AI for screenshot analysis: {e}")
+        return None
+
+    if not isinstance(raw_data, dict):
+        logger.warning(f"Vision AI returned non-dict for screenshot analysis: {raw_data!r}")
+        return None
+
+    try:
+        validated = ChartAnalysis.model_validate(raw_data)
+    except ValidationError as e:
+        logger.error(f"Screenshot analysis validation failed: {e}")
+        return None
+
+    return validated.model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Gold news classification (relevance + severity + translation)
+# ---------------------------------------------------------------------------
+# This function was originally in telegram_handlers.py but was moved here
+# to avoid circular imports (async_helpers needs it, telegram_handlers imports async_helpers).
+
+_GOLD_NEWS_ENGLISH_KEYWORDS = [
+    "Fed", "FOMC", "Federal Reserve", "Powell",
+    "CPI", "inflation", "NFP", "non-farm payrolls",
+    "ECB", "BOJ", "BOE", "SNB", "central bank",
+    "USD", "EUR", "GBP", "JPY", "CHF",
+    "gold", "XAUUSD", "bullion", "precious metals",
+    "rate decision", "interest rate", "monetary policy",
+    "Treasury", "bond yield", "10-year",
+    "GDP", "recession", "economic slowdown",
+    "safe haven", "geopolitical", "war", "conflict",
+    "sanctions", "trade war", "tariff",
+]
+
+_GOLD_NEWS_SOURCE_COUNTRY = {
+    "reuters": "🇺🇸",
+    "forexlive": "🇺🇸",
+    "cointelegraph": "🇺🇸",
+    "bloomberg": "🇺🇸",
+    "cnbc": "🇺🇸",
+    "marketwatch": "🇺🇸",
+    "financial times": "🇬🇧",
+    "ft": "🇬🇧",
+    "bbc": "🇬🇧",
+    "wsj": "🇺🇸",
+    "zero hedge": "🇺🇸",
+    "dailyfx": "🇺🇸",
+    "fxstreet": "🇪🇸",
+}
+
+_AI_COMBINED_PROMPT = (
+    "You are filtering financial news for a Gold (XAUUSD) trading terminal. "
+    "Given this headline: '{title}' — determine whether it has a DIRECT, "
+    "MATERIAL impact on Gold/XAUUSD price specifically (not just because it "
+    "mentions USD, EUR, GBP, or a generic macro topic — the news must actually "
+    "matter for Gold). If relevant_to_gold is true, also classify the severity "
+    "of this news for Gold trading as either \"CRITICAL\" (major, market-moving "
+    "event — e.g. central bank rate decisions, war/conflict escalation, major "
+    "CPI/NFP surprises, extreme volatility triggers) or \"HIGH\" (clearly "
+    "relevant and worth knowing, but not an extreme market mover — e.g. routine "
+    "data releases in line with expectations, minor central bank commentary, "
+    "moderate technical levels). Only these two values are allowed for severity "
+    "when relevant_to_gold is true. Then translate the headline into natural Russian. Keep "
+    "these terms unchanged in the translation: "
+    f"{', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}. "
+    "Respond with ONLY this JSON, no other text: "
+    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH", "translated_title": "..."}}. '
+    "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
+)
+
+# A separate prompt used by classify_gold_news_item (period report aggregation)
+# which additionally allows a "MEDIUM" severity level so that the news-period
+# selector can distinguish run-of-the-mill headlines from the truly important ones.
+_AI_PERIOD_REPORT_GOLD_PROMPT = (
+    "You are filtering financial news for a Gold (XAUUSD) trading terminal. "
+    "Given this headline: '{title}' — determine whether it has a DIRECT, "
+    "MATERIAL impact on Gold/XAUUSD price specifically (not just because it "
+    "mentions USD, EUR, GBP, or a generic macro topic — the news must actually "
+    "matter for Gold). If relevant_to_gold is true, also classify the severity "
+    "of this news for Gold trading as one of: \"CRITICAL\" (major, market-moving "
+    "event — e.g. central bank rate decisions, war/conflict escalation, major "
+    "CPI/NFP surprises, extreme volatility triggers), \"HIGH\" (clearly "
+    "relevant and worth knowing, but not an extreme market mover — e.g. routine "
+    "data releases in line with expectations, minor central bank commentary, "
+    "moderate technical levels), or \"MEDIUM\" (tangentially related or low-impact "
+    "headlines that are still worth noting). Only these three values are allowed "
+    "for severity when relevant_to_gold is true. Then translate the headline into "
+    "natural Russian. Keep these terms unchanged in the translation: "
+    f"{', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}. "
+    "Respond with ONLY this JSON, no other text: "
+    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH" or "MEDIUM", "translated_title": "..."}}. '
+    "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
+)
+
+
+def _process_gold_news_item(title: str) -> dict:
+    """
+    Send ONE request to the AI asking for relevance-to-gold, severity, and
+    translation in a single JSON response.  Reuses the existing
+    _call_completion helper from app/ai_analyzer.py.
+    
+    Returns {"relevant_to_gold": bool, "severity": str, "translated_title": str}
+    On failure / invalid JSON — returns relevance False, severity HIGH, and no title.
+    (fail closed — exclude the item from display entirely).
+    """
+    if not title:
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    prompt = _AI_COMBINED_PROMPT.format(title=title)
+    reply = _call_completion(
+        prompt,
+        title,
+        label="gold_news_relevance_translate",
+        max_tokens=500,
+        task=ModelTask.CLASSIFY,
+        disable_thinking=True,
+    )
+
+    if reply is None:
+        logger.warning(f"AI call failed for Gold news item: {title[:60]!r} — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    try:
+        data = json.loads(reply)
+    except json.JSONDecodeError:
+        logger.warning(f"AI returned invalid JSON for Gold news: {reply[:120]!r} — attempt 1 failed, retrying")
+        reply2 = _call_completion(
+            prompt,
+            title,
+            label="gold_news_relevance_translate",
+            max_tokens=500,
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
+        if reply2 is None:
+            logger.warning(f"AI call failed for Gold news item on retry: {title[:60]!r} — excluding after 2 failed attempts")
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        try:
+            data = json.loads(reply2)
+        except json.JSONDecodeError:
+            logger.warning(f"AI returned invalid JSON for Gold news on retry: {reply2[:120]!r} — excluding after 2 failed attempts")
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        reply = reply2
+
+    relevant = data.get("relevant_to_gold", False)
+    severity = data.get("severity")
+    translated = data.get("translated_title")
+    if not isinstance(relevant, bool):
+        logger.warning(f"AI returned non-bool relevant_to_gold={relevant!r} — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if not translated or not isinstance(translated, str):
+        logger.warning("AI returned missing/invalid translated_title — excluding")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if severity not in {"CRITICAL", "HIGH"}:
+        logger.warning(f"AI returned missing/invalid severity={severity!r} — defaulting to HIGH")
+        severity = "HIGH"
+
+    # Same cheap Cyrillic guard as classify_gold_news_item: if the fast model
+    # echoed the English headline instead of translating, re-ask it once.
+    if not _looks_russian(translated):
+        logger.warning(
+            f"AI returned non-Cyrillic translated_title for Gold news "
+            f"{translated[:60]!r} — retrying once"
+        )
+        retry_reply = _call_completion(
+            prompt,
+            title,
+            label="gold_news_relevance_translate",
+            max_tokens=500,
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
+        if retry_reply is not None:
+            try:
+                retry_data = json.loads(retry_reply)
+                retry_translated = retry_data.get("translated_title")
+                if isinstance(retry_translated, str) and _looks_russian(retry_translated):
+                    translated = retry_translated.strip()
+            except json.JSONDecodeError:
+                pass
+
+    return {
+        "relevant_to_gold": relevant,
+        "severity": severity,
+        "translated_title": translated.strip(),
+    }
+
+
+def classify_gold_news_item(title: str) -> dict:
+    """
+    Classify a single news headline for Gold relevance + severity + translation.
+
+    Unlike _process_gold_news_item (used in the live bot dashboard, which only
+    allows CRITICAL/HIGH), this variant also accepts MEDIUM so the period-report
+    aggregation can distinguish run-of-the-mill headlines.
+
+    Returns {"relevant_to_gold": bool, "severity": str, "translated_title": str}
+    On failure returns relevance False, severity HIGH, and no title.
+    """
+    if not title:
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    prompt = _AI_PERIOD_REPORT_GOLD_PROMPT.format(title=title)
+    reply = _call_completion(
+        prompt,
+        title,
+        label="gold_period_classify",
+        task=ModelTask.CLASSIFY,
+        disable_thinking=True,
+    )
+
+    if reply is None:
+        logger.warning(f"classify_gold_news_item: AI call failed for {title[:60]!r}")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+
+    try:
+        data = json.loads(reply)
+    except json.JSONDecodeError:
+        logger.warning(f"classify_gold_news_item: invalid JSON {reply[:120]!r} — retrying")
+        reply2 = _call_completion(
+            prompt,
+            title,
+            label="gold_period_classify",
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
+        if reply2 is None:
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        try:
+            data = json.loads(reply2)
+        except json.JSONDecodeError:
+            return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+        reply = reply2
+
+    relevant = data.get("relevant_to_gold", False)
+    severity = data.get("severity")
+    translated = data.get("translated_title")
+
+    if not isinstance(relevant, bool):
+        logger.warning(f"classify_gold_news_item: non-bool relevant_to_gold={relevant!r}")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if not translated or not isinstance(translated, str):
+        logger.warning("classify_gold_news_item: missing/invalid translated_title")
+        return {"relevant_to_gold": False, "severity": "HIGH", "translated_title": None}
+    if severity not in {"CRITICAL", "HIGH", "MEDIUM"}:
+        logger.warning(f"classify_gold_news_item: invalid severity={severity!r} — defaulting to HIGH")
+        severity = "HIGH"
+
+    # The fast flash model sometimes echoes the English headline instead of
+    # translating it; the project requires Russian headlines. Cheap regex check
+    # (no AI), then re-ask the cheap classifier once. Rare (~5% of items).
+    if not _looks_russian(translated):
+        logger.warning(
+            f"classify_gold_news_item: translated_title not in Cyrillic "
+            f"{translated[:60]!r} — retrying once"
+        )
+        retry_reply = _call_completion(
+            prompt,
+            title,
+            label="gold_period_classify",
+            task=ModelTask.CLASSIFY,
+            disable_thinking=True,
+        )
+        if retry_reply is not None:
+            try:
+                retry_data = json.loads(retry_reply)
+                retry_translated = retry_data.get("translated_title")
+                if isinstance(retry_translated, str) and _looks_russian(retry_translated):
+                    translated = retry_translated.strip()
+            except json.JSONDecodeError:
+                pass
+
+    return {
+        "relevant_to_gold": relevant,
+        "severity": severity,
+        "translated_title": translated.strip(),
+    }

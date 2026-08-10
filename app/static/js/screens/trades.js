@@ -1,0 +1,447 @@
+/* ============================================================
+ * js/trades.js
+ * Страницы сделок: открытые сделки, Trade History (+пагинация), New Trade,
+Statistics, удаление сделки, форматирование дат.
+ * ============================================================
+ * Модуль Фазы 1: выделен из jarvis.html без изменения поведения.
+ * Паттерн: (function (J) { ... })(window.JARVIS); импорты —
+ * алиасы из J, экспорты — Object.assign(J, {...}).
+ */
+(function (J) {
+  "use strict";
+
+  /* --- импорты из других модулей --- */
+  var MENU_ASSET = J.MENU_ASSET;
+  var resultContainers = J.resultContainers;
+  var mkEl = J.mkEl;
+  var trashIcon = J.trashIcon;
+  var renderInto = J.renderInto;
+  var emptyCard = J.emptyCard;
+  var clearResultEl = J.clearResultEl;
+  var setMenuLoading = J.setMenuLoading;
+  var setMenuError = J.setMenuError;
+  var setMenuOk = J.setMenuOk;
+  var showConfirmModal = J.showConfirmModal;
+  var bindFileInput = J.bindFileInput;
+  var statTile = J.statTile;
+  var panelCard = J.panelCard;
+  var formatStreak = J.formatStreak;
+  var menuRequest = J.menuRequest;
+  var menuRun = J.menuRun;
+  var pct = J.pct;
+  var cls = J.cls;
+
+  /* ===== тело модуля (перенесено 1:1 из jarvis.html) ===== */
+
+  var _historyPage = 0; // текущая страница Trade History — для перерисовки после удаления
+
+
+
+  // Удалить сделку: модалка подтверждения → DELETE → убрать карточку на месте.
+
+  // Если список опустел — перерисовать экран (пустое состояние/пагинация).
+
+  function deleteTrade(tradeId, cardNode) {
+    if (!cardNode || !tradeId) return;
+    var listEl = cardNode.parentNode;
+    var screenEl = cardNode.closest(".screen");
+    showConfirmModal("Удалить сделку #" + tradeId + " безвозвратно?", function () {
+      return menuRequest("/api/trades/" + tradeId, { method: "DELETE" }).then(function (res) {
+        if (!res.ok) {
+          setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
+          return false; // ошибка — модалка закроется, карточку из DOM не убираем
+        }
+        if (cardNode.parentNode) cardNode.parentNode.removeChild(cardNode);
+        setMenuOk("Сделка #" + tradeId + " удалена.");
+        if (listEl && listEl.querySelectorAll(".trade-card").length === 0) {
+          if (screenEl && screenEl.id === "screen-trades-history") menuTradeHistory(_historyPage || 0);
+          else if (screenEl && screenEl.id === "screen-trades") menuTradesOverview();
+        }
+        return true;
+      }).catch(function () {
+        setMenuError("Не удалось связаться с сервером.");
+        return false;
+      });
+    });
+  }
+
+
+
+  // --- 📈 Trades страница (открытые сделки — карточки) ---
+
+  function menuTradesOverview() {
+    var el = resultContainers["trades"];
+    if (!el) return;
+    clearResultEl(el);
+    menuRun("trades", function () { return menuRequest("/api/trades/open?asset=" + MENU_ASSET); }, function (d) {
+      if (!d.count || !d.trades || !d.trades.length) {
+        renderInto(el, emptyCard("📭", "Открытых сделок нет",
+          "По " + MENU_ASSET + " сейчас нет открытых позиций."));
+        return;
+      }
+      var wrap = mkEl("div", "result-wrap");
+      d.trades.forEach(function (t) { wrap.appendChild(tradeCard(t)); });
+      renderInto(el, wrap);
+    });
+  }
+
+
+
+  // Карточка сделки: полоса результата слева, направление/статус, Entry/Exit/Lot,
+
+  // крупный P/L справа, дата — мелким серым.
+
+  function tradeCard(t) {
+    var isOpen = (t.status || "OPEN") === "OPEN";
+    var pnlCls = "", pnlText = "—", amountText = "";
+    if (!isOpen && t.result_pct !== null && t.result_pct !== undefined) {
+      var num = Number(t.result_pct);
+      pnlCls = num >= 0 ? "pos" : "neg";
+      pnlText = (num >= 0 ? "+" : "") + num.toFixed(2) + "%";
+      if (t.result_amount !== null && t.result_amount !== undefined) {
+        var amt = Number(t.result_amount);
+        amountText = (amt >= 0 ? "+" : "") + amt.toFixed(2) + " $";
+      }
+    }
+    var card = mkEl("div", "trade-card " + (isOpen ? "open" : (pnlCls === "pos" ? "win" : "loss")));
+    card.setAttribute("data-trade-id", t.id);
+
+    var main = mkEl("div", "tc-main");
+    var head = mkEl("div", "tc-head");
+    head.appendChild(mkEl("span", "tc-dir", "#" + (t.id || "") + " " + (t.direction || "—")));
+    var st = mkEl("span", "tc-status", isOpen ? "Открыта" : "Закрыта");
+    head.appendChild(st);
+    if (t.strategy_tag) head.appendChild(mkEl("span", "tc-status", t.strategy_tag));
+    head.appendChild(mkEl("span", "tc-date", _fmtDate(t.closed_at || t.opened_at)));
+    main.appendChild(head);
+
+    var kv = mkEl("div", "tc-kv");
+    var lotStr = (t.lot_size !== null && t.lot_size !== undefined) ? String(t.lot_size) : "—";
+    var mkKV = function (label, value) {
+      var cell = mkEl("div");
+      cell.appendChild(mkEl("div", "k", label));
+      cell.appendChild(mkEl("div", "v", value));
+      kv.appendChild(cell);
+    };
+    mkKV("Entry", String(t.entry_price));
+    mkKV("Exit", t.exit_price !== null && t.exit_price !== undefined ? String(t.exit_price) : "—");
+    mkKV("Lot", lotStr);
+    main.appendChild(kv);
+    card.appendChild(main);
+
+    var pnl = mkEl("div", "tc-pnl");
+    if (isOpen) {
+      pnl.appendChild(mkEl("div", "p muted", "—"));
+    } else {
+      pnl.appendChild(mkEl("div", "p " + pnlCls, pnlText));
+      if (amountText) pnl.appendChild(mkEl("div", "a", amountText));
+    }
+    card.appendChild(pnl);
+
+    // 🗑 Удаление сделки: подтверждение обязательно, после успеха карточка
+    // убирается из DOM на месте (без перезагрузки списка).
+    if (t.id !== null && t.id !== undefined) {
+      var del = mkEl("button", "tc-del");
+      del.type = "button";
+      del.appendChild(trashIcon());
+      del.title = "Удалить сделку";
+      del.setAttribute("aria-label", "Удалить сделку #" + t.id);
+      del.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        deleteTrade(t.id, card);
+      });
+      card.appendChild(del);
+    }
+
+    return card;
+  }
+
+
+
+  // --- 📜 Trade History (карточки сделок + пагинация как компонент) ---
+
+  function menuTradeHistory(page) {
+    page = page || 0;
+    _historyPage = page;
+    var el = resultContainers["trade-history"];
+    menuRun("trade-history", function () { return menuRequest("/api/trades?asset=" + MENU_ASSET + "&page=" + page + "&limit=5"); }, function (d) {
+      if (!el) return;
+      if (!d.count || !d.trades || !d.trades.length) {
+        renderInto(el, emptyCard("📜", "Сделок пока нет",
+          "По " + MENU_ASSET + " ещё не записано ни одной сделки."));
+        return;
+      }
+      var wrap = mkEl("div", "result-wrap");
+
+      // Список карточек сделок
+      var list = mkEl("div", "result-wrap");
+      d.trades.forEach(function (t) { list.appendChild(tradeCard(t)); });
+      wrap.appendChild(list);
+
+      // Пагинация — единый компонент снизу
+      var pager = mkEl("div", "pager");
+      if (d.has_prev) {
+        var pb = mkEl("button", "back-btn", "⬅️ Prev");
+        pb.type = "button";
+        pb.onclick = function () { menuTradeHistory((d.page || 0) - 1); };
+        pager.appendChild(pb);
+      }
+      pager.appendChild(mkEl("span", "page-info", "Page " + ((d.page || 0) + 1) + " / " + (d.total_pages || 1)));
+      if (d.has_next) {
+        var nb = mkEl("button", "back-btn", "Next ➡️");
+        nb.type = "button";
+        nb.onclick = function () { menuTradeHistory((d.page || 0) + 1); };
+        pager.appendChild(nb);
+      }
+      wrap.appendChild(pager);
+
+      renderInto(el, wrap);
+    });
+  }
+
+  // Форматировать ISO-дату/время как DD.MM.YYYY (как в боте).
+
+  function _fmtDate(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "—";
+    var day = String(d.getDate()).padStart(2, "0");
+    var month = String(d.getMonth() + 1).padStart(2, "0");
+    var year = d.getFullYear();
+    return day + "." + month + "." + year;
+  }
+
+
+
+  // "дд.мм.гггг чч:мм" — для галереи скриншотов и подписей.
+
+  function fmtDateTime(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "—";
+    var day = String(d.getDate()).padStart(2, "0");
+    var month = String(d.getMonth() + 1).padStart(2, "0");
+    var year = d.getFullYear();
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    return day + "." + month + "." + year + " " + hh + ":" + mm;
+  }
+
+
+
+  // --- ➕ New Trade (запись уже закрытой сделки + опциональный скриншот) ---
+
+  function bindNewTrade() {
+    var btn = document.getElementById("new-trade-submit");
+    if (!btn) return;
+    var fileInput = document.getElementById("new-trade-shot");
+    var previewBox = document.getElementById("new-trade-shot-preview");
+    var picker = fileInput ? bindFileInput(fileInput, previewBox) : { getFile: function () { return null; }, clear: function () {} };
+
+    var form = document.getElementById("new-trade-form");
+    var dirEl = document.getElementById("new-trade-direction");
+    var entryEl = document.getElementById("new-trade-entry");
+    var exitEl = document.getElementById("new-trade-exit");
+    var lotEl = document.getElementById("new-trade-lot");
+    var strategyEl = document.getElementById("new-trade-strategy");
+    var amountEl = document.getElementById("new-trade-result-amount");
+    var previewEl = document.getElementById("new-trade-preview");
+
+    // Живое превью результата до отправки: BUY (exit-entry)/entry*100,
+    // SELL (entry-exit)/entry*100 — та же формула, что считает journal_engine.
+    // Показываем как небольшую подпись «≈ +1.92%» зелёным/красным.
+    function updatePreview() {
+      var dir = dirEl.value;
+      var entry = parseFloat(entryEl.value);
+      var exit = parseFloat(exitEl.value);
+      if (isNaN(entry) || entry <= 0 || isNaN(exit) || exit <= 0) {
+        previewEl.style.display = "none";
+        previewEl.textContent = "";
+        previewEl.className = "nt-preview";
+        return;
+      }
+      var pct = (dir === "SELL") ? (entry - exit) / entry * 100 : (exit - entry) / entry * 100;
+      var cls = pct >= 0 ? "pos" : "neg";
+      var sign = pct >= 0 ? "+" : "-";
+      previewEl.textContent = "≈ " + sign + pct.toFixed(2) + "%";
+      previewEl.className = "nt-preview " + cls;
+      previewEl.style.display = "block";
+    }
+
+    // Тоггл «Прибыль / Убыток»: знак суммы в $ и is_profit берём отсюда,
+    // пользователь минус вручную не пишет.
+    var plButtons = form.querySelectorAll(".pl-tab");
+    var plValue = "profit"; // "profit" | "loss"
+    function setPl(v) {
+      plValue = v;
+      var i, b;
+      for (i = 0; i < plButtons.length; i++) {
+        b = plButtons[i];
+        var on = b.getAttribute("data-pl") === v;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+    }
+    for (var pb = 0; pb < plButtons.length; pb++) {
+      (function (b) {
+        b.addEventListener("click", function () { setPl(b.getAttribute("data-pl")); });
+      })(plButtons[pb]);
+    }
+    // Пересчёт превью при любом изменении значимых полей
+    var previewInputs = [dirEl, entryEl, exitEl];
+    for (var pI = 0; pI < previewInputs.length; pI++) {
+      previewInputs[pI].addEventListener("input", updatePreview);
+    }
+
+    btn.addEventListener("click", function () {
+      var el = resultContainers["new-trade"];
+      var direction = dirEl.value;
+      var entry = parseFloat(entryEl.value);
+      if (isNaN(entry) || entry <= 0) { setMenuError("Укажите корректную цену входа."); return; }
+      var exit = parseFloat(exitEl.value);
+      if (isNaN(exit) || exit <= 0) { setMenuError("Укажите корректную цену выхода."); return; }
+      var rawAmt = parseFloat(amountEl.value);
+      if (isNaN(rawAmt)) { setMenuError("Укажите сумму прибыли или убытка в $."); return; }
+      var body = {
+        asset: MENU_ASSET,
+        direction: direction,
+        entry_price: entry,
+        exit_price: exit,
+        status: "CLOSED",
+        confirmed: true,
+        // Сумма в $ обязательна: без неё result_amount = NULL, и Portfolio не
+        // изменится — get_balance_stats суммирует только непустые result_amount.
+        // Знак задаёт тоггл «Прибыль/Убыток», минус вручную не пишем.
+        result_amount: (plValue === "loss") ? -Math.abs(rawAmt) : Math.abs(rawAmt),
+        is_profit: (plValue === "profit")
+      };
+      var lot = lotEl.value;
+      var strategy = strategyEl.value.trim();
+      if (lot) body.lot_size = parseFloat(lot);
+      if (strategy) body.strategy_tag = strategy;
+      clearResultEl(el);
+      setMenuLoading(true);
+      menuRequest("/api/trades", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (res) {
+        setMenuLoading(false);
+        if (!res.ok) {
+          setMenuError((res.data && res.data.detail) ? res.data.detail : ("Ошибка сервера: " + res.status));
+          return;
+        }
+        // Карточка результата — та же вёрстка, что в Trade History
+        // (tradeCard), чтобы закрытая сделка сразу показывала %/$ как в журнале.
+        var t = res.data.trade || {};
+        var wrap = mkEl("div", "result-wrap");
+        wrap.appendChild(mkEl("div", "nt-success", "✅ Сделка записана"));
+        wrap.appendChild(tradeCard(t));
+        renderInto(el, wrap);
+
+        // Если выбран скриншот — прикрепляем ПОСЛЕ создания сделки.
+        // Неудача анализа НЕ откатывает сделку: только показываем пометку.
+        var shot = picker.getFile();
+        if (shot) {
+          picker.clear();
+          var fd = new FormData();
+          fd.append("image", shot);
+          var note = mkEl("div", "sb-text");
+          note.style.marginTop = "8px";
+          note.textContent = "⏳ Прикрепляю скриншот…";
+          el.appendChild(note);
+          menuRequest("/api/trades/" + t.id + "/screenshot", { method: "POST", body: fd })
+            .then(function (r2) {
+              if (r2.ok && r2.data && r2.data.status === "ok") {
+                note.textContent = "📷 Скриншот прикреплён";
+                note.style.color = "var(--green)";
+              } else {
+                note.textContent = "⚠️ Скриншот не прикреплён: " +
+                  ((r2.data && r2.data.detail) ? r2.data.detail : "ошибка анализа");
+                note.style.color = "var(--red)";
+              }
+            })
+            .catch(function () {
+              note.textContent = "⚠️ Скриншот не прикреплён: сеть недоступна";
+              note.style.color = "var(--red)";
+            });
+        }
+      }).catch(function () {
+        setMenuLoading(false);
+        setMenuError("Не удалось связаться с сервером.");
+      });
+    });
+  }
+
+
+
+  // --- 📊 Statistics ---
+
+  function menuStats() {
+    menuRun("trade-stats", function () { return menuRequest("/api/trades/stats?asset=" + MENU_ASSET); }, function (d) {
+      var el0 = resultContainers["trade-stats"];
+      if (!el0) return;
+      var o = d.overall || {};
+      var dd = d.drawdown || {};
+      var wrap = mkEl("div", "result-wrap");
+
+      // Stat-плитки по ключевым метрикам
+      var grid = mkEl("div", "stat-grid");
+      grid.appendChild(statTile("Всего сделок", String(o.total_trades || 0)));
+      grid.appendChild(statTile("Win-rate", pct(o.win_rate_pct, 1)));
+      if (o.net_profit_pct !== undefined && o.net_profit_pct !== null) {
+        grid.appendChild(statTile("Чистый результат", pct(o.net_profit_pct), cls(o.net_profit_pct)));
+      }
+      grid.appendChild(statTile("Средний RR", (o.avg_rr === null || o.avg_rr === undefined) ? "—" : o.avg_rr.toFixed(2)));
+      if (o.avg_trade_pct !== undefined && o.avg_trade_pct !== null) {
+        grid.appendChild(statTile("Средняя сделка", pct(o.avg_trade_pct), cls(o.avg_trade_pct)));
+      }
+      if (o.current_streak) {
+        var st = formatStreak(o.current_streak);
+        grid.appendChild(statTile("Серия", st.text, st.cls));
+      }
+      if (dd.max_drawdown_pct !== undefined && dd.max_drawdown_pct !== null) {
+        grid.appendChild(statTile("Max просадка", pct(dd.max_drawdown_pct), "neg"));
+      }
+      wrap.appendChild(grid);
+
+      // Разбивка по стратегиям — стилизованная таблица (не markdown)
+      var wr = (d.by_strategy && d.by_strategy.win_rate) || [];
+      if (wr.length) {
+        var card = panelCard();
+        card.appendChild(mkEl("div", "sb-title", "📊 По стратегиям"));
+        var table = document.createElement("table");
+        table.className = "data-table";
+        table.innerHTML = "<thead><tr><th>Стратегия</th><th class='num'>Сделок</th><th class='num'>Win-rate</th></tr></thead><tbody></tbody>";
+        var tbody = table.querySelector("tbody");
+        wr.forEach(function (r) {
+          var tr = document.createElement("tr");
+          var td1 = document.createElement("td");
+          td1.textContent = r.strategy_tag || "—";
+          var td2 = document.createElement("td");
+          td2.className = "num";
+          td2.textContent = String(r.trades || 0);
+          var td3 = document.createElement("td");
+          td3.className = "num";
+          td3.textContent = pct(r.win_rate_pct, 1);
+          tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
+          tbody.appendChild(tr);
+        });
+        card.appendChild(table);
+        wrap.appendChild(card);
+      }
+
+      renderInto(el0, wrap);
+    });
+  }
+
+  /* --- экспорты для других модулей --- */
+  Object.assign(J, {
+    menuTradesOverview: menuTradesOverview,
+    menuTradeHistory: menuTradeHistory,
+    menuStats: menuStats,
+    bindNewTrade: bindNewTrade,
+    _fmtDate: _fmtDate,
+    fmtDateTime: fmtDateTime,
+  });
+})(window.JARVIS);

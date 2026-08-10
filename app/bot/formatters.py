@@ -1,0 +1,574 @@
+"""
+Text formatting functions for Telegram bot output.
+
+All functions that format data into Telegram-safe HTML strings live here.
+"""
+import html
+from datetime import datetime, timedelta, timezone
+
+from app.assets import get_asset
+
+TELEGRAM_MESSAGE_LIMIT = 4000
+
+# ---------------------------------------------------------------------------
+# Shared constants
+# ---------------------------------------------------------------------------
+
+DIRECTION_LABEL = {
+    "UP": "\U0001f7e0 Up",
+    "DOWN": "\U0001f534 Down",
+    "NEUTRAL": "⚪️ Neutral",
+}
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _truncate(text: str, limit: int = TELEGRAM_MESSAGE_LIMIT) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+def _asset_header(ticker: str) -> str:
+    cfg = get_asset(ticker)
+    if not cfg:
+        return ticker
+    return f"{cfg['emoji']} {cfg['name']} ({ticker})"
+
+
+# ---------------------------------------------------------------------------
+# Gold news helpers
+# ---------------------------------------------------------------------------
+
+_GOLD_NEWS_SOURCE_COUNTRY: dict[str, str] = {
+    "investing": "🇺🇸",
+    "reuters": "🇬🇧",
+    "forexlive": "🇺🇸",
+    "cointelegraph": "🇺🇸",
+    "bloomberg": "🇺🇸",
+    "cnbc": "🇺🇸",
+    "marketwatch": "🇺🇸",
+    "financial times": "🇬🇧",
+    "ft": "🇬🇧",
+    "bbc": "🇬🇧",
+    "wsj": "🇺🇸",
+    "zero hedge": "🇺🇸",
+    "dailyfx": "🇺🇸",
+    "fxstreet": "🇪🇸",
+}
+
+_GOLD_CRITICAL_KEYWORDS = [
+    "fed", "fomc", "federal reserve", "powell",
+    "interest rate", "rate decision", "rate cut", "rate hike",
+    "cpi", "consumer price", "inflation",
+    "nfp", "nonfarm payroll", "non-farm",
+    "gold price", "xauusd",
+    "nuclear", "war", "military strike", "invasion",
+]
+
+_GOLD_HIGH_KEYWORDS = [
+    "ppi", "producer price",
+    "treasury yield", "treasury", "10-year", "bond yield",
+    "usd", "dollar index", "dxy",
+    "central bank", "ecb", "boj", "boe", "snb",
+    "gdp", "gross domestic",
+    "retail sales",
+    "unemployment", "jobless claims", "payrolls",
+    "geopolitical", "sanctions",
+    "safe haven",
+    "gold demand", "gold supply", "gold reserve",
+    "recession", "economic slowdown",
+]
+
+_GOLD_MEDIUM_KEYWORDS = [
+    "pmi", "manufacturing", "services",
+    "consumer confidence", "consumer sentiment",
+    "trade deficit", "trade war",
+    "china", "tariff",
+    "iran", "israel", "ukraine", "russia",
+    "stimulus", "fiscal",
+    "dollar weakness", "dollar strength",
+    "precious metal", "bullion",
+    "stock market", "equities",
+]
+
+_PRIORITY_LABEL = {2: "🔴 CRITICAL", 1: "🟠 HIGH IMPACT", 0: "🟡 MEDIUM IMPACT"}
+
+
+def _detect_country_flag(title: str, source: str) -> str:
+    """Attempt to detect a country flag from the source name or title keywords."""
+    source_lower = source.lower()
+    for key, flag in _GOLD_NEWS_SOURCE_COUNTRY.items():
+        if key in source_lower:
+            return flag
+    title_lower = title.lower()
+    country_map: dict[str, str] = {
+        "usa": "🇺🇸", "us ": "🇺🇸", "america": "🇺🇸",
+        "uk ": "🇬🇧", "britain": "🇬🇧", "england": "🇬🇧",
+        "eurozone": "🇪🇺", "european": "🇪🇺", "eu ": "🇪🇺",
+        "china": "🇨🇳", "japan": "🇯🇵", "germany": "🇩🇪",
+        "france": "🇫🇷", "switzerland": "🇨🇭", "russia": "🇷🇺",
+        "canada": "🇨🇦", "australia": "🇦🇺", "india": "🇮🇳",
+        "saudi": "🇸🇦", "iran": "🇮🇷", "ukraine": "🇺🇦",
+    }
+    for key, flag in country_map.items():
+        if key in title_lower:
+            return flag
+    return "🌍"
+
+
+def _score_news_priority(title: str) -> int:
+    """Score a news title by impact on Gold.
+    Returns: 2 = CRITICAL, 1 = HIGH, 0 = MEDIUM, -1 = LOW (ignored).
+    """
+    text = (title or "").lower()
+    for kw in _GOLD_CRITICAL_KEYWORDS:
+        if kw in text:
+            return 2
+    for kw in _GOLD_HIGH_KEYWORDS:
+        if kw in text:
+            return 1
+    for kw in _GOLD_MEDIUM_KEYWORDS:
+        if kw in text:
+            return 0
+    return -1
+
+
+# ---------------------------------------------------------------------------
+# Portfolio formatting
+# ---------------------------------------------------------------------------
+
+
+def format_portfolio_for_telegram(data: dict) -> str:
+    """Format portfolio stats + balance + mentor message into HTML."""
+    portfolio = data["portfolio"]
+    balance = data.get("balance", {})
+    mentor = data["mentor"]
+
+    def _val(v, suffix=""):
+        if v is None:
+            return "—"
+        if isinstance(v, float):
+            return f"{v:.2f}{suffix}"
+        return str(v)
+
+    current_balance = balance.get("current_balance", 0.0)
+    today_pnl = balance.get("today_pnl", 0.0)
+    week_pnl = balance.get("week_pnl", 0.0)
+
+    lines = [
+        "📊 <b>Portfolio Statistics</b>",
+        f"💰 <b>Balance: {current_balance:.2f}$</b>",
+        "━━━━━━━━━━━━━━",
+        f"• Total Trades: <b>{portfolio['total_trades']}</b>",
+        f"• Win Rate: <b>{_val(portfolio.get('win_rate_pct'), '%')}</b>",
+        f"• Today's P&L: <b>{'+' if today_pnl >= 0 else ''}{today_pnl:.2f}$</b>",
+        f"• Weekly P&L: <b>{'+' if week_pnl >= 0 else ''}{week_pnl:.2f}$</b>",
+        f"• Best Hour (UTC): <b>{_val(portfolio.get('best_hour_utc'))}</b>",
+        "",
+        "━━━━━━━━━━━━━━",
+        "",
+        "<b>🤖 JARVIS Mentor</b>",
+    ]
+
+    msg = mentor.get("message")
+    if msg:
+        lines.append(html.escape(msg))
+    else:
+        lines.append("No discipline issues detected today.")
+
+    return _truncate("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# News / period report formatting
+# ---------------------------------------------------------------------------
+
+_MAX_RENDERED_SOURCES = 12
+_SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
+
+
+def _render_sources(selected: list[dict], hours: int) -> list[str]:
+    """Render news sources with clickable links for 24h, or just names for longer periods."""
+    if not selected:
+        return ["• —"]
+
+    if hours <= 24:
+        lines: list[str] = []
+        for item in selected[:_MAX_RENDERED_SOURCES]:
+            source_name = html.escape(str(item.get("source") or "Источник"))
+            link = item.get("link")
+            lines.append(f"• {source_name}")
+            if link:
+                lines.append(f"  {html.escape(str(link))}")
+        remaining = len(selected) - _MAX_RENDERED_SOURCES
+        if remaining > 0:
+            lines.append(f"• …и ещё {remaining} источник(ов)")
+        return lines
+
+    unique_sources = list(dict.fromkeys(
+        str(item.get("source") or "Источник") for item in selected
+    ))
+    return [f"• {html.escape(name)}" for name in unique_sources]
+
+
+def format_news_period_report(
+    report: dict, period_label: str, news_count: int,
+    selected: list[dict] | None = None, hours: int = 24,
+) -> str:
+    """Render a Gold-news period report as a Telegram-safe HTML message."""
+    def _render_bullets(items: list[str]) -> list[str]:
+        if not items:
+            return ["• —"]
+        return [f"• {html.escape(str(item))}" for item in items]
+
+    sentiment = str(report.get("sentiment") or "NEUTRAL").upper()
+    sentiment_emoji = {"BULLISH": "🟢", "NEUTRAL": "🟡", "BEARISH": "🔴"}.get(sentiment, "🟡")
+    sentiment_label = {
+        "BULLISH": "Бычье",
+        "NEUTRAL": "Нейтральное",
+        "BEARISH": "Медвежье",
+    }.get(sentiment, "Нейтральное")
+
+    analyzed_at = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5)))
+
+    sorted_selected = list(selected or [])
+    sorted_selected.sort(
+        key=lambda item: _SEVERITY_ORDER.get(item.get("severity", "MEDIUM"), 99)
+    )
+
+    lines = [
+        "📰 <b>AI News Analysis</b>",
+        "",
+        "📅 <b>Период анализа:</b>",
+        html.escape(period_label),
+        "",
+        "📊 <b>Проанализировано:</b>",
+        f"• {news_count} новостей",
+        "",
+        "🕒 <b>Время анализа:</b>",
+        f"{analyzed_at.strftime('%d.%m.%Y %H:%M')} GMT+5",
+        "",
+        "🤖 AI собрал и проанализировал все важные новости, влияющие на рынок золота (XAUUSD).",
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "🔗 <b>Источники</b>",
+        *_render_sources(sorted_selected, hours),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "📌 <b>Основные причины</b>",
+        *_render_bullets(report.get("main_reasons") or []),
+        "",
+        "🟢 <b>Позитивные факторы</b>",
+        *_render_bullets(report.get("positive_factors") or []),
+        "",
+        "🔴 <b>Негативные факторы</b>",
+        *_render_bullets(report.get("negative_factors") or []),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "🧠 <b>Общий анализ новостей</b>",
+        html.escape(str(report.get("general_analysis") or "Недостаточно данных для развёрнутого анализа.")),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "📈 <b>Настроение рынка</b>",
+        f"{sentiment_emoji} {sentiment_label}",
+    ]
+
+    text = "\n".join(lines)
+    if len(text) > 3900:
+        text = text[:3900].rstrip() + "\n\n… (сообщение сокращено)"
+    return _truncate(text)
+
+
+# ---------------------------------------------------------------------------
+# Asset report formatting
+# ---------------------------------------------------------------------------
+
+
+def format_asset_report(report: dict) -> str:
+    """Render the single consolidated AI Analysis report as HTML."""
+    ticker = report["ticker"]
+    cfg = get_asset(ticker)
+    asset_label = f"{cfg['emoji']} {cfg['name']} ({ticker})" if cfg else ticker
+
+    direction_emoji = {"UP": "🟢", "DOWN": "🔴", "NEUTRAL": "⚪️"}.get(report["direction"], "⚪️")
+    direction_text = {"UP": "Bullish", "DOWN": "Bearish", "NEUTRAL": "Neutral"}.get(
+        report["direction"], report["direction"]
+    )
+    rec_emoji = {"BUY": "🟢", "SELL": "🔴", "HOLD": "🟡"}.get(report["recommendation"], "🟡")
+    risk_emoji = {"LOW": "🟢", "MEDIUM": "🟡", "HIGH": "🔴"}.get(report["risk_level"], "🟡")
+
+    lines = [
+        f"📑 <b>MARKET REPORT — {html.escape(asset_label)}</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        f"{direction_emoji} <b>Overall Direction:</b> {direction_text}",
+        f"🎯 <b>Overall Confidence:</b> {report['confidence']}/100",
+        "",
+    ]
+
+    ta = report.get("technical")
+    if ta:
+        lines += [
+            "📊 <b>Technical Snapshot</b>",
+            f"Price: <b>{ta['last_price']:.4f}</b> "
+            f"({'+' if ta['change_pct'] >= 0 else ''}{ta['change_pct']}%)",
+            f"RSI (daily): <b>{ta['rsi_daily']}</b> — {html.escape(str(ta['rsi_status']))}",
+            f"SMA20: {ta['sma20']}  •  SMA50: {ta['sma50']}",
+            f"Trend: {html.escape(str(ta['trend']))}",
+            "",
+        ]
+
+    if report["news_summary"]:
+        lines.append("📰 <b>Key News</b>")
+        for bullet in report["news_summary"]:
+            lines.append(f"• {html.escape(bullet)}")
+        lines.append("")
+
+    if report["reasoning"]:
+        lines += ["💡 <b>Analyst Reasoning</b>", html.escape(report["reasoning"]), ""]
+
+    lines += [
+        f"{rec_emoji} <b>Recommendation:</b> {report['recommendation']}",
+        f"{risk_emoji} <b>Risk Level:</b> {report['risk_level']}",
+        "",
+        f"📚 Based on {report['news_count']} analyzed article(s)",
+        f"🕒 {report['generated_at'].strftime('%d.%m.%Y %H:%M')} UTC",
+        "━━━━━━━━━━━━━━",
+    ]
+
+    return _truncate("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# Screenshot analysis formatting
+# ---------------------------------------------------------------------------
+
+
+def _format_screenshot_analysis(data: dict) -> str:
+    def _f(key: str) -> str:
+        return html.escape(str(data.get(key) or "не определено"))
+
+    return _truncate(
+        "\n".join(
+            [
+                "📷 <b>Chart Screenshot Analysis</b>",
+                "━━━━━━━━━━━━━━",
+                f"📈 <b>Trend:</b> {_f('trend')}",
+                f"🏗 <b>Market Structure:</b> {_f('market_structure')}",
+                f"💧 <b>Liquidity:</b> {_f('liquidity')}",
+                f"🧱 <b>Order Blocks:</b> {_f('order_blocks')}",
+                f"⚡ <b>Fair Value Gaps:</b> {_f('fair_value_gaps')}",
+                "",
+                f"🎯 <b>Entry Idea:</b> {_f('entry_idea')}",
+                f"🛑 <b>Stop Loss:</b> {_f('stop_loss')}",
+                f"✅ <b>Take Profit:</b> {_f('take_profit')}",
+                f"⚠️ <b>Risk:</b> {_f('risk')}",
+                "━━━━━━━━━━━━━━",
+            ]
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# Market history formatting
+# ---------------------------------------------------------------------------
+
+
+def _format_market_history_result(results: list[dict], stats: dict | None) -> str:
+    lines = ["🧠 <b>Market History</b>", "━━━━━━━━━━━━━━"]
+    if not results:
+        lines.append("ℹ️ Похожих ситуаций в истории пока не найдено.")
+        return _truncate("\n".join(lines))
+
+    for item in results:
+        lines.append(f"• <b>Id:</b> {item['id']}")
+        lines.append(f"  <b>Почему похоже:</b> {html.escape(item['similarity_reason'])}")
+        summary = item.get("summary") or "—"
+        lines.append(f"  <b>Summary:</b> {html.escape(summary)}")
+        trade_context = item.get("trade_context")
+        if trade_context:
+            result_pct = trade_context.get("result_pct")
+            profit_label = "прибыль" if trade_context.get("is_profit") else "убыток"
+            pct_display = f"{result_pct:+.2f}%" if isinstance(result_pct, float) else "—"
+            reason = trade_context.get("reason") or trade_context.get("notes") or "—"
+            lines.append(f"  <b>Trade:</b> {profit_label}, {pct_display}")
+            lines.append(f"  <b>Reason:</b> {html.escape(_truncate(reason, limit=120))}")
+        lines.append("")
+
+    if stats and stats.get("total"):
+        lines.append("━━━━━━━━━━━━━━")
+        lines.append(
+            f"📊 Статистика по похожим ситуациям: {stats['total']} сделок, win rate {stats['win_rate_pct']}%"
+        )
+
+    return _truncate("\n".join(lines))
+
+
+def _similarity_outcome_label(ctx: dict) -> str:
+    """Human-readable outcome string for a trade/signal context block."""
+    result_pct = ctx.get("result_pct")
+    if isinstance(result_pct, (int, float)):
+        if result_pct > 0:
+            return f"✅ прибыль {result_pct:+.2f}%"
+        return f"❌ убыток {result_pct:+.2f}%"
+    was_correct = ctx.get("was_correct")
+    if was_correct is True:
+        return "✅ сигнал подтвердился"
+    if was_correct is False:
+        return "❌ сигнал не подтвердился"
+    is_profit = ctx.get("is_profit")
+    if is_profit is True:
+        return "✅ прибыль"
+    if is_profit is False:
+        return "❌ убыток"
+    return "—"
+
+
+def _format_similar_situations_result(results: list[dict]) -> str:
+    """Format ranked similar situations: date, what happened, how it ended, note."""
+    lines = ["🧠 <b>Похожие ситуации</b>", "━━━━━━━━━━━━━━"]
+    if not results:
+        lines.append("ℹ️ Похожих ситуаций в истории не найдено.")
+        return _truncate("\n".join(lines))
+
+    for item in results:
+        ctx = item.get("trade_context") or {}
+        date = ctx.get("date") or "—"
+        direction = ctx.get("direction") or ""
+        summary = item.get("summary") or "—"
+        reason = item.get("similarity_reason") or ""
+
+        lines.append(f"📅 {date}  {html.escape(direction)}")
+        lines.append(f"📝 {html.escape(_truncate(summary, limit=120))}")
+        lines.append(f"📊 Итог: {_similarity_outcome_label(ctx)}")
+        if reason:
+            lines.append(f"💡 Похоже: {html.escape(_truncate(reason, limit=120))}")
+        notes = ctx.get("notes")
+        if notes:
+            lines.append(f"📌 Заметка: {html.escape(_truncate(notes, limit=120))}")
+        lines.append("━━━━━━━━━━━━━━")
+
+    return _truncate("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# Trade statistics formatting ("Общее" + breakdowns by strategy / open time)
+# ---------------------------------------------------------------------------
+
+_WEEKDAY_SHORT = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+
+def format_trade_statistics_overview(stats: dict) -> str:
+    """The general trade-statistics block. ``stats`` is the dict from
+    journal_engine.compute_trade_stats() optionally extended with a
+    "max_drawdown" dict from get_max_drawdown_by_balance()."""
+    def _pct(v):
+        return "—" if v is None else (f"{v:+.2f}%" if v != 0 else "0.00%")
+
+    def _val(v):
+        return "—" if v is None else str(v)
+
+    lines = [
+        "📊 <b>Trade Statistics</b>",
+        "━━━━━━━━━━━━━━",
+        f"• Total Trades: <b>{stats['total_trades']}</b>",
+        f"• Win Rate: <b>{_val(stats['win_rate_pct'])}{'%' if stats['win_rate_pct'] is not None else ''}</b>",
+        f"• Wins: <b>{stats['wins']}</b>",
+        f"• Losses: <b>{stats['losses']}</b>",
+        f"• Total Profit: <b>{_pct(stats['total_profit_pct'])}</b>",
+        f"• Total Loss: <b>{_pct(stats['total_loss_pct'])}</b>",
+        f"• Net Profit: <b>{_pct(stats['net_profit_pct'])}</b>",
+        f"• Average RR: <b>{_val(stats['avg_rr'])}</b>",
+        f"• Average Trade: <b>{_pct(stats['avg_trade_pct'])}</b>",
+        f"• Best Trade: <b>{_pct(stats['best_trade_pct'])}</b>",
+        f"• Worst Trade: <b>{_pct(stats['worst_trade_pct'])}</b>",
+        f"• Current Streak: <b>{stats['current_streak']}</b>",
+    ]
+    dd = stats.get("max_drawdown")
+    if dd:
+        if dd.get("max_drawdown_pct") is not None:
+            dd_str = f"{dd['max_drawdown_amount']:.2f}$ ({dd['max_drawdown_pct']:.2f}%)"
+        else:
+            dd_str = f"{dd['max_drawdown_amount']:.2f}$"
+        lines.append(f"📉 Max Drawdown: <b>{dd_str}</b>")
+    lines.append("━━━━━━━━━━━━━━")
+    return _truncate("\n".join(lines))
+
+
+def format_statistics_by_strategy(rows: list[dict]) -> str:
+    """Per-strategy breakdown: win-rate + average realized R:R per tag.
+
+    Each row comes from journal_engine.get_win_rate_by_strategy() merged with
+    get_avg_rr_by_strategy() (optional keys: avg_profit, avg_loss, avg_rr,
+    rr_trades).
+    """
+    if not rows:
+        return (
+            "🏷 <b>По стратегиям</b>\n"
+            "━━━━━━━━━━━━━━\n"
+            "ℹ️ Нет закрытых сделок с тегом стратегии."
+        )
+
+    lines = ["🏷 <b>По стратегиям</b>", "━━━━━━━━━━━━━━"]
+    for row in rows:
+        tag = html.escape(str(row["strategy_tag"]))
+        wr = row.get("win_rate_pct")
+        wr_str = f"{wr}%" if wr is not None else "—"
+        lines.append(f"🏷 <b>{tag}</b>")
+        lines.append(f"  • Сделок: {row['trades']}  • Win Rate: {wr_str}")
+
+        avg_rr = row.get("avg_rr")
+        if avg_rr is not None:
+            rr_line = f"  • Средний R:R: <b>{avg_rr}</b>"
+            avg_profit = row.get("avg_profit")
+            avg_loss = row.get("avg_loss")
+            if avg_profit is not None and avg_loss is not None:
+                rr_line += f"  (прибыль {avg_profit:.2f}$ / убыток {avg_loss:.2f}$)"
+            rr_trades = row.get("rr_trades")
+            if rr_trades is not None and rr_trades < row["trades"]:
+                rr_line += f"  · по {rr_trades}/{row['trades']} сделкам с суммой"
+            lines.append(rr_line)
+        elif row.get("avg_profit") is not None or row.get("avg_loss") is not None:
+            lines.append("  • Средний R:R: — (нет убыточных сделок с суммой)")
+        lines.append("")
+
+    lines = lines[:-1]  # drop the trailing blank line
+    lines.append("━━━━━━━━━━━━━━")
+    return _truncate("\n".join(lines))
+
+
+def format_statistics_by_time(by_weekday: list[dict], by_hour: list[dict]) -> str:
+    """Win-rate broken down by day-of-week and by the UTC hour of opened_at."""
+    lines = ["🕒 <b>По времени открытия</b>", "━━━━━━━━━━━━━━"]
+
+    lines.append("<b>День недели</b>")
+    if by_weekday:
+        for row in by_weekday:
+            wd = row["weekday"]
+            label = _WEEKDAY_SHORT[wd] if 0 <= wd < len(_WEEKDAY_SHORT) else str(wd)
+            lines.append(
+                f"• {label}: {row['trades']} сд. — win rate {row['win_rate_pct']}% "
+                f"({row['wins']}✅ / {row['losses']}❌)"
+            )
+    else:
+        lines.append("• —")
+    lines.append("")
+
+    lines.append("<b>Час (UTC)</b>")
+    if by_hour:
+        for row in by_hour:
+            lines.append(
+                f"• {row['hour']}:00 — {row['trades']} сд. — win rate {row['win_rate_pct']}% "
+                f"({row['wins']}✅ / {row['losses']}❌)"
+            )
+    else:
+        lines.append("• —")
+    lines.append("━━━━━━━━━━━━━━")
+    return _truncate("\n".join(lines))

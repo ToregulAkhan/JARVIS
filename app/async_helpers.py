@@ -1,0 +1,640 @@
+"""
+app/async_helpers.py
+
+Async wrappers around this project's blocking (synchronous) I/O, so it can
+be used inside asyncio Tasks that need to stay cancellable: RSS fetching
+(requests), AI analysis (OpenAI SDK + time.sleep retries), market data
+download + charting (yfinance, matplotlib), and the requests-based
+Telegram senders in telegram_bot.py.
+
+Design: every unit of blocking work runs via `run_blocking` (a thin
+wrapper over `loop.run_in_executor`), and multi-item loops (per RSS feed,
+per news item x asset) `await` between units instead of doing the whole
+batch inside one executor call. That gives `asyncio.Task.cancel()` a
+cancellation point roughly once per unit, so switching screens in the bot
+interrupts within a fraction of a second instead of waiting for the whole
+operation to finish.
+
+These functions intentionally reuse the existing private helpers in
+app/signal_engine.py and app/news_fetcher.py rather than re-implementing
+their logic, so the actual business rules (relevance filtering, dedup,
+signal-strength calculation, ...) stay in exactly one place.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Callable, TypeVar
+
+import feedparser
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.ai_analyzer import (
+    analyze_news,
+    synthesize_asset_report,
+    synthesize_news_period_report,
+    classify_gold_news_item,
+)
+# _check_gold_cache / _save_gold_cache imported locally inside
+# async_generate_news_period_report to avoid circular import
+# (app.bot.handlers.news imports from app.async_helpers).
+from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
+from app.config import settings
+from app.models import News, Signal
+from app.news_fetcher import _fetch_feed_bytes, title_hash
+from app.signal_engine import (
+    _create_signal_from_ai,
+    _is_processed_for,
+    _mark_processed,
+    normalize_direction,
+)
+from app.morning_briefing import build_morning_briefing as _sync_build_morning_briefing
+from app.technical_analysis import generate_rsi_chart as _sync_generate_rsi_chart
+from app.technical_analysis import get_technical_summary as _sync_get_technical_summary
+from app.telegram_bot import send_signals_to_telegram as _sync_send_signals_to_telegram
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+
+async def run_blocking(func: Callable[..., T], *args, **kwargs) -> T:
+    """Run a synchronous function in the default thread-pool executor.
+
+    Awaiting the returned future IS a cancellation point: if the enclosing
+    asyncio.Task is cancelled while this is pending, CancelledError is
+    raised here immediately (the underlying thread keeps running to
+    completion in the background, but its result is discarded).
+    """
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, functools.partial(func, *args, **kwargs))
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# ---------------------------------------------------------------------------
+# RSS fetching — one executor call per feed, cancellable between feeds
+# ---------------------------------------------------------------------------
+
+
+async def async_fetch_all_feeds(db: Session) -> list[News]:
+    """Cancellable equivalent of news_fetcher.fetch_all_feeds."""
+    new_items: list[News] = []
+
+    for feed_url in settings.RSS_FEEDS:
+        raw = await run_blocking(_fetch_feed_bytes, feed_url)  # <- cancel point
+        if raw is None:
+            continue
+
+        parsed = await run_blocking(feedparser.parse, raw)  # <- cancel point
+        if parsed.bozo and not parsed.entries:
+            logger.warning(f"Feed did not parse cleanly (bozo): {feed_url}")
+            continue
+
+        source_name = parsed.feed.get("title", feed_url)
+        feed_added: list[News] = []
+
+        for entry in parsed.entries:
+            link = entry.get("link")
+            title = (entry.get("title") or "").strip()
+            if not link or not title:
+                continue
+            if (
+                db.query(News)
+                .filter((News.link == link) | (News.normalized_title_hash == title_hash(title)))
+                .first()
+            ):
+                continue
+
+            published_at = _utc_now()
+            if entry.get("published_parsed"):
+                try:
+                    published_at = datetime(*entry.published_parsed[:6])
+                except (TypeError, ValueError):
+                    published_at = _utc_now()
+
+            news_item = News(
+                source=source_name,
+                title=title,
+                link=link,
+                published_at=published_at,
+                normalized_title_hash=title_hash(title),
+            )
+            db.add(news_item)
+            feed_added.append(news_item)
+
+        try:
+            db.commit()
+            new_items.extend(feed_added)
+        except IntegrityError:
+            db.rollback()
+            logger.warning(f"Unique constraint conflict saving feed {feed_url}")
+
+        await asyncio.sleep(0)  # yield control between feeds even on the happy path
+
+    for item in new_items:
+        try:
+            db.refresh(item)
+        except Exception:
+            pass
+
+    logger.info(f"Added {len(new_items)} new news item(s)")
+    return new_items
+
+
+# ---------------------------------------------------------------------------
+# AI analysis pipeline — one executor call per (news item x asset)
+# ---------------------------------------------------------------------------
+
+
+async def async_process_unprocessed_news(
+    db: Session, asset: str | None = None
+) -> list[Signal]:
+    """Cancellable equivalent of signal_engine.process_unprocessed_news.
+
+    Still used by refresh_asset (background signal generation / alerting).
+    The AI Analysis button uses async_generate_asset_report below instead.
+    """
+    targets = [normalize_ticker(asset)] if asset else all_tickers()
+
+    recent_news = db.query(News).order_by(News.fetched_at.desc()).limit(200).all()
+
+    fresh_signals: list[Signal] = []
+
+    for news_item in recent_news:
+        for ticker in targets:
+            if _is_processed_for(db, news_item.id, ticker):
+                continue
+            if not get_asset(ticker):
+                continue
+
+            title = news_item.title or ""
+            if not is_relevant_to_asset(title, ticker):
+                _mark_processed(db, news_item.id, ticker)
+                continue
+
+            ai_result = await run_blocking(analyze_news, title, ticker)  # <- cancel point
+
+            if ai_result is None:
+                logger.warning(f"AI unavailable for '{title}' / {ticker} — left unprocessed")
+                continue
+
+            for asset_data in ai_result:
+                signal = _create_signal_from_ai(db, news_item, asset_data, ticker)
+                if signal:
+                    fresh_signals.append(signal)
+
+            _mark_processed(db, news_item.id, ticker)
+
+    db.commit()
+    for signal in fresh_signals:
+        db.refresh(signal)
+
+    logger.info(f"Created {len(fresh_signals)} signal(s)")
+    return fresh_signals
+
+
+# ---------------------------------------------------------------------------
+# Market data — RSI chart / technical summary / signal push
+# ---------------------------------------------------------------------------
+
+
+async def async_generate_rsi_chart(asset: str, force_refresh: bool = False):
+    return await run_blocking(_sync_generate_rsi_chart, asset, force_refresh)
+
+
+async def async_get_technical_summary(asset: str):
+    return await run_blocking(_sync_get_technical_summary, asset)
+
+
+async def async_send_signals_to_telegram(signals: list, db, asset: str | None = None) -> None:
+    """send_signals_to_telegram does synchronous `requests.post` calls (Telegram
+    HTTP API) plus, for each strong signal, a synchronous RSI chart render —
+    push the whole thing to the executor so it can't freeze the event loop."""
+    await run_blocking(_sync_send_signals_to_telegram, signals, db, asset)
+
+
+async def async_build_morning_briefing(db, asset: str = "XAUUSD") -> dict:
+    """Cancellable wrapper around build_morning_briefing."""
+    return await run_blocking(_sync_build_morning_briefing, db, asset)
+
+
+async def async_portfolio_summary(db, asset: str = "XAUUSD") -> dict:
+    """Cancellable wrapper around portfolio_engine + mentor_engine.
+
+    Returns
+    -------
+    dict with keys "portfolio", "balance", and "mentor".
+    """
+    from app.portfolio_engine import get_balance_stats, get_portfolio_stats
+    from app.mentor_engine import get_discipline_check
+
+    portfolio = await run_blocking(get_portfolio_stats, db, asset, 30)
+    balance = await run_blocking(get_balance_stats, db, asset)
+    mentor = await run_blocking(get_discipline_check, db, asset)
+    return {"portfolio": portfolio, "balance": balance, "mentor": mentor}
+
+
+# ---------------------------------------------------------------------------
+# Single consolidated market report (the "AI Analysis" button)
+# ---------------------------------------------------------------------------
+#
+# Collects every relevant news item for the asset, analyzes anything not
+# yet analyzed (reusing the stored Signal for anything already processed —
+# NEVER re-calls the AI for the same news item), then makes exactly ONE
+# extra AI call to synthesize everything + the technical picture into a
+# single professional report. If that synthesis call fails, a non-AI
+# weighted-aggregation fallback is used instead so the user still gets a
+# report rather than an error.
+
+
+def select_news_for_period(items: list[dict], hours: int) -> list[dict]:
+    """Select the most relevant Gold news items for a given time window."""
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+
+    def _normalize_item(item):
+        published_at = getattr(item, "published_at", None)
+        if published_at is None and isinstance(item, dict):
+            published_at = item.get("published_at")
+        if published_at is None:
+            return None
+        if published_at.tzinfo is not None:
+            published_at = published_at.replace(tzinfo=None)
+
+        relevant_to_gold = getattr(item, "relevant_to_gold", True)
+        if relevant_to_gold is None and isinstance(item, dict):
+            relevant_to_gold = item.get("relevant_to_gold", True)
+        if not relevant_to_gold:
+            return None
+
+        severity = getattr(item, "severity", "HIGH")
+        if severity is None and isinstance(item, dict):
+            severity = item.get("severity", "HIGH")
+        severity = severity or "HIGH"
+        if severity not in {"CRITICAL", "HIGH", "MEDIUM"}:
+            severity = "HIGH"
+        if severity == "LOW":
+            return None
+        return published_at, severity, item
+
+    normalized = [entry for entry in (_normalize_item(item) for item in items) if entry is not None]
+    if not normalized:
+        return []
+
+    within_window = [
+        (published_at, severity, item)
+        for published_at, severity, item in normalized
+        if published_at >= cutoff
+    ]
+
+    if hours <= 24:
+        # 24 часа: HIGH + MEDIUM (CRITICAL тоже оставляем — они всегда важны)
+        pool = [entry for entry in within_window if entry[1] in {"HIGH", "MEDIUM", "CRITICAL"}]
+        if not pool:
+            pool = [entry for entry in normalized if entry[1] in {"HIGH", "MEDIUM", "CRITICAL"}]
+        pool.sort(key=lambda entry: entry[0], reverse=True)
+        return [item for _, _, item in pool]
+
+    critical = [entry for entry in within_window if entry[1] == "CRITICAL"]
+    if not critical:
+        critical = [entry for entry in normalized if entry[1] == "CRITICAL"]
+    if critical:
+        critical.sort(key=lambda entry: entry[0], reverse=True)
+        return [item for _, _, item in critical]
+
+    # Нет ни одной CRITICAL — fallback на HIGH, чтобы не возвращать пусто
+    high = [entry for entry in within_window if entry[1] == "HIGH"]
+    if not high:
+        high = [entry for entry in normalized if entry[1] == "HIGH"]
+    high.sort(key=lambda entry: entry[0], reverse=True)
+    return [item for _, _, item in high]
+
+
+def _aggregate_fallback(items: list[dict]) -> dict:
+    """Used only if the AI synthesis call fails. Confidence-weighted vote
+    across the individually-analyzed news items."""
+    score = 0.0
+    weight_total = 0.0
+
+    for it in items:
+        d = normalize_direction(it.get("direction") or "")
+        c = float(it.get("confidence") or 0)
+        weight_total += c
+        if d == "UP":
+            score += c
+        elif d == "DOWN":
+            score -= c
+
+    if weight_total == 0:
+        direction, confidence = "NEUTRAL", 0.0
+    else:
+        ratio = score / weight_total  # -1..1
+        confidence = round(abs(ratio) * (weight_total / len(items)), 1)
+        if ratio > 0.15:
+            direction = "UP"
+        elif ratio < -0.15:
+            direction = "DOWN"
+        else:
+            direction = "NEUTRAL"
+
+    directions = {normalize_direction(it.get("direction") or "") for it in items}
+    risk_level = "HIGH" if len(directions) > 1 else "MEDIUM"
+    recommendation = {"UP": "BUY", "DOWN": "SELL", "NEUTRAL": "HOLD"}[direction]
+
+    return {
+        "direction": direction,
+        "confidence": confidence,
+        "news_summary": [str(it["title"]) for it in items[:8]],
+        "reasoning": (
+            f"Aggregated from {len(items)} analyzed news item(s) using a "
+            "confidence-weighted vote; the AI narrative synthesis step was "
+            "unavailable for this report."
+        ),
+        "recommendation": recommendation,
+        "risk_level": risk_level,
+    }
+
+
+def _finalize_report(
+    ticker: str,
+    items: list[dict],
+    technical: dict | None,
+    synthesis: dict | None,
+) -> dict:
+    data = synthesis if synthesis else _aggregate_fallback(items)
+
+    direction = normalize_direction(str(data.get("direction") or "NEUTRAL"))
+    if direction not in {"UP", "DOWN", "NEUTRAL"}:
+        direction = "NEUTRAL"
+
+    try:
+        confidence = max(0.0, min(100.0, float(data.get("confidence") or 0)))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    news_summary = data.get("news_summary") or []
+    if not isinstance(news_summary, list):
+        news_summary = [str(news_summary)]
+    news_summary = [str(b).strip() for b in news_summary if str(b).strip()][:8]
+
+    recommendation = str(data.get("recommendation") or "").upper()
+    if recommendation not in {"BUY", "SELL", "HOLD"}:
+        recommendation = {"UP": "BUY", "DOWN": "SELL", "NEUTRAL": "HOLD"}[direction]
+
+    risk_level = str(data.get("risk_level") or "").upper()
+    if risk_level not in {"LOW", "MEDIUM", "HIGH"}:
+        risk_level = "MEDIUM"
+
+    reasoning = str(data.get("reasoning") or "").strip()
+
+    return {
+        "ticker": ticker,
+        "direction": direction,
+        "confidence": round(confidence, 1),
+        "news_summary": news_summary,
+        "reasoning": reasoning,
+        "recommendation": recommendation,
+        "risk_level": risk_level,
+        "technical": technical,
+        "news_count": len(items),
+        "generated_at": _utc_now(),
+        "ai_synthesized": synthesis is not None,
+    }
+
+
+# How many per-news AI classifications run concurrently inside
+# async_generate_news_period_report. Each classification is a cheap flash-model
+# call on a PAID model (deepseek-v4-flash / gpt-4o-mini), which OpenRouter does
+# not rate-limit at the platform level (only :free variants have a 20 RPM cap).
+# 10 concurrent requests are comfortably safe; any provider-side 429 is already
+# retried with backoff by _call_completion.
+_CLASSIFY_CONCURRENCY = 10
+
+
+async def async_generate_news_period_report(db: Session, hours: int = 24) -> dict:
+    """Generate a single Gold-news summary for a selected period."""
+    try:
+        await async_fetch_all_feeds(db)
+    except Exception as exc:
+        logger.warning("async_generate_news_period_report feed fetch failed: %s", exc)
+
+    # Period-dependent query limit: longer periods need more candidates so that
+    # select_news_for_period (which filters by severity) doesn't degenerate into
+    # the same top-80 set regardless of window.  At ~60 news/day, 30 days would
+    # be ~1800 candidates; we cap at 900 to avoid overloading the AI classifier
+    # while still giving the severity filter enough material to work with.
+    _PERIOD_QUERY_LIMITS: dict[int, int] = {
+        24: 100,
+        120: 300,
+        360: 600,
+        720: 900,
+    }
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+    query = db.query(News).filter(News.published_at >= cutoff).order_by(News.published_at.desc())
+    limit = _PERIOD_QUERY_LIMITS.get(hours, 300)
+    if hasattr(query, "limit"):
+        query = query.limit(limit)
+    news_items = query.all()
+
+    if not news_items:
+        return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    # Local import to avoid a circular dependency: telegram_handlers imports async_helpers.
+    from app.bot.handlers.news import _check_gold_cache, _save_gold_cache
+
+    # Per-news classification is the expensive part of this report: one AI call
+    # per uncached item, previously done one item at a time on the event loop
+    # (DeepSeek V4 Pro with thinking on => 6+ min for a 24h period). Now run the
+    # blocking AI calls concurrently through run_blocking, capped by a semaphore
+    # so we stay well under OpenRouter rate limits. DB cache reads/writes stay
+    # on the event-loop thread (SQLite sessions are not thread-safe). asyncio.
+    # gather preserves news_items order, so the classifier sees the same order
+    # as before.
+    semaphore = asyncio.Semaphore(_CLASSIFY_CONCURRENCY)
+
+    async def _classify_item(item: News) -> dict | None:
+        cached = _check_gold_cache(db, item.id)
+        if cached is not None:
+            if cached.relevant_to_gold and cached.translated_title:
+                logger.info("reused cached classification for news_id=%s", item.id)
+                return {
+                    "title": item.title,
+                    "translated_title": cached.translated_title,
+                    "source": item.source,
+                    "link": item.link,
+                    "severity": cached.severity or "HIGH",
+                    "published_at": item.published_at,
+                }
+            return None
+
+        async with semaphore:
+            result = await run_blocking(classify_gold_news_item, item.title or "")
+        if result.get("translated_title") is not None:
+            _save_gold_cache(
+                db,
+                item.id,
+                result.get("relevant_to_gold", False),
+                result.get("severity") or "HIGH",
+                result.get("translated_title"),
+            )
+        if not result.get("relevant_to_gold"):
+            return None
+        return {
+            "title": item.title,
+            "translated_title": result.get("translated_title") or item.title,
+            "source": item.source,
+            "link": item.link,
+            "severity": result.get("severity") or "HIGH",
+            "published_at": item.published_at,
+        }
+
+    results = await asyncio.gather(*(_classify_item(item) for item in news_items))
+    classified: list[dict] = [r for r in results if r is not None]
+
+    if not classified:
+        return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    selected = select_news_for_period(classified, hours)
+    if not selected:
+        return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    # For long periods (15d/30d), also fetch calendar events from the archive
+    calendar_events = None
+    if hours >= 360:  # 15 days or more
+        try:
+            from app.models import EconomicEvent
+            
+            # Fetch calendar events for the same period
+            calendar_query = db.query(EconomicEvent).filter(
+                EconomicEvent.event_date >= cutoff
+            ).order_by(EconomicEvent.event_date.desc())
+            
+            calendar_items = calendar_query.all()
+            
+            if calendar_items:
+                calendar_events = []
+                for event in calendar_items:
+                    calendar_events.append({
+                        "date": event.event_date.isoformat() if event.event_date else "",
+                        "currency": event.currency,
+                        "country": event.country_ru,
+                        "event": event.title,
+                        "importance": event.importance,
+                        "forecast": event.forecast or "",
+                        "previous": event.previous or "",
+                        "actual": event.actual or "",
+                    })
+                logger.info(f"Added {len(calendar_events)} calendar events to period report")
+        except Exception as exc:
+            logger.warning(f"Failed to fetch calendar events for period report: {exc}")
+
+    report = synthesize_news_period_report(selected, asset="XAUUSD", calendar_events=calendar_events)
+    return {
+        "empty": False,
+        "report": report,
+        "selected_count": len(selected),
+        "selected_news": selected,
+    }
+
+
+async def async_generate_asset_report(
+    db: Session, asset: str, news_window: int = 50
+) -> dict | None:
+    """
+    Build ONE consolidated market report for `asset`.
+
+    Steps:
+    1. Pull the most recent `news_window` news items and keep the ones
+       relevant to this asset.
+    2. For each relevant item: if it was already analyzed for this asset,
+       reuse the stored Signal (no AI call). Otherwise analyze it now.
+    3. If nothing relevant / no signals resulted -> return None (caller
+       should tell the user there's nothing to report).
+    4. Fetch a technical snapshot (best-effort; report still works without it).
+    5. Make ONE synthesis AI call combining every item + the technicals into
+       a single analyst-style report. Falls back to a non-AI aggregation if
+       that call fails.
+
+    Every `await` below is a cancellation point, so switching screens while
+    this runs still interrupts promptly.
+    """
+    ticker = normalize_ticker(asset)
+
+    recent_news = (
+        db.query(News).order_by(News.fetched_at.desc()).limit(news_window).all()
+    )
+    relevant_news = [n for n in recent_news if is_relevant_to_asset(n.title or "", ticker)]
+
+    if not relevant_news:
+        return None
+
+    items: list[dict] = []  # feeds the synthesis prompt
+    signals_touched: list[Signal] = []
+
+    for news_item in relevant_news:
+        if _is_processed_for(db, news_item.id, ticker):
+            # Already analyzed in a previous run — reuse it, don't re-call the AI.
+            existing = (
+                db.query(Signal)
+                .filter(Signal.news_id == news_item.id, Signal.asset == ticker)
+                .order_by(Signal.created_at.desc())
+                .first()
+            )
+            if existing:
+                signals_touched.append(existing)
+                items.append(
+                    {
+                        "title": news_item.title,
+                        "direction": existing.direction,
+                        "confidence": existing.confidence,
+                        "reasoning": existing.reasoning,
+                    }
+                )
+            continue
+
+        title = news_item.title or ""
+        ai_result = await run_blocking(analyze_news, title, ticker)  # <- cancel point
+
+        if ai_result is None:
+            logger.warning(f"AI unavailable for '{title}' / {ticker} — left unprocessed")
+            continue
+
+        for asset_data in ai_result:
+            signal = _create_signal_from_ai(db, news_item, asset_data, ticker)
+            if signal:
+                signals_touched.append(signal)
+                items.append(
+                    {
+                        "title": news_item.title,
+                        "direction": signal.direction,
+                        "confidence": signal.confidence,
+                        "reasoning": signal.reasoning,
+                    }
+                )
+
+        _mark_processed(db, news_item.id, ticker)
+
+    db.commit()
+    for s in signals_touched:
+        db.refresh(s)
+
+    if not items:
+        return None
+
+    technical: dict | None = None
+    try:
+        technical = await async_get_technical_summary(ticker)  # <- cancel point
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.warning(f"Technical summary unavailable for {ticker}: {e}")
+
+    synthesis = await run_blocking(synthesize_asset_report, ticker, items, technical)  # <- cancel point
+
+    return _finalize_report(ticker, items, technical, synthesis)
