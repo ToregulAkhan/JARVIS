@@ -124,9 +124,36 @@
     });
 
     var totalPnl = pfSumAmounts(closed);
-    var currentBalance = (b.current_balance !== undefined && b.current_balance !== null) ? Number(b.current_balance) : null;
-    var startBalance = currentBalance !== null ? (currentBalance - totalPnl) : (dd.start_balance !== undefined ? dd.start_balance : null);
-    var overallPct = (startBalance && startBalance !== 0) ? (totalPnl / startBalance * 100) : null;
+
+    // Начальный капитал
+    var startBalance = (dd.start_balance !== undefined && dd.start_balance !== null)
+      ? Number(dd.start_balance)
+      : null;
+
+    // Если начальный баланс не пришёл из drawdown,
+    // пробуем вычислить его через текущий баланс API
+    var apiCurrentBalance =
+      (b.current_balance !== undefined && b.current_balance !== null)
+        ? Number(b.current_balance)
+        : null;
+
+    if (startBalance === null && apiCurrentBalance !== null) {
+      startBalance = apiCurrentBalance - totalPnl;
+    }
+
+    // Текущий капитал = начальный капитал + результат всех закрытых сделок
+    var currentBalance = null;
+
+    if (startBalance !== null) {
+      currentBalance = startBalance + totalPnl;
+    } else if (apiCurrentBalance !== null) {
+      currentBalance = apiCurrentBalance;
+    }
+
+    var overallPct =
+      (startBalance !== null && startBalance !== 0 && currentBalance !== null)
+        ? ((currentBalance - startBalance) / startBalance * 100)
+        : null;
 
     var wins = closed.filter(function (t) { return t.is_profit === true || (t.result_amount > 0); }).length;
     var losses = closed.length - wins;
@@ -135,8 +162,8 @@
     // ── Стат-карточки ──
     var statsEl = document.getElementById("pf-stats");
     if (statsEl) {
-      statsEl.appendChild(pfStatCard("Баланс", startBalance !== null ? ("$" + money(startBalance)) : "—", "", "c-purple", "💼",
-        "Начальный: " + (startBalance !== null ? ("$" + money(startBalance)) : "—"), ""));
+      statsEl.appendChild(pfStatCard("Баланс", currentBalance !== null ? ("$" + money(currentBalance)) : "—", "", "c-purple", "💼",
+        "", ""));
       statsEl.appendChild(pfStatCard("Текущий баланс", currentBalance !== null ? ("$" + money(currentBalance)) : "—", "", "c-purple", "📈",
         (overallPct !== null ? (overallPct >= 0 ? "↑ " : "↓ ") + pct(overallPct) : "—"), cls(overallPct)));
       statsEl.appendChild(pfStatCard("Всего сделок", String(all.length), "", "c-blue", "💼",

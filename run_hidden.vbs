@@ -1,2 +1,5 @@
 Set objShell = CreateObject("WScript.Shell")
-objShell.Run "C:\Users\Zenbook\Desktop\trading_ai_assistant_3\start_bot.bat", 0, False
+
+objShell.CurrentDirectory = "C:\Users\Zenbook\Desktop\jarvis"
+
+objShell.Run """C:\Users\Zenbook\Desktop\jarvis\start_bot.bat""", 0, False
