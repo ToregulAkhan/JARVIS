@@ -4,29 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JARVIS — Trading AI Assistant</title>
-<script src="/static/marked.min.js"></script>
+<script src="/static/marked.min.js?v=20260811d"></script>
   <!-- ── Стили: вынесены из inline <style> в отдельные файлы (Фаза 1). ──
        Порядок подключения = порядок правил в исходном inline-стиле. -->
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/base.css">
-  <link rel="stylesheet" href="/static/css/layout.css">
-  <link rel="stylesheet" href="/static/css/components/sidebar.css">
-  <link rel="stylesheet" href="/static/css/components/ptt-button.css">
-  <link rel="stylesheet" href="/static/css/components/answer.css">
-  <link rel="stylesheet" href="/static/css/components/tool-cards.css">
-  <link rel="stylesheet" href="/static/css/components/jarvis-widget.css">
-  <link rel="stylesheet" href="/static/css/components/trade-card.css">
-  <link rel="stylesheet" href="/static/css/components/menu-card.css">
-  <link rel="stylesheet" href="/static/css/components/dash-board.css">
-  <link rel="stylesheet" href="/static/css/components/portfolio.css">
-  <link rel="stylesheet" href="/static/css/components/calendar.css">
-  <link rel="stylesheet" href="/static/css/components/result-cards.css">
-  <link rel="stylesheet" href="/static/css/components/news.css">
-  <link rel="stylesheet" href="/static/css/components/forms.css">
-  <link rel="stylesheet" href="/static/css/components/screenshots.css">
-  <link rel="stylesheet" href="/static/css/components/modal.css">
+  <link rel="stylesheet" href="/static/css/tokens.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/base.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/layout.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/sidebar.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/ptt-button.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/answer.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/tool-cards.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/jarvis-widget.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/trade-card.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/menu-card.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/dash-board.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/portfolio.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/calendar.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/result-cards.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/news.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/forms.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/screenshots.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/modal.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/trade-analyze.css?v=20260811d">
   <!-- Медиа-правила собраны в конце — см. примечание в responsive.css -->
-  <link rel="stylesheet" href="/static/css/responsive.css">
+  <link rel="stylesheet" href="/static/css/responsive.css?v=20260811d">
 
 </head>
 <body>
@@ -157,8 +158,70 @@
 
     <!-- ══ 🧠 Похожие ситуации ══ -->
     <div id="screen-similar" class="screen">
-      <div class="page-title">🧠 Похожие ситуации</div>
+
+      <div class="trades-header">
+        <div class="trades-header-main">
+          <span class="trades-header-icon">🧠</span>
+          <div class="trades-header-text">
+            <div class="trades-header-title">Похожие ситуации</div>
+            <div class="trades-header-sub">Опишите текущую рыночную ситуацию или загрузите график — мы найдём похожие сделки из вашей базы</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="trade-analyze-grid">
+
+        <!-- Опишите ситуацию -->
+        <div class="trade-analyze-card">
+          <div class="tac-head">
+            <span class="tac-icon">✏️</span>
+            <div class="tac-head-text">
+              <div class="tac-title">Опишите ситуацию на рынке</div>
+              <div class="tac-sub">Чем подробнее — тем точнее результаты</div>
+            </div>
+          </div>
+          <textarea id="sim-desc" class="ta-textarea" maxlength="1000" placeholder="Например: золото пробило сопротивление 2450 и держится выше него, объёмы растут, тренд восходящий на H1…"></textarea>
+          <div class="ta-foot">
+            <span id="sim-desc-count" class="ta-counter">0 / 1000</span>
+            <button type="button" class="form-btn ta-submit-btn" id="sim-submit">✨ Анализировать</button>
+          </div>
+        </div>
+
+        <div class="tac-divider"><span>или</span></div>
+
+        <!-- Загрузите скриншот -->
+        <div class="trade-analyze-card">
+          <div class="tac-head">
+            <span class="tac-icon">🖼</span>
+            <div class="tac-head-text">
+              <div class="tac-title">Загрузите скриншот графика</div>
+              <div class="tac-sub">Поддерживаются JPG, PNG, WebP</div>
+            </div>
+          </div>
+          <label id="sim-dropzone" class="ta-dropzone ta-dropzone--tall" for="sim-file">
+            <span class="ta-drop-ico">⬆️</span>
+            <span class="ta-drop-text">Перетащите файл сюда или <span class="ta-drop-link">нажмите для выбора</span></span>
+            <span class="ta-drop-hint">Макс. размер: 8MB</span>
+          </label>
+          <input type="file" id="sim-file" accept="image/*" class="ta-file-input">
+          <div id="sim-file-preview" class="file-preview-box"></div>
+        </div>
+
+      </div>
+
+      <div class="trade-results-head">
+        <div class="tr-title-row">
+          <div class="tr-title">Найденные похожие сделки</div>
+          <span id="sim-count-badge" class="tr-count-badge" style="display:none">0</span>
+        </div>
+        <div class="tr-sub">На основе вашей базы данных</div>
+      </div>
       <div id="similar-content"></div>
+
+      <div class="tip-banner">
+        <span class="tip-icon">💡</span>
+        <span>Совет: чем точнее вы опишете ситуацию или загрузите качественный скриншот, тем лучше будут результаты.</span>
+      </div>
     </div>
 
     <!-- ══ 💼 Portfolio ══ -->
@@ -256,28 +319,57 @@
       <div id="withdraw-result" class="answer"></div>
     </div>
 
-    <!-- ══ 📈 Trades ══ -->
+    <!-- ══ ⚡ Сделки ══ -->
     <div id="screen-trades" class="screen">
-      <div class="page-title">📈 Trades</div>
-      <div class="menu-grid menu-grid--compact">
-        <button type="button" class="menu-card" data-screen="trades-new">
-          <span class="mc-icon green">➕</span>
-          <span class="mc-body"><span class="mc-title">New Trade</span><span class="mc-sub">Записать сделку</span></span>
+
+      <div class="trades-header">
+        <div class="trades-header-main">
+          <span class="trades-header-icon">⚡</span>
+          <div class="trades-header-text">
+            <div class="trades-header-title">Сделки</div>
+            <div class="trades-header-sub">Загружайте графики или описывайте рынок — получайте похожие сделки из вашей базы</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="trades-menu-grid">
+        <button type="button" class="trades-menu-card" data-screen="trades-new">
+          <span class="tmc-icon purple">➕</span>
+          <div class="tmc-body">
+            <div class="tmc-title">Новая сделка</div>
+            <div class="tmc-sub">Загрузите график или опишите рынок для поиска похожих сделок</div>
+          </div>
+          <span class="tmc-arrow purple">→</span>
         </button>
-        <button type="button" class="menu-card" data-screen="trades-history">
-          <span class="mc-icon blue">📜</span>
-          <span class="mc-body"><span class="mc-title">Trade History</span><span class="mc-sub">Журнал сделок</span></span>
+        <button type="button" class="trades-menu-card" data-screen="trades-stats">
+          <span class="tmc-icon green">📊</span>
+          <div class="tmc-body">
+            <div class="tmc-title">Статистика</div>
+            <div class="tmc-sub">Анализ вашей торговли и эффективности стратегий</div>
+          </div>
+          <span class="tmc-arrow green">→</span>
         </button>
-        <button type="button" class="menu-card" data-screen="trades-stats">
-          <span class="mc-icon gold">📊</span>
-          <span class="mc-body"><span class="mc-title">Statistics</span><span class="mc-sub">Win-rate, RR, просадка</span></span>
+        <button type="button" class="trades-menu-card" data-screen="trades-history">
+          <span class="tmc-icon amber">🕒</span>
+          <div class="tmc-body">
+            <div class="tmc-title">История сделок</div>
+            <div class="tmc-sub">Просмотр и фильтрация всех ваших сделок</div>
+          </div>
+          <span class="tmc-arrow amber">→</span>
         </button>
-        <button type="button" class="menu-card" data-screen="trades-screenshot">
-          <span class="mc-icon purple">📷</span>
-          <span class="mc-body"><span class="mc-title">Analyze Screenshot</span><span class="mc-sub">Описание сделки → похожие</span></span>
+        <button type="button" class="trades-menu-card" data-screen="trades-screenshot">
+          <span class="tmc-icon blue">📷</span>
+          <div class="tmc-body">
+            <div class="tmc-title">Анализ скриншота</div>
+            <div class="tmc-sub">Загрузите скриншот и получите детальный разбор</div>
+          </div>
+          <span class="tmc-arrow blue">→</span>
         </button>
       </div>
+
       <div id="trades-content"></div>
+
+      <div id="trades-summary" class="trades-summary-strip"></div>
     </div>
 
     <!-- ══ ➕ New Trade ══ -->
@@ -393,7 +485,21 @@
 
     <!-- ══ 🗓 P&L Календарь (полноразмерный, листается по месяцам) ══ -->
     <div id="screen-calendar-pnl" class="screen">
-      <div class="page-title">🗓 Календарь прибыли</div>
+      <div class="cal-page-head">
+        <div class="page-title">🗓 Календарь прибыли</div>
+        <div class="cal-toolbar">
+          <label class="cal-month-pill" for="cal-month-input" title="Выбрать месяц">
+            <span class="cal-pill-ico">📅</span>
+            <span id="cal-pill-label">—</span>
+            <input type="month" id="cal-month-input" class="cal-month-input">
+            <span class="cal-pill-chevron">⌄</span>
+          </label>
+          <div class="cal-nav-pair">
+            <button type="button" id="cal-prev-btn" class="cal-nav-btn" title="Предыдущий месяц">‹</button>
+            <button type="button" id="cal-next-btn" class="cal-nav-btn" title="Следующий месяц">›</button>
+          </div>
+        </div>
+      </div>
       <div id="calendar-pnl-content" class="cal-full"></div>
     </div>
 
@@ -440,19 +546,19 @@
 </div>
 
 
-<script src="/static/js/core/dom-helpers.js"></script>
-<script src="/static/js/core/api.js"></script>
-<script src="/static/js/screens/trades.js"></script>
-<script src="/static/js/screens/dashboard.js"></script>
-<script src="/static/js/voice.js"></script>
-<script src="/static/js/screens/analysis.js"></script>
-<script src="/static/js/screens/news.js"></script>
-<script src="/static/js/screens/calendar.js"></script>
-<script src="/static/js/screens/portfolio.js"></script>
-<script src="/static/js/screens/similar.js"></script>
-<script src="/static/js/screens/screenshots.js"></script>
-<script src="/static/js/core/navigation.js"></script>
-<script src="/static/js/main.js"></script>
+<script src="/static/js/core/dom-helpers.js?v=20260811d"></script>
+<script src="/static/js/core/api.js?v=20260811d"></script>
+<script src="/static/js/screens/trades.js?v=20260811d"></script>
+<script src="/static/js/screens/dashboard.js?v=20260811d"></script>
+<script src="/static/js/voice.js?v=20260811d"></script>
+<script src="/static/js/screens/analysis.js?v=20260811d"></script>
+<script src="/static/js/screens/news.js?v=20260811d"></script>
+<script src="/static/js/screens/calendar.js?v=20260811d"></script>
+<script src="/static/js/screens/portfolio.js?v=20260811d"></script>
+<script src="/static/js/screens/similar.js?v=20260811d"></script>
+<script src="/static/js/screens/screenshots.js?v=20260811d"></script>
+<script src="/static/js/core/navigation.js?v=20260811d"></script>
+<script src="/static/js/main.js?v=20260811d"></script>
 <script>
   (function () {
     var el = document.getElementById("dash-date-text");

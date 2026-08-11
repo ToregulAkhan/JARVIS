@@ -107,3 +107,12 @@
 @media (max-width: 480px) {
   .shot-grid { grid-template-columns: 1fr; }
 }
+
+/* Полноразмерный P&L-календарь на узких экранах: заголовок в столбик,
+   недельная строка теряет мини-график, чтобы не переполнять ширину. */
+@media (max-width: 640px) {
+  .cal-page-head { flex-direction: column; align-items: stretch; }
+  .cal-toolbar { justify-content: space-between; }
+  .cal-week-row { grid-template-columns: 36px 1fr auto; }
+  .cal-week-spark, .cal-week-chevron { display: none; }
+}

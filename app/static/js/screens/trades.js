@@ -75,14 +75,60 @@ Statistics, удаление сделки, форматирование дат.
     clearResultEl(el);
     menuRun("trades", function () { return menuRequest("/api/trades/open?asset=" + MENU_ASSET); }, function (d) {
       if (!d.count || !d.trades || !d.trades.length) {
-        renderInto(el, emptyCard("📭", "Открытых сделок нет",
-          "По " + MENU_ASSET + " сейчас нет открытых позиций."));
+        var empty = emptyCard("📭", "Открытых сделок нет",
+          "По " + MENU_ASSET + " сейчас нет открытых позиций.");
+        var cta = mkEl("button", "form-btn", "➕ Создать первую сделку");
+        cta.type = "button";
+        cta.style.marginTop = "var(--space-3)";
+        cta.setAttribute("data-screen", "trades-new");
+        empty.appendChild(cta);
+        renderInto(el, empty);
         return;
       }
       var wrap = mkEl("div", "result-wrap");
       d.trades.forEach(function (t) { wrap.appendChild(tradeCard(t)); });
       renderInto(el, wrap);
     });
+    renderTradesSummaryStrip();
+  }
+
+
+
+  // Нижняя строка статистики на странице «Сделки» (Всего/Прибыльных/Убыточных/
+  // Средний RRR/Всего прибыль) — те же цифры, что и на экране Statistics,
+  // из /api/trades/stats, просто в компактном виде.
+
+  function renderTradesSummaryStrip() {
+    var strip = document.getElementById("trades-summary");
+    if (!strip) return;
+    menuRequest("/api/trades/stats?asset=" + MENU_ASSET).then(function (res) {
+      if (!res.ok || !res.data) { strip.innerHTML = ""; return; }
+      var o = res.data.overall || {};
+      var total = o.total_trades || 0;
+      if (!total) { strip.innerHTML = ""; return; }
+      var lossRate = (o.win_rate_pct === null || o.win_rate_pct === undefined) ? null : Math.max(0, 100 - o.win_rate_pct);
+      strip.innerHTML = "";
+      strip.appendChild(summaryTile("🧮", "Всего сделок", String(total), null, null));
+      strip.appendChild(summaryTile("📈", "Прибыльных", String(o.wins || 0),
+        (o.win_rate_pct === null || o.win_rate_pct === undefined) ? null : pct(o.win_rate_pct, 1), "pos"));
+      strip.appendChild(summaryTile("📉", "Убыточных", String(o.losses || 0),
+        lossRate === null ? null : pct(lossRate, 1), "neg"));
+      strip.appendChild(summaryTile("⚖️", "Средний RRR", (o.avg_rr === null || o.avg_rr === undefined) ? "—" : ("1:" + o.avg_rr.toFixed(2)), null, null));
+      strip.appendChild(summaryTile("💰", "Всего прибыль", pct(o.net_profit_pct), null, cls(o.net_profit_pct)));
+    }).catch(function () { strip.innerHTML = ""; });
+  }
+
+  function summaryTile(icon, label, value, subValue, valueCls) {
+    var t = mkEl("div", "ts-tile");
+    t.appendChild(mkEl("span", "ts-icon", icon));
+    var body = mkEl("div", "ts-body");
+    body.appendChild(mkEl("div", "ts-label", label));
+    var row = mkEl("div", "ts-value-row");
+    row.appendChild(mkEl("span", "ts-value" + (valueCls ? " " + valueCls : ""), value));
+    if (subValue) row.appendChild(mkEl("span", "ts-sub " + (valueCls || ""), subValue));
+    body.appendChild(row);
+    t.appendChild(body);
+    return t;
   }
 
 

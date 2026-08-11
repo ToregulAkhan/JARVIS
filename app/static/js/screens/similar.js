@@ -2,9 +2,11 @@
  * js/similar.js
  * Похожие ситуации: форма (текст/скриншот) и отрисовка результатов.
  * ============================================================
- * Модуль Фазы 1: выделен из jarvis.html без изменения поведения.
- * Паттерн: (function (J) { ... })(window.JARVIS); импорты —
- * алиасы из J, экспорты — Object.assign(J, {...}).
+ * Фаза 2 (редизайн): форма теперь статична в jarvis.html (не создаётся
+ * JS-ом), этот модуль только привязывает обработчики один раз и рендерит
+ * результаты в #similar-content. Паттерн модуля не изменён:
+ * (function (J) { ... })(window.JARVIS); импорты — алиасы из J,
+ * экспорты — Object.assign(J, {...}).
  */
 (function (J) {
   "use strict";
@@ -22,51 +24,90 @@
   var menuRun = J.menuRun;
   var pct = J.pct;
 
-  /* ===== тело модуля (перенесено 1:1 из jarvis.html) ===== */
+  /* ===== тело модуля ===== */
 
 
 
-  // Карточка одной похожей ситуации: дата + направление, заметный итог,
-
-  // «похоже по» и заметка — вторичным текстом.
+  // Карточка одной похожей ситуации — строка со значком актива, бейджем
+  // направления, датой, описанием совпадения и результатом сделки.
+  // Использует только реальные поля ответа /api/similar-situations —
+  // никаких выдуманных RRR/похожести%, которых бэкенд не отдаёт.
 
   function situationCard(sit, index) {
     var card = mkEl("div", "situation-card");
 
-    var head = mkEl("div", "sc-head");
-    head.appendChild(mkEl("span", "sc-date", "#" + (index + 1) + " · " + (sit.date || "—")));
-    if (sit.direction) head.appendChild(mkEl("span", "pill " + String(sit.direction).toLowerCase(), sit.direction));
-    if (sit.has_screenshot) head.appendChild(mkEl("span", "pill", "📷"));
-    card.appendChild(head);
+    var icon = mkEl("div", "sc-asset-icon", "📈");
+    card.appendChild(icon);
 
-    // Итог: ✅/❌ с цветом и % результата
-    var out = mkEl("div", "sc-outcome");
-    if (typeof sit.result_pct === "number") {
-      var ok = sit.result_pct > 0;
-      var pctTxt = pct(sit.result_pct);
-      out.appendChild(mkEl("span", null, ok ? "✅" : "❌"));
-      out.appendChild(mkEl("span", "sc-result " + (ok ? "pos" : "neg"), pctTxt));
-      if (sit.outcome) out.appendChild(mkEl("span", "sc-meta", sit.outcome));
-    } else if (sit.was_correct === true) {
-      out.appendChild(mkEl("span", null, "✅"));
-      out.appendChild(mkEl("span", "sc-result pos", "Верно"));
-      if (sit.outcome) out.appendChild(mkEl("span", "sc-meta", sit.outcome));
-    } else if (sit.was_correct === false) {
-      out.appendChild(mkEl("span", null, "❌"));
-      out.appendChild(mkEl("span", "sc-result neg", "Ошибка"));
-      if (sit.outcome) out.appendChild(mkEl("span", "sc-meta", sit.outcome));
-    } else if (sit.outcome) {
-      out.appendChild(mkEl("span", "sc-meta", sit.outcome));
-    }
-    card.appendChild(out);
+    var body = mkEl("div", "sc-body");
+
+    var head = mkEl("div", "sc-head");
+    if (sit.direction) head.appendChild(mkEl("span", "pill " + String(sit.direction).toLowerCase(), sit.direction === "BUY" ? "Покупка" : (sit.direction === "SELL" ? "Продажа" : sit.direction)));
+    head.appendChild(mkEl("span", "sc-date", (sit.date || "—")));
+    if (sit.has_screenshot) head.appendChild(mkEl("span", "sc-shot-badge", "📷"));
+    body.appendChild(head);
 
     if (sit.similarity_reason) {
-      card.appendChild(mkEl("div", "sc-meta", "💡 Похоже по: " + sit.similarity_reason));
+      body.appendChild(mkEl("div", "sc-desc", sit.similarity_reason));
+    } else if (sit.notes) {
+      body.appendChild(mkEl("div", "sc-desc", sit.notes));
     }
-    if (sit.notes) {
-      card.appendChild(mkEl("div", "sc-notes", "📌 " + sit.notes));
+
+    card.appendChild(body);
+
+    var stats = mkEl("div", "sc-stats");
+
+    if (typeof sit.result_pct === "number") {
+      var ok = sit.result_pct > 0;
+      var st1 = mkEl("div", "sc-stat");
+      st1.appendChild(mkEl("div", "sc-stat-label", "Результат"));
+      st1.appendChild(mkEl("div", "sc-stat-value " + (ok ? "pos" : "neg"), pct(sit.result_pct)));
+      stats.appendChild(st1);
     }
+
+    var outcomeText = null, outcomeCls = "";
+    if (sit.was_correct === true) { outcomeText = "✅ Верно"; outcomeCls = "pos"; }
+    else if (sit.was_correct === false) { outcomeText = "❌ Ошибка"; outcomeCls = "neg"; }
+    else if (sit.outcome) { outcomeText = sit.outcome; }
+    if (outcomeText) {
+      var st2 = mkEl("div", "sc-stat");
+      st2.appendChild(mkEl("div", "sc-stat-label", "Итог"));
+      st2.appendChild(mkEl("div", "sc-stat-value " + outcomeCls, outcomeText));
+      stats.appendChild(st2);
+    }
+
+    card.appendChild(stats);
+
+    if (sit.notes && sit.similarity_reason) {
+      var moreBtn = mkEl("button", "sc-more-btn", "Подробнее →");
+      moreBtn.type = "button";
+      var notesBox = mkEl("div", "sc-notes-full", "📌 " + sit.notes);
+      notesBox.style.display = "none";
+      moreBtn.addEventListener("click", function () {
+        var open = notesBox.style.display !== "none";
+        notesBox.style.display = open ? "none" : "block";
+        moreBtn.textContent = open ? "Подробнее →" : "Свернуть ↑";
+      });
+      body.appendChild(notesBox);
+      card.appendChild(moreBtn);
+    }
+
     return card;
+  }
+
+
+
+  // Счётчик найденных ситуаций — бейдж рядом с заголовком «Найденные похожие сделки».
+
+  function setCountBadge(n) {
+    var badge = document.getElementById("sim-count-badge");
+    if (!badge) return;
+    if (typeof n === "number" && n > 0) {
+      badge.textContent = String(n);
+      badge.style.display = "inline-flex";
+    } else {
+      badge.style.display = "none";
+    }
   }
 
 
@@ -77,17 +118,23 @@
     if (!container) return;
     var wrap = mkEl("div", "result-wrap");
     if (d.status === "need_description") {
+      setCountBadge(0);
       wrap.appendChild(emptyCard("✍️", "Нужно описание", d.message || "Опишите ситуацию словами."));
     } else if (d.status === "insufficient_history") {
+      setCountBadge(0);
       wrap.appendChild(emptyCard("📉", "Недостаточно истории",
         "Нужно минимум " + (d.min_required || 5) + " завершённых ситуаций, сейчас " + (d.count || 0) + "."));
     } else if (d.status === "ai_error") {
+      setCountBadge(0);
       wrap.appendChild(emptyCard("⚠️", "AI-сервис недоступен", d.message || "Попробуйте позже."));
     } else if (d.status === "no_results") {
+      setCountBadge(0);
       wrap.appendChild(emptyCard("🔍", "Ничего не найдено", d.message || "Похожих ситуаций нет."));
     } else if (d.situations && d.situations.length) {
+      setCountBadge(d.situations.length);
       d.situations.forEach(function (sit, i) { wrap.appendChild(situationCard(sit, i)); });
     } else {
+      setCountBadge(0);
       wrap.appendChild(emptyCard("🔍", "Ничего не найдено", "Похожих ситуаций нет."));
     }
     renderInto(container, wrap);
@@ -95,46 +142,66 @@
 
 
 
-  // --- 🧠 Похожие ситуации (текст и/или скриншот) ---
+  // --- 🧠 Похожие ситуации: привязка статичной формы (jarvis.html) ---
+  // Разметка теперь фиксирована в HTML — этот модуль только один раз
+  // навешивает обработчики (drag&drop, счётчик символов, отправка).
+
+  var _bound = false;
 
   function initSimilarForm() {
-    var el = resultContainers["similar"];
-    if (!el) return;
-    clearResultEl(el);
-    var p = document.createElement("p");
-    p.style.marginBottom = "8px";
-    p.textContent = "Опишите словами текущую ситуацию на рынке:";
-    el.appendChild(p);
-    var ta = document.createElement("textarea");
-    ta.style.cssText = "width:100%; background:var(--panel-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px; resize:vertical; min-height:70px; font-family:inherit;";
-    ta.placeholder = "Например: золото пробило сопротивление 2450 и держится выше него…";
-    el.appendChild(ta);
+    if (_bound) return;
+    _bound = true;
 
-    // Скриншот текущего графика — опционально, уходит в multipart POST.
-    var fl = document.createElement("label");
-    fl.className = "file-label";
-    fl.textContent = "📷 Или прикрепите скриншот текущего графика:";
-    el.appendChild(fl);
-    var fileInput = document.createElement("input");
-    fileInput.type = "file";
-    fileInput.accept = "image/*";
-    fileInput.className = "form-field";
-    el.appendChild(fileInput);
-    var previewBox = document.createElement("div");
-    previewBox.className = "file-preview-box";
-    el.appendChild(previewBox);
+    var el = resultContainers["similar"];
+    var ta = document.getElementById("sim-desc");
+    var counter = document.getElementById("sim-desc-count");
+    var submitBtn = document.getElementById("sim-submit");
+    var fileInput = document.getElementById("sim-file");
+    var dropzone = document.getElementById("sim-dropzone");
+    var previewBox = document.getElementById("sim-file-preview");
+    if (!el || !ta || !submitBtn || !fileInput) return;
+
     var picker = bindFileInput(fileInput, previewBox);
 
-    var btn = document.createElement("button");
-    btn.textContent = "🔎 Найти похожие";
-    btn.style.cssText = "background:var(--accent); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; margin-top:8px;";
-    el.appendChild(btn);
-    el.style.display = "block";
-    ta.focus();
+    // Счётчик символов «0 / 1000»
+    function updateCounter() {
+      if (counter) counter.textContent = ta.value.length + " / 1000";
+    }
+    ta.addEventListener("input", updateCounter);
+    updateCounter();
 
-    btn.addEventListener("click", function () {
-      var desc = ta.value.trim();
+    // Drag & drop на зоне загрузки скриншота
+    if (dropzone) {
+      ["dragenter", "dragover"].forEach(function (evt) {
+        dropzone.addEventListener(evt, function (e) {
+          e.preventDefault(); e.stopPropagation();
+          dropzone.classList.add("dragover");
+        });
+      });
+      ["dragleave", "drop"].forEach(function (evt) {
+        dropzone.addEventListener(evt, function (e) {
+          e.preventDefault(); e.stopPropagation();
+          dropzone.classList.remove("dragover");
+        });
+      });
+      dropzone.addEventListener("drop", function (e) {
+        var files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) {
+          fileInput.files = files;
+          fileInput.dispatchEvent(new Event("change"));
+        }
+      });
+    }
+
+    // Загрузка скриншота сразу запускает анализ (текст, если есть, уходит вместе).
+    fileInput.addEventListener("change", function () {
       var file = picker.getFile();
+      if (!file) return;
+      runAnalysis(file);
+    });
+
+    function runAnalysis(file) {
+      var desc = ta.value.trim();
       if (file) {
         var fd = new FormData();
         fd.append("asset", MENU_ASSET);
@@ -153,7 +220,9 @@
       menuRun("similar", function () { return menuRequest(q); }, function (d) {
         renderSimilarResults(el, d);
       });
-    });
+    }
+
+    submitBtn.addEventListener("click", function () { runAnalysis(picker.getFile()); });
   }
 
   /* --- экспорты для других модулей --- */

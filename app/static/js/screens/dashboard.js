@@ -365,6 +365,7 @@
 
   function renderPnlCalendar(container, data, onMonthChange) {
     container.innerHTML = "";
+    var full = container.classList.contains("cal-full"); // полноразмерный экран «Календарь» — заголовок/навигация во внешнем тулбаре
     var daysMap = {};
     (data.days || []).forEach(function (d) { daysMap[d.date] = d; });
 
@@ -375,19 +376,40 @@
     var offset = (firstDay === 0) ? 6 : firstDay - 1; // сдвиг до Пн
     var daysInMonth = new Date(y, m + 1, 0).getDate();
 
-    var head = mkEl("div", "cal-month");
-    head.appendChild(mkEl("div", "cal-title", monthName(m) + " " + y));
-    var nav = mkEl("div", "cal-nav");
-    var prevB = mkEl("button", null, "‹"); prevB.type = "button";
-    prevB.title = "Предыдущий месяц";
-    var nextB = mkEl("button", null, "›"); nextB.type = "button";
-    nextB.title = "Следующий месяц";
-    nav.appendChild(prevB); nav.appendChild(nextB);
-    head.appendChild(nav);
-    container.appendChild(head);
+    var prevB, nextB;
+    if (full) {
+      // На полном экране заголовок месяца и ‹ › живут в page-head (jarvis.html);
+      // здесь только обновляем их текст/значение и переподвешиваем обработчики.
+      var pillLabel = document.getElementById("cal-pill-label");
+      var monthInput = document.getElementById("cal-month-input");
+      if (pillLabel) pillLabel.textContent = monthName(m) + " " + y;
+      if (monthInput) {
+        monthInput.value = y + "-" + String(m + 1).padStart(2, "0");
+        monthInput.onchange = function () {
+          if (!monthInput.value) return;
+          var parts = monthInput.value.split("-");
+          onMonthChange(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1);
+        };
+      }
+      prevB = document.getElementById("cal-prev-btn");
+      nextB = document.getElementById("cal-next-btn");
+    } else {
+      var head = mkEl("div", "cal-month");
+      head.appendChild(mkEl("div", "cal-title", monthName(m) + " " + y));
+      var nav = mkEl("div", "cal-nav");
+      prevB = mkEl("button", null, "‹"); prevB.type = "button";
+      prevB.title = "Предыдущий месяц";
+      nextB = mkEl("button", null, "›"); nextB.type = "button";
+      nextB.title = "Следующий месяц";
+      nav.appendChild(prevB); nav.appendChild(nextB);
+      head.appendChild(nav);
+      container.appendChild(head);
+    }
 
     var wd = mkEl("div", "cal-weekdays");
-    ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].forEach(function (d) { wd.appendChild(mkEl("span", null, d)); });
+    ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].forEach(function (d, wi) {
+      wd.appendChild(mkEl("span", (wi === 5 || wi === 6) ? "cal-wd-weekend" : null, d));
+    });
     container.appendChild(wd);
 
     var grid = mkEl("div", "cal-grid");
@@ -395,52 +417,108 @@
     for (var pad = 0; pad < offset; pad++) {
       grid.appendChild(mkEl("div", "cal-cell"));
     }
-    var weeks = [];
-    var weekIdx = -1;
+    var weeks = [];      // суммы pnl по неделям
+    var weekDays = [];   // pnl каждого дня недели — для мини-графика недельной сводки
+    var weekRanges = []; // диапазон чисел месяца в каждой неделе — для подписи "1 авг – 7 авг"
     for (var d2 = 1; d2 <= daysInMonth; d2++) {
       var dateStr = y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d2).padStart(2, "0");
       var cell = mkEl("div", "cal-cell");
       var dayNum = mkEl("div", "cc-day", String(d2));
       cell.appendChild(dayNum);
+      var pnlV = null;
       if (daysMap[dateStr]) {
         var info = daysMap[dateStr];
         var pnl = info.pnl_amount;
         if (pnl !== null && pnl !== undefined) {
-          cell.classList.add(pnl >= 0 ? "win" : "loss");
-          cell.appendChild(mkEl("div", "cc-pnl", (pnl >= 0 ? "+" : "") + Number(pnl).toFixed(0) + "$"));
+          pnlV = Number(pnl);
+          cell.classList.add(pnlV >= 0 ? "win" : "loss");
+          var pnlLine = mkEl("div", "cc-pnl", (pnlV >= 0 ? "+" : "") + pnlV.toFixed(0) + " $");
+          if (full) pnlLine.appendChild(mkEl("span", "cc-arrow", pnlV >= 0 ? "↗" : "↘"));
+          cell.appendChild(pnlLine);
         }
-        if (info.trades_count) cell.appendChild(mkEl("div", "cc-count", info.trades_count + " сделки"));
+        if (info.trades_count) cell.appendChild(mkEl("div", "cc-count", info.trades_count + (info.trades_count === 1 ? " сделка" : " сделки")));
       }
       grid.appendChild(cell);
-      // Недельная сумма: разбивка по понедельникам
-      if ((d2 - 1 + offset) % 7 === 0) { weekIdx++; weeks[weekIdx] = 0; }
-      var pnlV = daysMap[dateStr] && daysMap[dateStr].pnl_amount;
-      if (pnlV !== null && pnlV !== undefined && weeks[weekIdx] !== undefined) weeks[weekIdx] += Number(pnlV);
+      // Недельная сумма: индекс строки сетки — считаем напрямую от позиции дня,
+      // а не «увеличиваем при попадании на понедельник» (старая формула теряла
+      // первую неполную неделю месяцев, начинающихся не с понедельника).
+      var wIdx = Math.floor((d2 - 1 + offset) / 7);
+      if (weeks[wIdx] === undefined) { weeks[wIdx] = 0; weekDays[wIdx] = []; weekRanges[wIdx] = { from: d2, to: d2 }; }
+      weeks[wIdx] += (pnlV !== null ? pnlV : 0);
+      weekDays[wIdx].push(pnlV);
+      weekRanges[wIdx].to = d2;
     }
     container.appendChild(grid);
 
     // Недельная сводка
     if (weeks.length) {
-      var ws = mkEl("div");
-      for (var w = 0; w < weeks.length; w++) {
-        var row = mkEl("div", "cal-week");
-        row.appendChild(mkEl("span", null, "Неделя " + (w + 1)));
-        var b = mkEl("b", weeks[w] >= 0 ? "pos" : "neg",
-          (weeks[w] >= 0 ? "+" : "") + weeks[w].toFixed(2) + " $");
-        row.appendChild(b);
-        ws.appendChild(row);
+      if (full) {
+        var list = mkEl("div", "cal-week-list");
+        for (var w = 0; w < weeks.length; w++) {
+          list.appendChild(buildWeekRow(w, weeks[w], weekDays[w], weekRanges[w], m));
+        }
+        container.appendChild(list);
+      } else {
+        var ws = mkEl("div");
+        for (var w2 = 0; w2 < weeks.length; w2++) {
+          var row = mkEl("div", "cal-week");
+          row.appendChild(mkEl("span", null, "Неделя " + (w2 + 1)));
+          var b = mkEl("b", weeks[w2] >= 0 ? "pos" : "neg",
+            (weeks[w2] >= 0 ? "+" : "") + weeks[w2].toFixed(2) + " $");
+          row.appendChild(b);
+          ws.appendChild(row);
+        }
+        container.appendChild(ws);
       }
-      container.appendChild(ws);
     }
 
-    prevB.addEventListener("click", function () {
+    if (prevB) prevB.onclick = function () {
       var nm = new Date(y, m - 1, 1);
       onMonthChange(nm.getFullYear(), nm.getMonth());
-    });
-    nextB.addEventListener("click", function () {
+    };
+    if (nextB) nextB.onclick = function () {
       var nm = new Date(y, m + 1, 1);
       onMonthChange(nm.getFullYear(), nm.getMonth());
+    };
+  }
+
+  // Короткие названия месяцев (Р.п.) — для подписи диапазона недели.
+  var MONTH_SHORT = ["янв", "февр", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+  // Строка недельной сводки на полном экране «Календарь»: иконка, название +
+  // диапазон дат, сумма, мини-график по дням недели, шеврон.
+  function buildWeekRow(idx, sum, dayVals, range, monthIdx) {
+    var row = mkEl("div", "cal-week-row");
+    row.appendChild(mkEl("div", "cal-week-ico", "🗓"));
+
+    var info = mkEl("div", "cal-week-info");
+    info.appendChild(mkEl("div", "cal-week-title", "Неделя " + (idx + 1)));
+    var subText = range ? (range.from + " " + MONTH_SHORT[monthIdx] + " – " + range.to + " " + MONTH_SHORT[monthIdx]) : "";
+    info.appendChild(mkEl("div", "cal-week-sub", subText));
+    row.appendChild(info);
+
+    var amtCls = sum > 0 ? "pos" : (sum < 0 ? "neg" : "zero");
+    row.appendChild(mkEl("div", "cal-week-amount " + amtCls, (sum > 0 ? "+" : "") + sum.toFixed(2) + " $"));
+
+    var spark = mkEl("div", "cal-week-spark");
+    var vals = dayVals || [];
+    var maxAbs = 1;
+    vals.forEach(function (v) { if (v !== null && v !== undefined) maxAbs = Math.max(maxAbs, Math.abs(v)); });
+    vals.forEach(function (v) {
+      var bar = mkEl("div", "cal-spark-bar");
+      if (v === null || v === undefined) {
+        bar.classList.add("empty");
+        bar.style.height = "4px";
+      } else {
+        bar.classList.add(v >= 0 ? "pos" : "neg");
+        bar.style.height = Math.max(4, Math.round(Math.abs(v) / maxAbs * 24)) + "px";
+      }
+      spark.appendChild(bar);
     });
+    row.appendChild(spark);
+
+    row.appendChild(mkEl("div", "cal-week-chevron", "›"));
+    return row;
   }
 
 

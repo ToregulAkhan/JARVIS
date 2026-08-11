@@ -85,6 +85,10 @@ JARVIS (открыть/свернуть), делегирование клико�
 
 
 
+  // Начальное состояние истории: у самой первой записи должен быть state,
+  // иначе popstate на неё вернёт null и будет нечего восстанавливать.
+  history.replaceState({ navStack: NAV_STACK.slice() }, "", "#main");
+
   function showScreen(id) {
     // Сравниваем ЭЛЕМЕНТЫ, а не ключи: "main" и "dashboard" — алиасы одного и
     // того же #screen-dashboard. При сравнении по ключу проход по SCREENS сначала
@@ -104,11 +108,10 @@ JARVIS (открыть/свернуть), делегирование клико�
 
 
 
-  function navigate(id) {
-    if (NAV_STACK.length && NAV_STACK[NAV_STACK.length - 1] === id) return;
-    NAV_STACK.push(id);
-    showScreen(id);
-    // Автозагрузка данных для экранов-результатов
+  // Автозагрузка данных для экранов-результатов (вызывается и при переходе,
+  // и при возврате через popstate — чтобы экран, на который вернулись, не был
+  // пустым или с протухшими данными).
+  function loadScreenData(id) {
     if (id === "main" || id === "dashboard") { menuDashboard(); }
     else if (id === "news") { showNewsCached(); }
     else if (id === "calendar-pnl") { menuCalendarPnl(); }
@@ -124,12 +127,55 @@ JARVIS (открыть/свернуть), делегирование клико�
 
 
 
+  // Кладём новую запись в историю браузера с полным снимком NAV_STACK и
+  // виртуальным URL "#screen-id". Если состояние не изменилось (например
+  // повторный клик по текущему разделу sidebar) — не плодим лишние записи.
+  function pushNavState(id) {
+    var prev = history.state;
+    var same = prev && Array.isArray(prev.navStack) && prev.navStack.length === NAV_STACK.length;
+    if (same) {
+      for (var i = 0; i < prev.navStack.length; i++) {
+        if (prev.navStack[i] !== NAV_STACK[i]) { same = false; break; }
+      }
+    }
+    if (same) return;
+    history.pushState({ navStack: NAV_STACK.slice() }, "", "#" + id);
+  }
+
+
+
+  function navigate(id) {
+    if (NAV_STACK.length && NAV_STACK[NAV_STACK.length - 1] === id) return;
+    NAV_STACK.push(id);
+    showScreen(id);
+    loadScreenData(id);
+    pushNavState(id);
+  }
+
+
+
   function goBack() {
     if (NAV_STACK.length > 1) {
       NAV_STACK.pop();
       showScreen(NAV_STACK[NAV_STACK.length - 1]);
     }
   }
+
+
+
+  // Кнопки назад/вперёд браузера: восстанавливаем NAV_STACK из event.state
+  // и показываем верхушку стека БЕЗ повторного pushState (иначе история
+  // задублируется и «залипнет»). Данные экрана перезагружаем тем же
+  // загрузчиком, что и при обычном переходе.
+  window.addEventListener("popstate", function (e) {
+    var st = e.state;
+    if (!st || !Array.isArray(st.navStack) || !st.navStack.length) return;
+    var id = st.navStack[st.navStack.length - 1];
+    if (!SCREENS[id]) return;
+    NAV_STACK = st.navStack.slice();
+    showScreen(id);
+    loadScreenData(id);
+  });
 
 
 
@@ -216,18 +262,8 @@ JARVIS (открыть/свернуть), делегирование клико�
     if (!SCREENS[id]) return;
     NAV_STACK = [id];
     showScreen(id);
-    // Автозагрузка как в navigate()
-    if (id === "main" || id === "dashboard") { menuDashboard(); }
-    else if (id === "news") { showNewsCached(); }
-    else if (id === "calendar-pnl") { menuCalendarPnl(); }
-    else if (id === "analysis") { menuAnalysis(); }
-    else if (id === "calendar") { menuCalendar(); }
-    else if (id === "trades-stats") { menuStats(); }
-    else if (id === "trades-history") { menuTradeHistory(); }
-    else if (id === "portfolio") { menuPortfolio(); }
-    else if (id === "trades") { menuTradesOverview(); }
-    else if (id === "similar") { initSimilarForm(); }
-    else if (id === "screenshots") { menuScreenshots(); }
+    loadScreenData(id);
+    pushNavState(id);
   }
 
 
