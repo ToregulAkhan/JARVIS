@@ -42,6 +42,7 @@ from app.telegram_bot import (
     send_telegram_message,
 )
 from app.bot.bot import start_bot_in_background, stop_bot
+from app.broker_sync import disconnect_mt5, sync_trades_from_broker
 
 
 configure_logging(settings)
@@ -378,6 +379,38 @@ async def lifespan(app: FastAPI):
         )
 
     # ========================================================
+    # MT5 LIVE TRADE SYNC
+    # ========================================================
+
+    mt5_scheduler = None
+
+    if settings.MT5_SYNC_ENABLED:
+
+        def _sync_mt5_job():
+            try:
+                sync_trades_from_broker()
+            except Exception:
+                logger.exception("MT5 sync job failed")
+
+        mt5_scheduler = BackgroundScheduler()
+        mt5_scheduler.add_job(
+            _sync_mt5_job,
+            "interval",
+            minutes=settings.MT5_SYNC_INTERVAL_MINUTES,
+            id="mt5-broker-sync",
+            replace_existing=True,
+        )
+        try:
+            sync_trades_from_broker()
+        except Exception:
+            logger.exception("Initial MT5 sync failed")
+        mt5_scheduler.start()
+        logger.info(
+            "MT5 broker sync включён: опрос каждые %s минут",
+            settings.MT5_SYNC_INTERVAL_MINUTES,
+        )
+
+    # ========================================================
     # APPLICATION RUNNING
     # ========================================================
 
@@ -405,6 +438,10 @@ async def lifespan(app: FastAPI):
             wait=False
         )
 
+    if mt5_scheduler is not None:
+        mt5_scheduler.shutdown(wait=False)
+
+    disconnect_mt5()
     stop_bot()
 
 

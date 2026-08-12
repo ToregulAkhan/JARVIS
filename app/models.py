@@ -150,6 +150,8 @@ class Trade(Base):
     notes = Column(Text, nullable=True)
     reason = Column(Text, nullable=True)              # reason for entering the trade
     status = Column(String(10), default="OPEN")       # "OPEN" or "CLOSED"
+    broker_ticket_id = Column(Integer, nullable=True, unique=True, index=True)
+    source = Column(String(20), server_default="'manual'", default="manual", nullable=False)
 
     screenshot_analysis = relationship(
         "ScreenshotAnalysis", back_populates="trade", uselist=False
@@ -242,6 +244,18 @@ def init_db():
             conn.execute(
                 text("ALTER TABLE trades ADD COLUMN lot_size FLOAT")
             )
+        if "broker_ticket_id" not in trades_columns:
+            conn.execute(
+                text("ALTER TABLE trades ADD COLUMN broker_ticket_id INTEGER")
+            )
+        if "source" not in trades_columns:
+            conn.execute(
+                text("ALTER TABLE trades ADD COLUMN source VARCHAR(20) DEFAULT 'manual'")
+            )
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_trades_broker_ticket_id "
+            "ON trades (broker_ticket_id)"
+        ))
 
         # One-time cleanup of poisoned cache rows from earlier AI failures:
         # rows with translated_title IS NULL were created by technical failures

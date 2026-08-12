@@ -1,8 +1,7 @@
 """
 REST-роутер локального сайта JARVIS.
 
-6 эндпоинтов поверх движков + POST /api/voice (голосовой ассистент).
-Все — тонкие обёртки: вызывают app.api.service, который дёргает
+Все эндпоинты — тонкие обёртки: вызывают app.api.service, который дёргает
 существующие функции движков. Никакой новой бизнес-логики.
 
 Авторизация: пока отсутствует (localhost). Структура готова под JWT —
@@ -22,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.api import service as api_service
 from app.api.schemas import (
     AssetReportResponse,
+    BrokerStatusResponse,
     CalendarResponse,
     NewsPeriodResponse,
     OpenTradesResponse,
@@ -477,6 +477,18 @@ def screenshot_delete(screenshot_id: int, db: Db = None):
         api_service.delete_screenshot_service(db, screenshot_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# GET /api/broker/status
+# ---------------------------------------------------------------------------
+
+
+@router.get("/broker/status", response_model=BrokerStatusResponse)
+def broker_status():
+    """Статус подключения к MetaTrader 5 (только для MT5-сделок)."""
+    from app.broker_sync import get_broker_status as _get_status
+    return _get_status()
 
 
 # ---------------------------------------------------------------------------

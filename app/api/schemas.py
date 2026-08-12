@@ -464,6 +464,19 @@ class SimilarSituationImage(BaseModel):
     image_b64: str
 
 
+# ---------------------------------------------------------------------------
+# GET /api/broker/status
+# ---------------------------------------------------------------------------
+
+
+class BrokerStatusResponse(BaseModel):
+    """Return of broker_sync.get_broker_status."""
+
+    connected: bool
+    last_sync_at: Optional[datetime] = None
+    last_error: Optional[str] = None
+
+
 class VoiceResponse(BaseModel):
     session_id: str
     transcript: str

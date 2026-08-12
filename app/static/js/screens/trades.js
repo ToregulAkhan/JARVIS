@@ -35,6 +35,12 @@ Statistics, удаление сделки, форматирование дат.
 
   var _historyPage = 0; // текущая страница Trade History — для перерисовки после удаления
 
+  // Экранирование HTML-спецсимволов для безопасного innerHTML
+  function _escapeHtml(str) {
+    if (!str) return "";
+    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
 
 
   // Удалить сделку: модалка подтверждения → DELETE → убрать карточку на месте.
@@ -69,10 +75,35 @@ Statistics, удаление сделки, форматирование дат.
 
   // --- 📈 Trades страница (открытые сделки — карточки) ---
 
+  var _brokerStatusTimer = null;
+
+  function renderBrokerStatus() {
+    var el = document.getElementById("broker-status");
+    if (!el) return;
+    menuRequest("/api/broker/status").then(function (res) {
+      var connected = !!(res.ok && res.data && res.data.connected);
+      el.className = "broker-status " + (connected ? "is-connected" : "is-disconnected");
+      if (connected) {
+        el.textContent = "MT5 подключен — новые сделки подхватываются автоматически";
+      } else {
+        var err = (res.data && res.data.last_error) || "";
+        el.innerHTML = err
+          ? 'MT5 не подключен <span class="bs-reason">(' + _escapeHtml(err) + ')</span>'
+          : 'MT5 не подключен — добавляйте сделки вручную';
+      }
+    }).catch(function () {
+      el.className = "broker-status is-disconnected";
+      el.textContent = "MT5 не подключен — добавляйте сделки вручную";
+    });
+  }
+
   function menuTradesOverview() {
     var el = resultContainers["trades"];
     if (!el) return;
     clearResultEl(el);
+    renderBrokerStatus();
+    if (_brokerStatusTimer) window.clearInterval(_brokerStatusTimer);
+    _brokerStatusTimer = window.setInterval(renderBrokerStatus, 15000);
     menuRun("trades", function () { return menuRequest("/api/trades/open?asset=" + MENU_ASSET); }, function (d) {
       if (!d.count || !d.trades || !d.trades.length) {
         var empty = emptyCard("📭", "Открытых сделок нет",
@@ -158,6 +189,7 @@ Statistics, удаление сделки, форматирование дат.
     var st = mkEl("span", "tc-status", isOpen ? "Открыта" : "Закрыта");
     head.appendChild(st);
     if (t.strategy_tag) head.appendChild(mkEl("span", "tc-status", t.strategy_tag));
+    if (t.source === "mt5_auto") head.appendChild(mkEl("span", "tc-status tc-status--mt5", "MT5"));
     head.appendChild(mkEl("span", "tc-date", _fmtDate(t.closed_at || t.opened_at)));
     main.appendChild(head);
 

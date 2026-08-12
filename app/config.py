@@ -128,6 +128,20 @@ class Settings:
         os.getenv("ASSET_REPORT_CACHE_TTL_SECONDS", "300")
     )
 
+    # ---------------- MetaTrader 5 broker sync ----------------
+
+    MT5_SYNC_ENABLED: bool = os.getenv("MT5_SYNC_ENABLED", "false").lower() == "true"
+    MT5_LOGIN: int = int(os.getenv("MT5_LOGIN", "0") or "0")
+    MT5_PASSWORD: str = os.getenv("MT5_PASSWORD", "")
+    MT5_SERVER: str = os.getenv("MT5_SERVER", "")
+    MT5_SYNC_INTERVAL_MINUTES: int = int(os.getenv("MT5_SYNC_INTERVAL_MINUTES", "2"))
+    MT5_SYMBOL_ALIASES: dict[str, str] = {}
+    try:
+        import json as _json
+        MT5_SYMBOL_ALIASES = _json.loads(os.getenv("MT5_SYMBOL_ALIASES", "{}"))
+    except (TypeError, ValueError):
+        logging.getLogger(__name__).warning("Invalid MT5_SYMBOL_ALIASES, using empty mapping")
+
     # ---------------- Telegram ----------------
 
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
