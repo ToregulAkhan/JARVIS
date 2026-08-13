@@ -236,3 +236,25 @@ input[type="file"].form-field::file-selector-button:hover { opacity: .88; }
   0%, 100% { box-shadow: 0 0 0 0 rgba(var(--purple-rgb), 0); }
   30%      { box-shadow: 0 0 0 3px rgba(var(--purple-rgb), .55); }
 }
+
+/* Лайтбокс с полным AI-анализом рядом с графиком. */
+.shot-modal-box { width: min(1180px, 94vw); max-width: 94vw; }
+.shot-modal-content { display: flex; align-items: flex-start; gap: var(--space-4); max-height: 88vh; }
+.shot-modal-content > img { flex: 1 1 auto; min-width: 0; max-width: min(70vw, 820px); max-height: 86vh; object-fit: contain; }
+.shot-modal-analysis {
+  flex: 0 0 min(330px, 28vw); max-height: 86vh; overflow-y: auto;
+  padding: var(--space-4); background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+}
+.shot-modal-analysis-title { color: var(--text); font-size: var(--fs-sm); font-weight: 800; padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+.shot-modal-analysis-section { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+.shot-modal-analysis-section:last-child { border-bottom: 0; padding-bottom: 0; }
+.shot-modal-analysis-label { color: var(--accent-2); font-size: var(--fs-2xs); font-weight: 800; text-transform: uppercase; letter-spacing: .45px; margin-bottom: var(--space-1); }
+.shot-modal-analysis-text { color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .shot-modal { padding: 12px; overflow-y: auto; align-items: flex-start; }
+  .shot-modal-content { flex-direction: column; max-height: none; width: 100%; }
+  .shot-modal-content > img { max-width: 100%; max-height: 55vh; width: 100%; }
+  .shot-modal-analysis { flex: none; width: 100%; max-height: none; box-sizing: border-box; }
+  .shot-modal-close { top: -8px; right: -4px; }
+}

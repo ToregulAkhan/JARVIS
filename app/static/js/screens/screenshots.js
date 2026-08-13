@@ -79,11 +79,39 @@
 
 
 
-  // Лёгкий лайтбокс: картинка поверх экрана, закрытие по клику/✕/Esc.
+  // Лайтбокс: полная картинка слева и полный AI-анализ справа.
+  // raw_analysis приходит из /api/screenshots и не обрезается карточкой галереи.
 
-  function openScreenshotModal(url, title) {
+  function renderModalAnalysis(box, raw) {
+    if (!raw || typeof raw !== "object") return;
+    var fields = [
+      ["📈", "Trend", raw.trend],
+      ["🏗", "Market Structure", raw.market_structure],
+      ["💧", "Liquidity", raw.liquidity],
+      ["🧱", "Order Blocks", raw.order_blocks],
+      ["⚡", "Fair Value Gaps", raw.fair_value_gaps],
+      ["🎯", "Entry Idea", raw.entry_idea],
+      ["🛑", "Stop Loss", raw.stop_loss],
+      ["✅", "Take Profit", raw.take_profit],
+      ["⚠️", "Risk", raw.risk]
+    ];
+    var visible = fields.filter(function (f) { return f[2] !== null && f[2] !== undefined && String(f[2]).trim(); });
+    if (!visible.length) return;
+    var panel = mkEl("aside", "shot-modal-analysis");
+    panel.appendChild(mkEl("div", "shot-modal-analysis-title", "🤖 Полный AI-анализ"));
+    visible.forEach(function (f) {
+      var section = mkEl("section", "shot-modal-analysis-section");
+      section.appendChild(mkEl("div", "shot-modal-analysis-label", f[0] + " " + f[1]));
+      section.appendChild(mkEl("div", "shot-modal-analysis-text", String(f[2])));
+      panel.appendChild(section);
+    });
+    box.appendChild(panel);
+  }
+
+  function openScreenshotModal(url, title, rawAnalysis) {
     var overlay = mkEl("div", "shot-modal");
     var box = mkEl("div", "shot-modal-box");
+    var content = mkEl("div", "shot-modal-content");
     var close = mkEl("button", "shot-modal-close", "✕");
     close.type = "button";
     close.title = "Закрыть (Esc)";
@@ -102,8 +130,10 @@
       if (im.parentNode) im.remove();
       box.appendChild(mkEl("div", "shot-modal-fallback", "🖼 Не удалось загрузить изображение."));
     });
+    content.appendChild(im);
+    renderModalAnalysis(content, rawAnalysis);
     box.appendChild(close);
-    box.appendChild(im);
+    box.appendChild(content);
     overlay.appendChild(box);
     overlay.addEventListener("click", function (e) {
       if (e.target === overlay) closeModal();
@@ -316,7 +346,7 @@
       openBtn.type = "button";
       openBtn.addEventListener("click", function (e2) {
         e2.stopPropagation();
-        openScreenshotModal(imgUrl, "Скриншот #" + it.id);
+        openScreenshotModal(imgUrl, "Скриншот #" + it.id, it.raw_analysis);
         menu.remove();
       });
       var delBtn = mkEl("button", "danger", "🗑 Удалить");
@@ -351,7 +381,7 @@
 
     // Клик по карточке (не по чипу/меню/корзине) — лайтбокс с полным изображением.
     card.addEventListener("click", function () {
-      openScreenshotModal(imgUrl, "Скриншот #" + it.id);
+      openScreenshotModal(imgUrl, "Скриншот #" + it.id, it.raw_analysis);
     });
     return card;
   }
