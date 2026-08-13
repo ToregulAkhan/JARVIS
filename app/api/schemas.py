@@ -246,6 +246,9 @@ class CalendarEvent(BaseModel):
     currency: str
     event: str
     importance: str
+    actual: Optional[str] = None
+    forecast: Optional[str] = None
+    previous: Optional[str] = None
     impact: Optional[str] = None
 
 

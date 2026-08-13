@@ -206,8 +206,14 @@
 .shot-asset { font-size: var(--fs-xs); font-weight: 800; color: var(--accent-2); }
 .shot-date2 { font-size: 10px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .shot-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: auto; padding-top: var(--space-1); }
-.shot-footer-actions { display: flex; align-items: center; gap: 6px; }
+.shot-footer-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
+/* Обе кнопки футера («⋯» и корзина) — одинаковый box-model, чтобы стояли
+   строго на одной горизонтальной линии независимо от бордеров/паддингов. */
+.shot-footer-actions > .shot-more,
+.shot-footer-actions > .shot-del { box-sizing: border-box; width: 28px; height: 28px; margin: 0; align-self: center; }
 .shot-more {
+  box-sizing: border-box;
+  flex-shrink: 0;
   width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
   background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
   color: var(--text-tertiary); cursor: pointer; font-size: 14px; line-height: 1;

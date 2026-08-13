@@ -366,7 +366,11 @@
   // (пока история грузится, опрашиваем DOM пару секунд).
 
   function openTradeFromScreenshot(tradeId) {
-    J.navigate("trades-history");
+    menuRequest("/api/trades/" + tradeId + "/page?limit=5").then(function (res) {
+      var page = res.ok && res.data ? (Number(res.data.page) || 0) : 0;
+      J.navigate("trades-history");
+      if (J.menuTradeHistory) J.menuTradeHistory(page);
+    });
     var attempts = 0;
     var timer = setInterval(function () {
       attempts += 1;
@@ -446,5 +450,6 @@
     menuScreenshots: menuScreenshots,
     bindScreenshot: bindScreenshot,
     bindShotsToolbar: bindShotsToolbar,
+    openScreenshotModal: openScreenshotModal,
   });
 })(window.JARVIS);

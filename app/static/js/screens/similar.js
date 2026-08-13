@@ -44,7 +44,22 @@
     var head = mkEl("div", "sc-head");
     if (sit.direction) head.appendChild(mkEl("span", "pill " + String(sit.direction).toLowerCase(), sit.direction === "BUY" ? "Покупка" : (sit.direction === "SELL" ? "Продажа" : sit.direction)));
     head.appendChild(mkEl("span", "sc-date", (sit.date || "—")));
-    if (sit.has_screenshot) head.appendChild(mkEl("span", "sc-shot-badge", "📷"));
+    if (sit.has_screenshot && sit.screenshot_id) {
+      (function (shotId) {
+        var chip = mkEl("button", "shot-trade", "🔗 Открыть график");
+        chip.type = "button";
+        chip.title = "Посмотреть скриншот этой сделки";
+        chip.addEventListener("click", function (e) {
+          e.stopPropagation();
+          var imgUrl = "/api/screenshots/" + shotId + "/image";
+          J.openScreenshotModal(imgUrl, "Скриншот #" + shotId);
+        });
+        head.appendChild(chip);
+      })(sit.screenshot_id);
+    } else if (sit.has_screenshot) {
+      // Без screenshot_id нельзя построить безопасную ссылку на изображение.
+      head.appendChild(mkEl("span", "sc-shot-badge", "📷"));
+    }
     body.appendChild(head);
 
     if (sit.similarity_reason) {

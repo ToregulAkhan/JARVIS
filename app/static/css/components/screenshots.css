@@ -163,15 +163,22 @@ input[type="file"].form-field::file-selector-button:hover { opacity: .88; }
 }
 .shot-trade:hover { border-color: var(--purple); background: rgba(var(--purple-rgb), .2); }
 /* 🗑 Кнопка удаления скриншота — та же стилистика, что у .tc-del (Trade
-   History): полупрозрачный красный фон. В потоке (align-self, НЕ absolute),
-   поэтому не наезжает на бейдж «Журнал/Анализ» поверх превью. */
+   History): полупрозрачный красный фон. В потоке (НЕ absolute), поэтому не
+   наезжает на бейдж «Журнал/Анализ» поверх превью.
+   ФИКС (баг «корзина стоит криво»): раньше здесь были align-self: flex-end и
+   асимметричные margin — они писались, когда .shot-del был ПРЯМЫМ ребёнком
+   .shot-body (flex-direction: column). Сейчас кнопка лежит внутри
+   .shot-footer-actions (flex-row, align-items: center) рядом с «⋯», и старые
+   правила сбивали её с общей горизонтальной линии (нижний margin при
+   align-items: center поднимал кнопку вверх). Теперь box-model кнопки 1:1
+   совпадает с .shot-more. */
 .shot-del {
-  align-self: flex-end;
   flex-shrink: 0;
+  box-sizing: border-box;
   width: 28px; height: 28px;
   display: flex; align-items: center; justify-content: center;
   padding: 0;
-  margin: 0 var(--space-3) var(--space-3);
+  margin: 0;
   background: rgba(var(--red-rgb), .12);
   border: 1px solid rgba(var(--red-rgb), .3);
   border-radius: var(--radius-sm);

@@ -225,10 +225,11 @@ def create_trade(payload: TradeCreateRequest, db: Db = None):
 @router.get("/calendar/today", response_model=CalendarResponse)
 async def calendar_today(
     min_importance: str = Query("medium", pattern="^(medium|high)$"),
+    db: Db = None,
 ):
     """Экономический календарь на сегодня по таймзоне пользователя."""
     try:
-        return await api_service.get_calendar_service(min_importance)
+        return await api_service.get_calendar_service(db, min_importance)
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
 
@@ -361,6 +362,14 @@ def trades_pnl_calendar(
         raise _not_found_ticker(exc)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.get("/trades/{trade_id}/page")
+def trade_history_page(trade_id: int, limit: int = Query(5, ge=1, le=100), db: Db = None):
+    try:
+        return api_service.get_trade_page_service(db, trade_id, limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # ---------------------------------------------------------------------------

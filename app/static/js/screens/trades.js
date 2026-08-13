@@ -371,6 +371,13 @@ Statistics, удаление сделки, форматирование дат.
       previewInputs[pI].addEventListener("input", updatePreview);
     }
 
+    amountEl.addEventListener("wheel", function (e) {
+      if (document.activeElement === amountEl) e.preventDefault();
+    }, { passive: false });
+    amountEl.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") e.preventDefault();
+    });
+
     btn.addEventListener("click", function () {
       var el = resultContainers["new-trade"];
       var direction = dirEl.value;
@@ -416,6 +423,12 @@ Statistics, удаление сделки, форматирование дат.
         wrap.appendChild(mkEl("div", "nt-success", "✅ Сделка записана"));
         wrap.appendChild(tradeCard(t));
         renderInto(el, wrap);
+        if (form && typeof form.reset === "function") form.reset();
+        entryEl.value = ""; exitEl.value = ""; lotEl.value = "";
+        strategyEl.value = ""; amountEl.value = "";
+        if (dirEl && dirEl.tagName === "SELECT") dirEl.value = "BUY";
+        setPl("profit");
+        updatePreview();
 
         // Если выбран скриншот — прикрепляем ПОСЛЕ создания сделки.
         // Неудача анализа НЕ откатывает сделку: только показываем пометку.
@@ -426,7 +439,7 @@ Statistics, удаление сделки, форматирование дат.
           fd.append("image", shot);
           var note = mkEl("div", "sb-text");
           note.style.marginTop = "8px";
-          note.textContent = "⏳ Прикрепляю скриншот…";
+          note.innerHTML = '<span class="shot-analysis-spinner" aria-hidden="true"></span> Анализирую скриншот…';
           el.appendChild(note);
           menuRequest("/api/trades/" + t.id + "/screenshot", { method: "POST", body: fd })
             .then(function (r2) {

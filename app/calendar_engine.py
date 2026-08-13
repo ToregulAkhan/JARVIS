@@ -230,6 +230,26 @@ def _today_local_str(offset_hours: int) -> str:
     return datetime.now(target_tz).strftime("%Y-%m-%d")
 
 
+def _calendar_value(item: dict, field: str) -> str:
+    """Read a calendar value defensively across feed key variants.
+
+    The public ForexFactory feed normally uses lowercase ``actual``,
+    ``forecast`` and ``previous``. Some mirrors/exporters have emitted title
+    case or ``act``/``actualValue``; accepting those variants prevents Actual
+    from silently becoming an empty string while Forecast/Previous still work.
+    """
+    aliases = {
+        "actual": ("actual", "Actual", "act", "actualValue"),
+        "forecast": ("forecast", "Forecast", "fcst", "forecastValue"),
+        "previous": ("previous", "Previous", "prev", "previousValue"),
+    }.get(field, (field,))
+    for key in aliases:
+        value = item.get(key)
+        if value is not None and str(value).strip() != "":
+            return str(value).strip()
+    return ""
+
+
 def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
     """Fetch raw calendar JSON from ForexFactory with cache/error handling.
 
@@ -274,7 +294,7 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
         status = getattr(http_err.response, "status_code", None)
         if status == 429:
             logger.warning(
-                "Rate limited by ForexFactory (429) for %s. "
+                "Rate limited by ForexFactory (429) for %s; serving cached data. "
                 "Using cached/stale data if available.",
                 url,
             )
@@ -298,13 +318,52 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
             _calendar_cache_raw = data
             _calendar_cache_date = today_utc
             _calendar_cache_ts = now
+        if data:
+            sample = [it for it in data if it.get("country") == "GBP" and "GDP" in it.get("title", "")]
+            logger.warning("DEBUG RAW FEED SAMPLE (%d items): %r", len(data), sample[:3] if sample else data[:1])
         return data
+
+
+def enrich_today_events_from_archive(result: list[dict], db, offset_hours: int = 5) -> list[dict]:
+    """Fill missing live values from EconomicEvent without fetching the feed."""
+    if db is None or not result:
+        return result
+    from app.models import EconomicEvent
+    local_today = datetime.now(timezone(timedelta(hours=offset_hours))).date()
+    day_start = datetime.combine(local_today, datetime.min.time())
+    day_end = day_start + timedelta(days=1)
+    currencies = {row["currency"] for row in result}
+    titles = {row["event"] for row in result}
+    archived = (db.query(EconomicEvent)
+                .filter(EconomicEvent.currency.in_(currencies))
+                .filter(EconomicEvent.title.in_(titles))
+                .filter(EconomicEvent.event_date >= day_start,
+                        EconomicEvent.event_date < day_end)
+                .all())
+    by_key = {}
+    for row in archived:
+        key = (row.currency, row.title)
+        current = by_key.get(key)
+        if current is None or (row.actual and not current.actual) or (row.id > current.id):
+            by_key[key] = row
+    for row in result:
+        archived_row = by_key.get((row["currency"], row["event"]))
+        if archived_row is None:
+            continue
+        if not row.get("actual") and archived_row.actual:
+            row["actual"] = archived_row.actual
+        if not row.get("forecast") and archived_row.forecast:
+            row["forecast"] = archived_row.forecast
+        if not row.get("previous") and archived_row.previous:
+            row["previous"] = archived_row.previous
+    return result
 
 
 def get_today_events(
     min_importance: str = "medium",
     allowed_currencies: set[str] | None = DEFAULT_ALLOWED_CURRENCIES,
     offset_hours: int = 5,
+    db=None,
 ) -> list[dict]:
     """
     Download the ForexFactory calendar feed and return today's events
@@ -377,10 +436,14 @@ def get_today_events(
                 "currency": currency,
                 "event": title,
                 "importance": importance,
-                "forecast": item.get("forecast", ""),
-                "previous": item.get("previous", ""),
+                "forecast": _calendar_value(item, "forecast"),
+                "previous": _calendar_value(item, "previous"),
+                "actual": _calendar_value(item, "actual"),
             }
         )
+
+    if db is not None:
+        result = enrich_today_events_from_archive(result, db, offset_hours=offset_hours)
 
     return result
 
@@ -451,9 +514,9 @@ def get_week_events(
                 "currency": currency,
                 "event": title,
                 "importance": importance,
-                "forecast": item.get("forecast", ""),
-                "previous": item.get("previous", ""),
-                "actual": item.get("actual", ""),
+                "forecast": _calendar_value(item, "forecast"),
+                "previous": _calendar_value(item, "previous"),
+                "actual": _calendar_value(item, "actual"),
             }
         )
 
@@ -494,6 +557,10 @@ def archive_calendar_events(db, min_importance: str = "high") -> int:
         # Parse the ISO datetime string back to datetime object
         try:
             event_date = datetime.fromisoformat(event_data["date"])
+            # EconomicEvent.event_date is stored as naive local time everywhere.
+            # get_week_events emits +05:00, so strip the offset before persistence.
+            if event_date.tzinfo is not None:
+                event_date = event_date.replace(tzinfo=None)
         except (ValueError, KeyError):
             continue
 
@@ -619,9 +686,9 @@ def backfill_last_week_events(db, min_importance: str = "high") -> int:
             country_ru=_country_name_ru(currency, title),
             title=title,
             importance=importance,
-            forecast=item.get("forecast", ""),
-            previous=item.get("previous", ""),
-            actual=item.get("actual", ""),
+            forecast=_calendar_value(item, "forecast"),
+            previous=_calendar_value(item, "previous"),
+            actual=_calendar_value(item, "actual"),
             dedup_key=dedup_key,
         )
         db.add(economic_event)

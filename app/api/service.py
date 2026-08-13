@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import case, func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
 from app.async_helpers import (
@@ -33,7 +33,11 @@ from app.ai_analyzer import (
     rank_similar_market_situations,
 )
 from app.assets import get_asset, normalize_ticker
-from app.calendar_engine import explain_gold_impact, get_today_events
+from app.calendar_engine import (
+    enrich_today_events_from_archive,
+    explain_gold_impact,
+    get_today_events,
+)
 from app.config import settings
 from app.bot.formatters import _similarity_outcome_label
 from app.file_storage import delete_screenshot_file, save_screenshot_file
@@ -278,6 +282,8 @@ def prepare_or_create_trade(db: Session, payload: dict) -> dict:
         strategy_tag=payload.get("strategy_tag"),
         notes=payload.get("notes"),
         reason=payload.get("reason"),
+        # User-entered P&L amount is authoritative. result_pct is calculated
+        # separately and must never overwrite or round result_amount.
         result_amount=payload.get("result_amount"),
         is_profit=payload.get("is_profit"),
         status=payload.get("status") or "OPEN",
@@ -359,6 +365,7 @@ def _similar_situation_dict(item: dict, screenshot_path: str | None) -> dict:
         "summary": item.get("summary"),
         "similarity_reason": item.get("similarity_reason", ""),
         "has_screenshot": screenshot_path is not None,
+        "screenshot_id": item.get("screenshot_id"),
         # Приватный ключ: нужен только voice_assistant (читает файл и отдаёт
         # base64 отдельным списком) — он убирает путь до отправки в LLM/фронтенд.
         # HTTP-роут (app/api/routes.py) вырезает "_screenshot_path" перед
@@ -506,6 +513,9 @@ async def get_similar_situations_service(
             .all()
         ):
             screenshot_paths[analysis.trade_id] = analysis.image_path
+            for candidate in merged:
+                if candidate.get("id") == analysis.trade_id:
+                    candidate["screenshot_id"] = analysis.id
 
     situations = [
         _similar_situation_dict(m, screenshot_paths.get(m["id"]))
@@ -524,7 +534,7 @@ async def get_similar_situations_service(
 # ---------------------------------------------------------------------------
 
 
-async def get_calendar_service(min_importance: str = "medium") -> dict:
+async def get_calendar_service(db: Session, min_importance: str = "medium") -> dict:
     """Экономический календарь на сегодня — та же логика, что в Telegram.
 
     get_today_events блокирующий (сеть: ForexFactory) — оборачиваем через
@@ -536,6 +546,7 @@ async def get_calendar_service(min_importance: str = "medium") -> dict:
         get_today_events,
         min_importance=min_importance,
         offset_hours=offset_hours,
+        db=db,
     )
     decorated = []
     for event in events:
@@ -545,6 +556,9 @@ async def get_calendar_service(min_importance: str = "medium") -> dict:
                 "currency": event["currency"],
                 "event": event["event"],
                 "importance": event["importance"],
+                "actual": event.get("actual", ""),
+                "forecast": event.get("forecast", ""),
+                "previous": event.get("previous", ""),
                 "impact": explain_gold_impact(event["event"], event["currency"]),
             }
         )
@@ -646,7 +660,7 @@ def get_trades_history_service(
     base_query = (
         db.query(Trade)
         .filter(Trade.asset == ticker)
-        .order_by(Trade.opened_at.desc())
+        .order_by(Trade.opened_at.desc(), Trade.id.desc())
     )
     total = base_query.count()
     trades = (
@@ -665,6 +679,22 @@ def get_trades_history_service(
         "has_next": (page + 1) * limit < total,
         "trades": [_serialize_trade(t) for t in trades],
     }
+
+
+def get_trade_page_service(db: Session, trade_id: int, limit: int = TRADE_HISTORY_PAGE_SIZE) -> dict:
+    limit = max(1, min(int(limit), 100))
+    trade = db.query(Trade).filter(Trade.id == trade_id).first()
+    if trade is None:
+        raise ValueError("Trade not found")
+    position = (db.query(Trade).filter(
+        Trade.asset == trade.asset,
+        or_(Trade.opened_at > trade.opened_at,
+            and_(Trade.opened_at == trade.opened_at, Trade.id > trade.id))
+    ).count())
+    total = db.query(Trade).filter(Trade.asset == trade.asset).count()
+    return {"trade_id": trade.id, "asset": trade.asset,
+            "page": position // limit, "limit": limit, "position": position,
+            "total": total, "total_pages": max(1, -(-total // limit))}
 
 
 def _next_month(month_start: datetime) -> datetime:
@@ -806,6 +836,7 @@ def list_screenshots_service(db: Session, limit: int = 20) -> dict:
     limit = max(1, min(int(limit), 100))
     records = (
         db.query(ScreenshotAnalysis)
+        .filter(ScreenshotAnalysis.source == "trade_journal")
         .order_by(ScreenshotAnalysis.created_at.desc())
         .limit(limit)
         .all()

@@ -332,3 +332,8 @@
   .sc-stats { width: 100%; justify-content: flex-start; margin-top: var(--space-2); }
   .sc-stat { text-align: left; }
 }
+
+.shot-analysis-spinner { display: inline-block; width: 12px; height: 12px; margin-right: 5px; border: 2px solid rgba(var(--accent-rgb), .25); border-top-color: var(--accent); border-radius: 50%; animation: shotSpin .75s linear infinite; vertical-align: -1px; }
+@keyframes shotSpin { to { transform: rotate(360deg); } }
+.sc-shot-badge { cursor: pointer; border: 1px solid rgba(var(--purple-rgb), .3); background: rgba(var(--purple-rgb), .12); color: var(--purple); border-radius: var(--radius-pill); padding: var(--space-1) var(--space-2); }
+.sc-shot-badge:hover { background: rgba(var(--purple-rgb), .2); }

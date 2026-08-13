@@ -99,3 +99,11 @@
 
 /* Пустое состояние календаря (таймзона + «событий нет») получает те же
    отступы/акцент, что и .empty-card из result-cards.css. */
+
+.tl-values { display: flex; gap: var(--space-4); margin-top: var(--space-1); padding-left: 2px; }
+.tl-value { display: flex; flex-direction: column; gap: 2px; }
+.tl-value-label { font-size: var(--fs-2xs); color: var(--text-tertiary); text-transform: uppercase; letter-spacing: .3px; }
+.tl-value-num { font-size: var(--fs-sm); font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.tl-value-num--up { color: var(--green); }
+.tl-value-num--down { color: var(--red); }
+.tl-value-num--neutral { color: var(--text-secondary); }

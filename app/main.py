@@ -346,7 +346,7 @@ async def lifespan(app: FastAPI):
 
                     updated = archive_calendar_events(
                         db,
-                        min_importance="high",
+                        min_importance="medium",
                     )
 
                     logger.info(
@@ -360,6 +360,10 @@ async def lifespan(app: FastAPI):
                     "Calendar archive job failed: %s",
                     exc,
                 )
+
+        # Run once at startup instead of waiting 20 minutes. Otherwise the
+        # screen can serve an archive from an earlier day with empty Actuals.
+        _archive_calendar_job()
 
         calendar_scheduler = BackgroundScheduler()
 
