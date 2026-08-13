@@ -396,26 +396,31 @@
   // (пока история грузится, опрашиваем DOM пару секунд).
 
   function openTradeFromScreenshot(tradeId) {
+    // Resolve the page BEFORE rendering the history. This avoids the old
+    // page-0 flash and lets the history module render only the target page.
     menuRequest("/api/trades/" + tradeId + "/page?limit=5").then(function (res) {
       var page = res.ok && res.data ? (Number(res.data.page) || 0) : 0;
       J.navigate("trades-history");
       if (J.menuTradeHistory) J.menuTradeHistory(page);
-    });
-    var attempts = 0;
-    var timer = setInterval(function () {
-      attempts += 1;
-      var el = document.querySelector('.trade-card[data-trade-id="' + tradeId + '"]');
-      if (el) {
-        clearInterval(timer);
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        el.classList.add("flash-highlight");
-        setTimeout(function () { el.classList.remove("flash-highlight"); }, 1700);
-      } else if (attempts >= 15) {
-        clearInterval(timer);
-      }
-    }, 150);
-  }
 
+      var attempts = 0;
+      var timer = setInterval(function () {
+        attempts += 1;
+        var el = document.querySelector('.trade-card[data-trade-id="' + tradeId + '"]');
+        if (el) {
+          clearInterval(timer);
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.classList.add("flash-highlight");
+          setTimeout(function () { el.classList.remove("flash-highlight"); }, 1700);
+        } else if (attempts >= 20) {
+          clearInterval(timer);
+        }
+      }, 150);
+    }).catch(function () {
+      // Keep navigation usable even if the lookup endpoint is temporarily down.
+      J.navigate("trades-history");
+    });
+  }
 
 
   // 🗑 Удаление скриншота из галереи. Сделку не трогаем: удаляется только
