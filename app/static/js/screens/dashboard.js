@@ -267,7 +267,7 @@
     // Геометрия: R — радиус фигуры, PAD — поле под подписи осей со всех сторон.
     // Подпись рисуется на R+LBL от центра, ей нужно ещё ~половина ширины
     // текста; 58px хватает под самую длинную («Profit Factor»).
-    var R = 68, LBL = 16, PAD = 58;
+    var R = 68, LBL = 16, PAD = 82;
     var CX = R + PAD, CY = R + PAD;
     var SIZE = (R + PAD) * 2;
 
@@ -341,11 +341,8 @@
       if (!hasVal) t.setAttribute("opacity", ".55");
       svg.appendChild(t);
     }
-    container.appendChild(svg);
-
     // «Общий балл» — среднее нормализованных 0–100 значений по осям, у
-    // которых есть данные (оси без данных в среднее не входят, иначе балл
-    // занижался бы просто из-за отсутствия метрики в журнале).
+    // которых есть данные (оси без данных в среднее не входят).
     var sum = 0;
     for (var s = 0; s < withData.length; s++) sum += Math.max(0, Math.min(100, withData[s].value));
     var score = Math.round(sum / withData.length);
@@ -354,7 +351,15 @@
     foot.appendChild(mkEl("b", "rs-value " + (score >= 60 ? "pos" : (score >= 40 ? "" : "neg")), String(score)));
     foot.appendChild(mkEl("span", "rs-note",
       "среднее по " + withData.length + " из " + n + " метрик (0–100)"));
-    container.appendChild(foot);
+    var note = mkEl("div", "radar-explainer");
+
+    var insight = mkEl("div", "radar-insight");
+    insight.appendChild(foot);
+    insight.appendChild(note);
+    var layout = mkEl("div", "radar-layout");
+    layout.appendChild(svg);
+    layout.appendChild(insight);
+    container.appendChild(layout);
   }
 
 

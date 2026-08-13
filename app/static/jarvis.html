@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/static/css/components/jarvis-widget.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/trade-card.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/menu-card.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/components/dash-board.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/dash-board.css?v=20260813e">
   <link rel="stylesheet" href="/static/css/components/portfolio.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/calendar.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/result-cards.css?v=20260811d">
@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="/static/css/components/modal.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/trade-analyze.css?v=20260811d">
   <!-- Медиа-правила собраны в конце — см. примечание в responsive.css -->
-  <link rel="stylesheet" href="/static/css/responsive.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/responsive.css?v=20260813a">
 
 </head>
 <body>
@@ -77,33 +77,37 @@
            Слева графики, по центру календарь, справа donut + время,
            снизу «последние сделки» и «статистика» — без вертикального скролла. -->
       <div class="dash-board">
-        <div class="widget chart-line-wrap w-cum">
-          <div class="w-title">📈 Кумулятивная прибыль</div>
-          <div id="dash-cumulative"></div>
+        <div class="dash-left-stack">
+          <div class="widget chart-line-wrap w-cum">
+            <div class="w-title">📈 Кумулятивная прибыль</div>
+            <div id="dash-cumulative"></div>
+          </div>
+          <div class="widget w-radar">
+            <div class="w-title">🕸 Оценка трейдера</div>
+            <div id="dash-radar"></div>
+          </div>
+          <div class="widget w-recent">
+            <div class="w-title">🕘 Последние сделки</div>
+            <div id="dash-recent"></div>
+          </div>
         </div>
         <div class="widget w-cal">
           <div class="w-title">🗓 P&amp;L Календарь</div>
           <div id="dash-calendar"></div>
         </div>
-        <div class="widget w-donut">
-          <div class="w-title">🍩 Распределение сделок</div>
-          <div id="dash-donut"></div>
-        </div>
-        <div class="widget w-radar">
-          <div class="w-title">🕸 Оценка трейдера</div>
-          <div id="dash-radar"></div>
-        </div>
-        <div class="widget w-bt">
-          <div class="w-title">⏰ Лучшее / худшее время</div>
-          <div id="dash-besttime"></div>
-        </div>
-        <div class="widget w-recent">
-          <div class="w-title">🕘 Последние сделки</div>
-          <div id="dash-recent"></div>
-        </div>
-        <div class="widget w-stats">
-          <div class="w-title">📊 Статистика</div>
-          <div id="dash-stats-block"></div>
+        <div class="dash-side-stack">
+          <div class="widget w-donut">
+            <div class="w-title">🍩 Распределение сделок</div>
+            <div id="dash-donut"></div>
+          </div>
+          <div class="widget w-bt">
+            <div class="w-title">⏰ Лучшее / худшее время</div>
+            <div id="dash-besttime"></div>
+          </div>
+          <div class="widget w-stats">
+            <div class="w-title">📊 Статистика</div>
+            <div id="dash-stats-block"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -332,8 +336,6 @@
         </div>
       </div>
 
-      <div id="broker-status" class="broker-status" role="status" aria-live="polite"></div>
-
       <div class="trades-menu-grid">
         <button type="button" class="trades-menu-card" data-screen="trades-new">
           <span class="tmc-icon purple">➕</span>
@@ -551,7 +553,7 @@
 <script src="/static/js/core/dom-helpers.js?v=20260811d"></script>
 <script src="/static/js/core/api.js?v=20260811d"></script>
 <script src="/static/js/screens/trades.js?v=20260811d"></script>
-<script src="/static/js/screens/dashboard.js?v=20260811d"></script>
+<script src="/static/js/screens/dashboard.js?v=20260813e"></script>
 <script src="/static/js/voice.js?v=20260811d"></script>
 <script src="/static/js/screens/analysis.js?v=20260811d"></script>
 <script src="/static/js/screens/news.js?v=20260811d"></script>

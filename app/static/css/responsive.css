@@ -82,14 +82,14 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: none;
     grid-template-areas:
-      "cum    cum"
-      "cal    cal"
-      "donut  radar"
-      "bt     bt"
-      "recent stats";
+      "left   cal"
+      "left   cal"
+      "side   cal";
   }
   .dash-board > .widget { overflow: visible; }
-  .dash-board > .widget > div:not(.w-title) { overflow: visible; }
+  .dash-board > .widget > div:not(.w-title),
+  .dash-left-stack > .widget > div:not(.w-title),
+  .dash-side-stack > .widget > div:not(.w-title) { overflow: visible; }
   /* Таблица «Последние сделки» не ужимается ниже суммы min-content колонок
      (~330px) — на узкой колонке она вылезала на соседний виджет. Скролл
      внутри виджета вместо наезда (темат. скроллбар уже задан в dash-board.css). */
@@ -99,7 +99,7 @@
 @media (max-width: 700px) {
   .dash-board {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "cum" "cal" "donut" "radar" "bt" "recent" "stats";
+    grid-template-areas: "left" "cal" "side";
   }
 }
 

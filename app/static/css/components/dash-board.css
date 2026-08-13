@@ -134,24 +134,15 @@
 .dash-board {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.5fr) minmax(0, 1fr);
-  grid-template-rows: auto auto auto;
-  grid-template-areas:
-    "cum    cal  donut"
-    "radar  cal  bt"
-    "recent cal  stats";
+  grid-template-areas: "left cal side";
   gap: var(--space-3);
-  /* Высота карточек — по содержимому: ряд грида растёт до самой высокой
-     карточки ряда. Жёсткие fr-высоты резали контент внутренним скроллом
-     или оставляли пустоту под короткими карточками. */
   align-items: start;
 }
-.dash-board > .w-cum    { grid-area: cum; }
-.dash-board > .w-cal    { grid-area: cal; align-self: stretch; }
-.dash-board > .w-donut  { grid-area: donut; }
-.dash-board > .w-radar  { grid-area: radar; }
-.dash-board > .w-bt     { grid-area: bt; }
-.dash-board > .w-recent { grid-area: recent; }
-.dash-board > .w-stats  { grid-area: stats; }
+.dash-left-stack { grid-area: left; display: flex; flex-direction: column; gap: 16px; row-gap: 16px; min-width: 0; }
+.dash-side-stack { grid-area: side; display: flex; flex-direction: column; gap: 16px; row-gap: 16px; min-width: 0; }
+.dash-left-stack > .widget,
+.dash-side-stack > .widget { min-width: 0; margin: 0; }
+.dash-board > .w-cal { grid-area: cal; align-self: stretch; }
 
 /* Виджет внутри сетки: заголовок фиксирован, тело забирает остаток.
    min-height:0 обязателен — иначе grid-элемент не даёт содержимому сжиматься. */
@@ -248,18 +239,21 @@
    а donut/radar вписываются в неё без обрезки. */
 .dash-board > .w-cum > #dash-cumulative { display: flex; flex-direction: column; overflow: hidden; }
 .dash-board .chart-line-wrap .chart-svg { height: 110px; flex: none; width: 100%; }
-/* Радар: карточка растёт по контенту, SVG — квадрат, центрирован по
-   горизонтали и не шире 200px. Фаза 2: JS больше не ставит инлайн width
-   (фолбэк-размер был мёртв — графики живут только на дашборде), поэтому
-   !important не нужен. */
-.dash-board > .w-radar svg {
-  aspect-ratio: 1 / 1;
-  width: min(100%, 200px);
-  height: auto;
-  max-width: 100%;
-  flex: 0 0 auto;
+/* Радар: карточка компактнее, SVG сжимается вместе с доступной шириной. */
+.dash-left-stack > .w-radar {
+  min-height: 0;
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
 }
-.dash-board > .w-radar .radar-score { flex: 0 0 auto; }
+.dash-left-stack > .w-radar .radar-layout { display: flex; align-items: center; justify-content: center; gap: var(--space-6); min-width: 0; }
+.dash-left-stack > .w-radar svg {
+  aspect-ratio: 1 / 1; width: min(58%, 230px); height: auto; max-width: 100%; flex: 0 0 auto;
+}
+.dash-left-stack > .w-radar .radar-insight { min-width: 0; flex: 1 1 auto; }
+.dash-left-stack > .w-radar .radar-score { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); margin: 0; font-size: var(--fs-2xs); }
+.dash-left-stack > .w-radar .radar-score .rs-value { font-size: var(--fs-2xl); line-height: 1; }
+.dash-left-stack > .w-radar .radar-score .rs-note { line-height: 1.35; }
+.dash-left-stack > .w-radar .radar-explainer { display: none; }
 /* Donut: svg и легенда в ряд, оба — по содержимому. */
 .dash-board .donut-wrap { height: auto; min-height: 0; gap: var(--space-3); }
 .dash-board .donut-wrap svg {
