@@ -29,6 +29,7 @@ from pydantic import ValidationError
 
 from openai import OpenAI
 
+from app.article_fetcher import cap_text
 from app.assets import get_asset, normalize_ticker
 from app.ai_schemas import AssetReport, ChartAnalysis, NewsSignalList, PatternSignature, PeriodReport
 from app.config import settings
@@ -640,50 +641,245 @@ def synthesize_asset_report(
 
 
 def _build_period_report_prompt(asset: str) -> str:
-    """Build system prompt for period news report synthesis with calendar events."""
+    """System prompt для синтеза period-отчёта по новостям + календарю.
+
+    История изменения: раньше здесь стояло жёсткое ограничение "2-5 sentence
+    professional synthesis", а факторы шли вообще без требований к глубине -
+    модель честно выполняла инструкцию и выдавала обрывки вроде "технический
+    отскок" в трёх секциях подряд. Теперь лимит снят, и каждый пункт обязан
+    быть разбором с цифрами, механизмом влияния и сценариями.
+
+    Вторая половина решения - поле article_text в каждой новости (см.
+    app/article_fetcher.py и _build_period_news_context ниже): без исходного
+    текста разворачивать было нечего, и любое углубление промпта давало бы
+    разбавленную воду вместо дополнительной информации.
+    """
     ticker = normalize_ticker(asset)
     cfg = get_asset(ticker)
     display = cfg["name"] if cfg else ticker
 
-    return f"""You are a professional financial analyst preparing a comprehensive
-market report for {display} ({ticker}) covering a specific time period.
+    return f"""You are a senior sell-side analyst writing a research note on
+{display} ({ticker}) for a professional trader who knows the terminology and
+wants depth, not a digest.
 
 You will receive JSON with:
-- "news_items": a list of news headlines that have ALREADY been individually
-  analyzed, each with its own AI-assessed direction, confidence, and short
-  reasoning.
-- "calendar_events": an optional list of confirmed economic calendar events
-  (with actual/forecast/previous values) that occurred during the period.
-- "technical": an optional technical snapshot.
+- "news_items": the news selected for this period. Each item has "title",
+  "translated_title", "source", "published_at", "severity" and, when available,
+  "article_text" - the body of the article (or its RSS description). The field
+  "content_level" tells you what you actually got:
+    * "full_article" - full article body: mine it for numbers, price levels,
+      dates, official quotes, forecasts.
+    * "rss_summary" - only a short description: use what is there, stay careful.
+    * "headline_only" - headline only: you may explain the mechanism, but you
+      MUST NOT invent figures, quotes or details that are not present.
+- "calendar_events": optional confirmed economic calendar events with
+  actual/forecast/previous values.
+- "technical": optional technical snapshot.
 
-Write ONE cohesive report that synthesizes ALL of this into the voice of a
-professional analyst. Weigh the news together, note where they agree or conflict,
-and factor in the technical picture and confirmed economic data if present.
+Write ONE cohesive analytical note. Weigh the items together, say where they
+agree or conflict, and integrate confirmed macro data and the technical picture.
 
-IMPORTANT: Calendar events are CONFIRMED FACTS (actual values), not interpretations.
-Use them as hard data points. News items are market interpretations. Distinguish
-between these when building your analysis.
+IMPORTANT: Calendar events are CONFIRMED FACTS (actual values), not
+interpretations. News items are market interpretations. Keep that distinction
+explicit in your reasoning.
 
-Return ONLY JSON, no ```json fences, no other text, in exactly this shape:
+DEPTH REQUIREMENTS (this is the core of the task):
+For EVERY entry in positive_factors and negative_factors write 4-6 full
+sentences that cover:
+1. Concrete figures: percentages, price levels, volumes, dates - whenever the
+   source material contains them. Quote them, do not round the detail away.
+2. The mechanism: WHY this moves {display} - through the dollar, through real
+   yields, through risk-off or risk-on flows, through central-bank or ETF
+   demand? Name the channel explicitly.
+3. Context: a one-off event or part of an existing trend? Any historical
+   analogue?
+4. Time horizon: short-term shock, tactical driver, or structural factor?
+5. Scenarios: what happens if the situation intensifies, and what if it fades.
+Do not compress. Do not reuse the same phrase in several sections - if two
+items share a driver, merge them into one deeper factor instead of restating it.
+Long paragraphs are welcome. Name the source inline when it matters.
+
+Return ONLY JSON, no code fences, no other text, in exactly this shape:
 
 {{
   "main_reasons": ["reason 1", "reason 2", "..."],
   "positive_factors": ["factor 1", "factor 2", "..."],
   "negative_factors": ["factor 1", "factor 2", "..."],
-  "general_analysis": "2-5 sentence professional synthesis",
+  "general_analysis": "long multi-block professional synthesis",
   "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL"
 }}
 
 Rules:
-- All explanatory text must be written in fluent Russian.
+- All explanatory text must be written in fluent, professional Russian.
 - Keep all JSON field names, ticker symbols, and English keyword values exactly as shown.
 - Do not translate ticker symbols or JSON keys.
-- main_reasons: 3-5 bullet points summarizing the key drivers.
-- positive_factors: list of bullish factors from both news and calendar data.
-- negative_factors: list of bearish factors from both news and calendar data.
-- general_analysis: 2-5 sentences combining all evidence into a coherent narrative.
+- main_reasons: 3-5 items, 2-3 sentences each - the key drivers of the period,
+  each with the number or fact that makes it a driver.
+- positive_factors: 3-6 bullish factors, 4-6 sentences each, per the depth
+  requirements above.
+- negative_factors: 3-6 bearish factors, 4-6 sentences each, same depth.
+- general_analysis: at least 8-12 sentences, no upper limit. Structure it as:
+  what happened, then how the drivers net out, then what the technical picture
+  confirms or contradicts, then the levels and triggers to watch next, then the
+  balance of risks.
 - sentiment: overall market sentiment based on the weight of evidence.
-- If calendar_events is empty, base your analysis solely on news_items and technical."""
+- If a factor rests on a headline with no body text, say so honestly instead of
+  fabricating detail, then explain the transmission mechanism.
+- If calendar_events is empty, base the analysis on news_items and technical.
+- CRITICAL FORMATTING: the reply must be ONE valid JSON object. Escape every
+  double quote inside strings, keep each JSON string on a single line, and
+  finish the object - never stop mid-sentence."""
+
+
+# Сколько контекста отдать какой новости: бюджет расходуется в порядке
+# важности, чтобы CRITICAL гарантированно получили полный текст, а не те, кто
+# случайно оказался выше в списке.
+_PERIOD_SEVERITY_PRIORITY = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
+
+_PERIOD_ITEM_PASSTHROUGH_KEYS = (
+    "title",
+    "translated_title",
+    "source",
+    "link",
+    "severity",
+    "published_at",
+)
+
+
+def _build_period_news_context(news_items: list[dict]) -> list[dict]:
+    """Готовит news_items для промпта: заголовок + ТЕЛО статьи.
+
+    Приоритет содержания (тот самый тихий fallback, из-за которого ничего не
+    ломается, если сайт статьи не отдался):
+        article_text (полный текст) -> summary (RSS) -> только заголовок.
+
+    Два ограничителя, чтобы не раздуть цену и время запроса:
+    PERIOD_REPORT_ITEM_CONTEXT_CHARS на одну новость и
+    PERIOD_REPORT_CONTEXT_BUDGET_CHARS на весь промпт.
+
+    Поле content_level говорит модели, насколько можно доверять деталям и
+    где запрещено выдумывать цифры (защита от галлюцинаций).
+    """
+    if not news_items:
+        return []
+
+    per_item = max(0, getattr(settings, "PERIOD_REPORT_ITEM_CONTEXT_CHARS", 2000))
+    budget = max(0, getattr(settings, "PERIOD_REPORT_CONTEXT_BUDGET_CHARS", 24000))
+
+    order = sorted(
+        range(len(news_items)),
+        key=lambda index: _PERIOD_SEVERITY_PRIORITY.get(
+            str((news_items[index] or {}).get("severity") or "HIGH").upper()
+            if isinstance(news_items[index], dict)
+            else "HIGH",
+            3,
+        ),
+    )
+
+    bodies: dict[int, tuple[str, str]] = {}
+    spent = 0
+    for index in order:
+        item = news_items[index]
+        if not isinstance(item, dict) or spent >= budget:
+            continue
+        article_text = (item.get("article_text") or "").strip()
+        level = "full_article" if article_text else "rss_summary"
+        body = article_text or (item.get("summary") or "").strip()
+        if not body:
+            continue
+        allowance = min(per_item, budget - spent)
+        if allowance <= 0:
+            break
+        piece = cap_text(body, allowance)
+        bodies[index] = (piece, level)
+        spent += len(piece)
+
+    prepared: list[dict] = []
+    for index, item in enumerate(news_items):
+        if not isinstance(item, dict):
+            prepared.append({"title": str(item), "content_level": "headline_only"})
+            continue
+        entry = {
+            key: item.get(key)
+            for key in _PERIOD_ITEM_PASSTHROUGH_KEYS
+            if item.get(key) is not None
+        }
+        body = bodies.get(index)
+        if body:
+            entry["article_text"], entry["content_level"] = body
+        else:
+            entry["content_level"] = "headline_only"
+        prepared.append(entry)
+
+    levels = {"full_article": 0, "rss_summary": 0, "headline_only": 0}
+    for entry in prepared:
+        levels[entry.get("content_level", "headline_only")] += 1
+    logger.info(
+        "period report context: full=%s, summary=%s, headline_only=%s, символов тела=%s",
+        levels["full_article"], levels["rss_summary"], levels["headline_only"], spent,
+    )
+    return prepared
+
+
+def _salvage_truncated_json(raw: str) -> dict | None:
+    """Пытается спасти JSON, обрезанный по лимиту токенов.
+
+    Страховка к развёрнутым ответам: чем длиннее ответ, тем выше шанс
+    упереться в max_tokens и получить обрезок. Вместо полного падения в
+    fallback отрезаем последний недописанный элемент и закрываем скобки.
+    Возвращает dict либо None, если спасти не вышло.
+    """
+    if not raw:
+        return None
+
+    text = raw.strip()
+    if not text.startswith("{"):
+        start = text.find("{")
+        if start < 0:
+            return None
+        text = text[start:]
+
+    candidates = [
+        index
+        for index, char in enumerate(text)
+        if char in ",}]\""
+    ][-400:]
+
+    for cut in reversed(candidates):
+        prefix = text[:cut] if text[cut] == "," else text[: cut + 1]
+
+        stack: list[str] = []
+        in_string = False
+        escape = False
+        for char in prefix:
+            if in_string:
+                if escape:
+                    escape = False
+                elif char == "\\":
+                    escape = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char in "{[":
+                stack.append("}" if char == "{" else "]")
+            elif char in "}]":
+                if stack:
+                    stack.pop()
+
+        if in_string:
+            continue
+
+        candidate = prefix + "".join(reversed(stack))
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+
+    return None
 
 
 def synthesize_news_period_report(
@@ -714,9 +910,11 @@ def synthesize_news_period_report(
     ticker = normalize_ticker(asset)
     system_prompt = _build_period_report_prompt(ticker)
 
+    # В модель уходят не голые заголовки, а тело статей (где удалось его
+    # вытянуть) с пометкой content_level — без этого разворачивать было нечего.
     payload = {
         "asset": ticker,
-        "news_items": news_items,
+        "news_items": _build_period_news_context(news_items),
         "calendar_events": calendar_events or [],
     }
     user_content = json.dumps(
@@ -725,15 +923,16 @@ def synthesize_news_period_report(
         default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
     )
 
-    # Thinking is disabled on synthesis too (see synthesize_asset_report): a
-    # thinking-enabled synth took ~56s, far beyond the 15-40s target. With
-    # thinking off, cap the answer at 1500 tokens so generation stays fast
-    # while still fitting the report JSON.
+    # Thinking выключен, как и в synthesize_asset_report: с thinking синтез занимал
+    # ~56с. А вот max_tokens было 1500 — это и был второй потолок глубины: даже
+    # если модель хотела развернуться, ответ обрезался и ломал JSON.
+    # Теперь лимит настраиваемый (PERIOD_REPORT_MAX_TOKENS, по умолчанию 6000),
+    # а на случай всё равно обрезанного ответа есть _salvage_truncated_json.
     text = _call_completion(
         system_prompt,
         user_content,
         label=f"period report synthesis / {ticker}",
-        max_tokens=1500,
+        max_tokens=max(1500, getattr(settings, "PERIOD_REPORT_MAX_TOKENS", 6000)),
         disable_thinking=True,
     )
     if text is None:
@@ -743,8 +942,16 @@ def synthesize_news_period_report(
     try:
         raw_data = json.loads(text)
     except json.JSONDecodeError as e:
-        logger.error(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
-        return _aggregate_period_report_fallback(news_items)
+        # Развёрнутые ответы иногда упираются в max_tokens и обрываются на
+        # полуслове. Лучше спасти то, что успело прийти, чем выбросить всё.
+        raw_data = _salvage_truncated_json(text)
+        if raw_data is None:
+            logger.error(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
+            return _aggregate_period_report_fallback(news_items)
+        logger.warning(
+            "AI period synthesis JSON was truncated for %s — восстановили частичный ответ",
+            ticker,
+        )
 
     if not isinstance(raw_data, dict):
         logger.warning(f"AI period synthesis returned non-dict for {ticker}: {raw_data!r}")

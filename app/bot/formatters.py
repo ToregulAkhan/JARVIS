@@ -214,15 +214,30 @@ def _render_sources(selected: list[dict], hours: int) -> list[str]:
     return [f"• {html.escape(name)}" for name in unique_sources]
 
 
-def format_news_period_report(
+def _build_news_period_report_text(
     report: dict, period_label: str, news_count: int,
     selected: list[dict] | None = None, hours: int = 24,
 ) -> str:
-    """Render a Gold-news period report as a Telegram-safe HTML message."""
+    """Собирает ПОЛНЫЙ текст period-отчёта без обрезки под Telegram.
+
+    Разбивка на сообщения живёт в format_news_period_report_parts():
+    теперь отчёт развёрнутый, и жёсткое обрезание на 3900 символах
+    съедало бы бо́льшую часть анализа.
+    """
     def _render_bullets(items: list[str]) -> list[str]:
         if not items:
             return ["• —"]
-        return [f"• {html.escape(str(item))}" for item in items]
+        # Развёрнутые факторы (4-6 предложений) без пустой строки между
+        # пунктами слипаются в стену текста — разделяем их.
+        verbose = any(len(str(item)) > 200 for item in items)
+        rendered: list[str] = []
+        for item in items:
+            rendered.append(f"• {html.escape(str(item))}")
+            if verbose:
+                rendered.append("")
+        if verbose and rendered and rendered[-1] == "":
+            rendered.pop()
+        return rendered
 
     sentiment = str(report.get("sentiment") or "NEUTRAL").upper()
     sentiment_emoji = {"BULLISH": "🟢", "NEUTRAL": "🟡", "BEARISH": "🔴"}.get(sentiment, "🟡")
@@ -280,10 +295,81 @@ def format_news_period_report(
         f"{sentiment_emoji} {sentiment_label}",
     ]
 
-    text = "\n".join(lines)
-    if len(text) > 3900:
-        text = text[:3900].rstrip() + "\n\n… (сообщение сокращено)"
-    return _truncate(text)
+    return "\n".join(lines)
+
+
+def split_for_telegram(text: str, limit: int = 3600) -> list[str]:
+    """Режет длинное сообщение по границам строк под лимит Telegram.
+
+    Режем именно по \n: каждая строка отчёта самодостаточна по HTML
+    (теги не растянуты между строками), так что разметка не портится.
+    Строка длиннее лимита (огромный абзац анализа) дорезается по пробелу.
+    """
+    if not text:
+        return [""]
+
+    chunks: list[str] = []
+    current = ""
+
+    def flush() -> None:
+        nonlocal current
+        if current.strip():
+            chunks.append(current.rstrip())
+        current = ""
+
+    for line in text.split("\n"):
+        while len(line) > limit:
+            head = line[:limit]
+            cut = head.rfind(" ")
+            if cut < limit // 2:
+                cut = limit
+            flush()
+            chunks.append(head[:cut].rstrip())
+            line = line[cut:].lstrip()
+        if len(current) + len(line) + 1 > limit:
+            flush()
+        current = f"{current}\n{line}" if current else line
+    flush()
+
+    return chunks or [""]
+
+
+def format_news_period_report_parts(
+    report: dict, period_label: str, news_count: int,
+    selected: list[dict] | None = None, hours: int = 24,
+) -> list[str]:
+    """Period-отчёт как список сообщений для Telegram (обычно 1-3 штуки).
+
+    Раньше отчёт всегда влезал в одно сообщение, потому что был коротким.
+    Теперь разбор развёрнутый, и его нужно отдавать частями, а не резать.
+    """
+    full_text = _build_news_period_report_text(
+        report, period_label, news_count, selected=selected, hours=hours
+    )
+    parts = split_for_telegram(full_text)
+    if len(parts) == 1:
+        return [_truncate(parts[0])]
+
+    total = len(parts)
+    numbered = [_truncate(parts[0])]
+    for index, part in enumerate(parts[1:], start=2):
+        header = f"📄 <b>Продолжение ({index}/{total})</b>\n\n"
+        numbered.append(_truncate(header + part))
+    return numbered
+
+
+def format_news_period_report(
+    report: dict, period_label: str, news_count: int,
+    selected: list[dict] | None = None, hours: int = 24,
+) -> str:
+    """Обратно совместимый вариант: первое (головное) сообщение отчёта.
+
+    Новый код должен звать format_news_period_report_parts() и отправлять все
+    части, иначе хвост разбора потеряется.
+    """
+    return format_news_period_report_parts(
+        report, period_label, news_count, selected=selected, hours=hours
+    )[0]
 
 
 # ---------------------------------------------------------------------------

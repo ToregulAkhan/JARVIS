@@ -36,6 +36,18 @@ class News(Base):
     fetched_at = Column(DateTime, default=_utc_now)
     normalized_title_hash = Column(String(64), nullable=True, index=True)
 
+    # Короткое описание из RSS (<description>/<summary>/<content>). Раньше
+    # выбрасывалось при парсинге - из-за этого у AI не было ничего, кроме
+    # заголовка. nullable: у всех старых строк остаётся NULL, код это терпит.
+    summary = Column(Text, nullable=True)
+    # Полный текст статьи, вытянутый по link (app/article_fetcher.py).
+    # Кэшируется, чтобы не ходить на сайт повторно при каждом отчёте.
+    full_text = Column(Text, nullable=True)
+    full_text_fetched_at = Column(DateTime, nullable=True)
+    # True = попытка была и провалилась (paywall/JS/403) - больше не долбим
+    # этот адрес на каждом отчёте.
+    full_text_failed = Column(Boolean, nullable=True, default=False)
+
     signals = relationship("Signal", back_populates="news")
     asset_processing = relationship("NewsAssetProcessing", back_populates="news")
 
@@ -220,6 +232,24 @@ def init_db():
             conn.execute(
                 text("ALTER TABLE news ADD COLUMN normalized_title_hash VARCHAR(64)")
             )
+
+        # summary / full_text появились позже. Alembic в проекте нет, а
+        # Base.metadata.create_all() НЕ добавляет колонки в существующую
+        # таблицу - без этого ALTER старая trading_ai.db упала бы на INSERT.
+        for column_name, column_ddl in (
+            ("summary", "ALTER TABLE news ADD COLUMN summary TEXT"),
+            ("full_text", "ALTER TABLE news ADD COLUMN full_text TEXT"),
+            (
+                "full_text_fetched_at",
+                "ALTER TABLE news ADD COLUMN full_text_fetched_at DATETIME",
+            ),
+            (
+                "full_text_failed",
+                "ALTER TABLE news ADD COLUMN full_text_failed BOOLEAN",
+            ),
+        ):
+            if column_name not in news_columns:
+                conn.execute(text(column_ddl))
 
         gold_news_cache_columns = {c["name"] for c in inspector.get_columns("gold_news_cache")}
         if "severity" not in gold_news_cache_columns:

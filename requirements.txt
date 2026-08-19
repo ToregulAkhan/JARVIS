@@ -17,4 +17,8 @@ httpx>=0.27.0
 python-multipart>=0.0.9
 edge-tts>=7.0.0
 
+# ОПЦИОНАЛЬНО: качественное извлечение тела статей (app/article_fetcher.py).
+# Если не установится — код автоматически работает на встроенном HTML-стриппере.
+trafilatura>=1.12.0
+
 MetaTrader5  # Windows-only, requires an installed and running MT5 terminal

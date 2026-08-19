@@ -13,7 +13,7 @@ from telegram.ext import ContextTypes
 from app.bot.keyboards import BTN_BACK, build_gold_dashboard_keyboard
 from app.bot.formatters import (
     _truncate, _detect_country_flag, _score_news_priority,
-    format_news_period_report, _asset_header,
+    format_news_period_report_parts, _asset_header,
 )
 from app.ai_analyzer import (
     _call_completion as _ai_completion,
@@ -395,16 +395,18 @@ async def _handle_gold_period_selection(update: Update, context: ContextTypes.DE
                 context.user_data["nav"] = "dashboard"
                 return
 
-            await status_msg.edit_text(
-                format_news_period_report(
-                    result["report"],
-                    period_labels.get(hours, f"Последние {hours} часов"),
-                    result.get("selected_count", 0),
-                    selected=result.get("selected_news"),
-                    hours=hours,
-                    ),
-                parse_mode="HTML",
-                )
+            # Развёрнутый разбор не влезает в одно сообщение Telegram (4096
+            # символов), поэтому шлём частями вместо обрезания анализа.
+            report_parts = format_news_period_report_parts(
+                result["report"],
+                period_labels.get(hours, f"Последние {hours} часов"),
+                result.get("selected_count", 0),
+                selected=result.get("selected_news"),
+                hours=hours,
+            )
+            await status_msg.edit_text(report_parts[0], parse_mode="HTML")
+            for extra_part in report_parts[1:]:
+                await update.message.reply_text(extra_part, parse_mode="HTML")
             await update.message.reply_text(
             "Выберите действие:",
             reply_markup=build_gold_dashboard_keyboard(),

@@ -17,6 +17,7 @@ import requests
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.article_fetcher import cap_text, strip_html
 from app.models import News
 from app.config import settings
 
@@ -39,6 +40,38 @@ def title_hash(title: str | None) -> str:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def extract_entry_summary(entry) -> str | None:
+    """Достаёт короткое описание из RSS-записи.
+
+    Раньше это поле выбрасывалось, и в БД оставался только заголовок -
+    поэтому AI было нечего разворачивать. Разные ленты кладут текст в
+    разные поля (summary / description / content), поэтому пробуем по очереди.
+    HTML вырезается, длина ограничивается NEWS_SUMMARY_MAX_CHARS.
+    Любая ошибка -> None (новость всё равно сохраняется, как раньше).
+    """
+    try:
+        candidates = [entry.get("summary"), entry.get("description")]
+        content = entry.get("content")
+        if isinstance(content, (list, tuple)):
+            for block in content:
+                value = block.get("value") if isinstance(block, dict) else None
+                if value:
+                    candidates.append(value)
+
+        best = ""
+        for candidate in candidates:
+            cleaned = strip_html(candidate if isinstance(candidate, str) else None)
+            if len(cleaned) > len(best):
+                best = cleaned
+
+        if not best:
+            return None
+        return cap_text(best, settings.NEWS_SUMMARY_MAX_CHARS)
+    except Exception as exc:  # описание - бонус, а не причина терять новость
+        logger.debug(f"Не удалось извлечь summary из RSS-записи: {exc}")
+        return None
 
 
 def _fetch_feed_bytes(feed_url: str) -> bytes | None:
@@ -113,6 +146,7 @@ def fetch_all_feeds(db: Session) -> list[News]:
                 link=link,
                 published_at=published_at,
                 normalized_title_hash=title_signature,
+                summary=extract_entry_summary(entry),
             )
             db.add(news_item)
 

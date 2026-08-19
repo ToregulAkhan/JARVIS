@@ -163,6 +163,38 @@ class Settings:
 
     RSS_FETCH_TIMEOUT_SECONDS: int = int(os.getenv("RSS_FETCH_TIMEOUT_SECONDS", "10"))
 
+    # Сколько символов RSS-описания (<description>/<summary>) сохраняем в БД.
+    # Раньше описание выбрасывалось целиком, и у AI не было ничего кроме заголовка.
+    NEWS_SUMMARY_MAX_CHARS: int = int(os.getenv("NEWS_SUMMARY_MAX_CHARS", "1500"))
+
+    # ---------------- Полные тексты статей (глубина AI-анализа) ----------------
+    # Перед синтезом period-отчёта мы дотягиваем тело статьи по ссылке
+    # (app/article_fetcher.py). Делается ТОЛЬКО для итогового отобранного списка
+    # (обычно 10-20 новостей), а не для всех 100-900 кандидатов - иначе отчёт
+    # будет строиться вечность. Результат кэшируется в news.full_text.
+    # NEWS_FULLTEXT_ENABLED=false полностью возвращает старое поведение.
+    NEWS_FULLTEXT_ENABLED: bool = (
+        os.getenv("NEWS_FULLTEXT_ENABLED", "true").lower() == "true"
+    )
+    NEWS_FULLTEXT_TIMEOUT_SECONDS: int = int(
+        os.getenv("NEWS_FULLTEXT_TIMEOUT_SECONDS", "8")
+    )
+    NEWS_FULLTEXT_MAX_ITEMS: int = int(os.getenv("NEWS_FULLTEXT_MAX_ITEMS", "20"))
+    NEWS_FULLTEXT_MAX_CHARS: int = int(os.getenv("NEWS_FULLTEXT_MAX_CHARS", "3000"))
+    NEWS_FULLTEXT_CONCURRENCY: int = int(os.getenv("NEWS_FULLTEXT_CONCURRENCY", "6"))
+
+    # ---------------- Period-отчёт (глубина ответа AI) ----------------
+    # Сколько символов тела статьи отдаём модели на ОДНУ новость и сколько
+    # всего на весь промпт (бюджет контекста, чтобы не раздуть цену/время).
+    PERIOD_REPORT_ITEM_CONTEXT_CHARS: int = int(
+        os.getenv("PERIOD_REPORT_ITEM_CONTEXT_CHARS", "2000")
+    )
+    PERIOD_REPORT_CONTEXT_BUDGET_CHARS: int = int(
+        os.getenv("PERIOD_REPORT_CONTEXT_BUDGET_CHARS", "24000")
+    )
+    # Было 1500 — развёрнутый разбор физически не влезал и JSON обрезался.
+    PERIOD_REPORT_MAX_TOKENS: int = int(os.getenv("PERIOD_REPORT_MAX_TOKENS", "6000"))
+
     # ---------------- Интервал (для опционального планировщика) ----------------
 
     FETCH_INTERVAL_MINUTES: int = int(os.getenv("FETCH_INTERVAL_MINUTES", "5"))

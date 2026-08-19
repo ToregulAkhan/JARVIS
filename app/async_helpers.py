@@ -42,6 +42,7 @@ from app.ai_analyzer import (
 # _check_gold_cache / _save_gold_cache imported locally inside
 # async_generate_news_period_report to avoid circular import
 # (app.bot.handlers.news imports from app.async_helpers).
+from app.article_fetcher import fetch_article_text
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
 from app.config import settings
 from app.models import News, Signal
@@ -417,6 +418,107 @@ def _finalize_report(
 _CLASSIFY_CONCURRENCY = 10
 
 
+async def _enrich_selected_with_article_text(db: Session, selected: list[dict]) -> list[dict]:
+    """Дотягивает полный текст статей для отобранных новостей (best-effort).
+
+    Зачем: без тела статьи модели нечего разворачивать — сколько ни требуй
+    глубины в промпте, из одной строки RSS получится разбавленная вода.
+
+    Гарантии:
+    * только первые NEWS_FULLTEXT_MAX_ITEMS новостей (отбор уже прошёл по
+      severity), параллельность ограничена семафором — скорость не умирает;
+    * результат кэшируется в news.full_text, провал — в news.full_text_failed,
+      чтобы не ходить на ту же страницу каждый раз;
+    * любая ошибка = тихий fallback на summary/заголовок, т.е. ровно то поведение,
+      которое было до этих изменений;
+    * NEWS_FULLTEXT_ENABLED=false полностью выключает шаг.
+
+    Сетевые вызовы идут в пул потоков (run_blocking), а все чтения/записи в SQLite
+    остаются на потоке event loop — сессия SQLAlchemy не thread-safe.
+    """
+    if not selected or not getattr(settings, "NEWS_FULLTEXT_ENABLED", True):
+        return selected
+
+    targets = [entry for entry in selected if isinstance(entry, dict)]
+    targets = targets[: max(0, settings.NEWS_FULLTEXT_MAX_ITEMS)]
+    if not targets:
+        return selected
+
+    semaphore = asyncio.Semaphore(max(1, settings.NEWS_FULLTEXT_CONCURRENCY))
+    stats = {"cache": 0, "fetched": 0, "failed": 0}
+
+    def _load_row(news_id) -> News | None:
+        if not news_id:
+            return None
+        try:
+            return db.query(News).filter(News.id == news_id).first()
+        except Exception as exc:
+            logger.debug("full-text: не смог прочитать news_id=%s: %s", news_id, exc)
+            return None
+
+    async def _enrich(entry: dict) -> None:
+        row = _load_row(entry.get("news_id"))
+
+        cached_text = getattr(row, "full_text", None) if row is not None else None
+        if cached_text:
+            entry["article_text"] = cached_text
+            entry["article_text_source"] = "cache"
+            stats["cache"] += 1
+            return
+
+        if row is not None and getattr(row, "full_text_failed", None):
+            # Уже пробовали и не смогли (paywall/JS/403) — не долбим сайт снова.
+            stats["failed"] += 1
+            return
+
+        link = entry.get("link")
+        try:
+            async with semaphore:
+                article_text = await run_blocking(fetch_article_text, link)  # <- cancel point
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.info("full-text fetch упал для %s: %s", link, exc)
+            article_text = None
+
+        if article_text:
+            entry["article_text"] = article_text
+            entry["article_text_source"] = "fetch"
+            stats["fetched"] += 1
+        else:
+            stats["failed"] += 1
+
+        if row is None:
+            return
+        try:
+            row.full_text = article_text or None
+            row.full_text_failed = article_text is None
+            row.full_text_fetched_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            db.commit()
+        except Exception as exc:
+            # Кэш — оптимизация, а не условие работы отчёта.
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            logger.warning("full-text: не смог сохранить текст в БД: %s", exc)
+
+    results = await asyncio.gather(
+        *(_enrich(entry) for entry in targets), return_exceptions=True
+    )
+    for result in results:
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+        if isinstance(result, Exception):
+            logger.info("full-text enrichment error (проигнорирована): %s", result)
+
+    logger.info(
+        "full-text для period-отчёта: из кэша=%s, скачано=%s, без текста=%s (всего %s)",
+        stats["cache"], stats["fetched"], stats["failed"], len(targets),
+    )
+    return selected
+
+
 async def async_generate_news_period_report(db: Session, hours: int = 24) -> dict:
     """Generate a single Gold-news summary for a selected period."""
     try:
@@ -464,12 +566,16 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
             if cached.relevant_to_gold and cached.translated_title:
                 logger.info("reused cached classification for news_id=%s", item.id)
                 return {
+                    "news_id": item.id,
                     "title": item.title,
                     "translated_title": cached.translated_title,
                     "source": item.source,
                     "link": item.link,
                     "severity": cached.severity or "HIGH",
                     "published_at": item.published_at,
+                    # RSS-описание: первый уровень fallback’а, если полный текст
+                    # статьи вытянуть не удалось.
+                    "summary": getattr(item, "summary", None),
                 }
             return None
 
@@ -486,12 +592,14 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
         if not result.get("relevant_to_gold"):
             return None
         return {
+            "news_id": item.id,
             "title": item.title,
             "translated_title": result.get("translated_title") or item.title,
             "source": item.source,
             "link": item.link,
             "severity": result.get("severity") or "HIGH",
             "published_at": item.published_at,
+            "summary": getattr(item, "summary", None),
         }
 
     results = await asyncio.gather(*(_classify_item(item) for item in news_items))
@@ -533,6 +641,11 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
                 logger.info(f"Added {len(calendar_events)} calendar events to period report")
         except Exception as exc:
             logger.warning(f"Failed to fetch calendar events for period report: {exc}")
+
+    # ГЛУБИНА ОТЧЁТА: до этого момента в каждой новости есть только
+    # заголовок (+ RSS-описание). Дотягиваем тело статьи только для
+    # итогового отобранного списка (десятки, а не сотни кандидатов).
+    selected = await _enrich_selected_with_article_text(db, selected)
 
     report = synthesize_news_period_report(selected, asset="XAUUSD", calendar_events=calendar_events)
     return {
