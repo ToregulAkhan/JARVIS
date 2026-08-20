@@ -1,0 +1,162 @@
+"""Twelve Data REST API integration for OHLC data.
+
+Endpoint: https://api.twelvedata.com/time_series
+Free tier: 800 requests/day, no volume for forex/commodities.
+Returns bars in reverse chronological order (newest first) → must reverse before use.
+"""
+
+import logging
+import time
+from typing import Optional
+
+import pandas as pd
+import requests
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+# Timeframe mapping: standard interval strings → Twelve Data API format
+TIMEFRAME_MAP = {
+    "1d": "1day",
+    "4h": "4h",
+    "1h": "1h",
+    "15m": "15min",
+    "5m": "5min",
+}
+
+# Symbol mapping: canonical ticker → Twelve Data symbol
+TWELVEDATA_SYMBOL_MAP = {
+    "XAUUSD": "XAU/USD",
+    "EURUSD": "EUR/USD",
+}
+
+# Rate limiting: track last request time per symbol (1 req/sec per symbol)
+_last_request_time = {}
+
+
+def get_twelvedata_ohlc(
+    symbol: str,
+    timeframe: str,
+    count: int = 300,
+) -> Optional[pd.DataFrame]:
+    """Fetch OHLC data from Twelve Data REST API.
+
+    Args:
+        symbol: Canonical ticker (e.g. 'XAUUSD')
+        timeframe: Interval string ('1d', '4h', '1h', '15m', '5m')
+        count: Number of bars to retrieve
+
+    Returns:
+        DataFrame with columns [Open, High, Low, Close, Volume] and DatetimeIndex,
+        or None if unavailable/error.
+    """
+    if not is_twelvedata_available():
+        return None
+
+    td_symbol = TWELVEDATA_SYMBOL_MAP.get(symbol)
+    if not td_symbol:
+        logger.debug(
+            f"Twelve Data: symbol {symbol} not mapped. Available: {list(TWELVEDATA_SYMBOL_MAP.keys())}"
+        )
+        return None
+
+    td_interval = TIMEFRAME_MAP.get(timeframe)
+    if not td_interval:
+        logger.debug(
+            f"Twelve Data: timeframe {timeframe} not mapped. Available: {list(TIMEFRAME_MAP.keys())}"
+        )
+        return None
+
+    # Rate limiting: ensure 1+ second between requests for same symbol
+    now = time.time()
+    if symbol in _last_request_time:
+        elapsed = now - _last_request_time[symbol]
+        if elapsed < 1.0:
+            time.sleep(1.0 - elapsed)
+    _last_request_time[symbol] = time.time()
+
+    url = "https://api.twelvedata.com/time_series"
+    params = {
+        "symbol": td_symbol,
+        "interval": td_interval,
+        "outputsize": count,
+        "format": "JSON",
+        "apikey": settings.TWELVEDATA_API_KEY,
+    }
+
+    try:
+        response = requests.get(url, params=params, timeout=10)
+        response.raise_for_status()
+    except requests.RequestException as e:
+        logger.warning(
+            f"Twelve Data HTTP error for {symbol}/{timeframe}: {type(e).__name__}: {e}"
+        )
+        return None
+
+    try:
+        data = response.json()
+    except ValueError as e:
+        logger.warning(
+            f"Twelve Data JSON parse error for {symbol}/{timeframe}: {e}"
+        )
+        return None
+
+    # Check for API error response
+    if data.get("status") == "error":
+        message = data.get("message", "unknown error")
+        logger.warning(
+            f"Twelve Data API error for {symbol}/{timeframe}: {message}"
+        )
+        return None
+
+    # Extract values (reverse order: newest first)
+    values = data.get("values", [])
+    if not values:
+        logger.warning(
+            f"Twelve Data: empty response for {symbol}/{timeframe}"
+        )
+        return None
+
+    # Parse bars and reverse to chronological order
+    rows = []
+    for bar in reversed(values):
+        try:
+            rows.append(
+                {
+                    "datetime": pd.to_datetime(bar["datetime"]),
+                    "Open": float(bar["open"]),
+                    "High": float(bar["high"]),
+                    "Low": float(bar["low"]),
+                    "Close": float(bar["close"]),
+                    "Volume": float(bar.get("volume", 0.0)),
+                }
+            )
+        except (KeyError, ValueError, TypeError) as e:
+            logger.debug(f"Twelve Data: failed to parse bar {bar}: {e}")
+            continue
+
+    if not rows:
+        logger.warning(
+            f"Twelve Data: no valid bars parsed for {symbol}/{timeframe}"
+        )
+        return None
+
+    df = pd.DataFrame(rows)
+    df.set_index("datetime", inplace=True)
+    df.index.name = "Date"
+
+    logger.debug(
+        f"Twelve Data: fetched {len(df)} bars for {symbol}/{timeframe}"
+    )
+    return df
+
+
+def is_twelvedata_available() -> bool:
+    """Check if Twelve Data API key is configured.
+
+    Does NOT make a real request (Twelve Data has no free health check).
+    Actual availability is tested by get_twelvedata_ohlc() on first call.
+    """
+    key = getattr(settings, "TWELVEDATA_API_KEY", "").strip()
+    return bool(key)

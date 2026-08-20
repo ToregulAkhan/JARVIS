@@ -108,7 +108,9 @@
 .verdict-banner.good { background: linear-gradient(120deg, rgba(var(--green-rgb), .14), rgba(var(--green-rgb), .03)); border-color: rgba(var(--green-rgb), .45); }
 .verdict-banner.good .vb-title { color: var(--green); }
 .verdict-banner.warn { background: linear-gradient(120deg, rgba(var(--amber-rgb), .14), rgba(var(--amber-rgb), .03)); border-color: rgba(var(--amber-rgb), .45); }
-.verdict-banner.warn .vb-title { color: var(--amber); }
+.verdict-banner.warn .vb-title { color: var(--amber);
+.verdict-banner.caution { background: linear-gradient(120deg, rgba(var(--amber-rgb), .14), rgba(var(--amber-rgb), .03)); border-color: rgba(var(--orange-rgb), .45); }
+.verdict-banner.caution .vb-title { color: var(--amber); } }
 
 .tf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .tf-tile {

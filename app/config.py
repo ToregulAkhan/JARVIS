@@ -7,7 +7,15 @@ import logging
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
+
+_td_key = os.getenv("TWELVEDATA_API_KEY", "")
+if _td_key:
+    _masked = _td_key[:4] + "..." + _td_key[-4:] if len(_td_key) > 8 else "***"
+    logging.getLogger(__name__).info(f"TWELVEDATA_API_KEY loaded: {_masked}")
+else:
+    logging.getLogger(__name__).warning("TWELVEDATA_API_KEY is empty — Twelve Data will be skipped")
+
 
 
 logging.basicConfig(

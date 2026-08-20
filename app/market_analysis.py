@@ -126,6 +126,54 @@ def _alignment_score(structures: dict[str, str]) -> tuple[int, int, str, str]:
 
 
 # ---------------------------------------------------------------------------
+# Premium/Discount range — last significant impulse leg (new, replaces the
+# "2 nearest swing points" approach which could mix highs/lows from
+# unrelated legs and misframe the range)
+# ---------------------------------------------------------------------------
+
+def _find_impulse_leg_range(
+    df: pd.DataFrame, current_price: float, lookback: int = 100
+) -> tuple[float, float]:
+    """
+    Frame the Premium/Discount range using the most recent significant
+    swing high and the most recent significant swing low (the actual last
+    impulse leg), instead of just the 2 nearest swing points in each
+    direction — which can pair a resistance and a support from two
+    completely different legs and produce a range that doesn't reflect
+    any real move.
+    """
+    if df is None or len(df) < 5:
+        return current_price * 1.01, current_price * 0.99
+
+    highs = df["High"].values
+    lows = df["Low"].values
+    n = len(df)
+    half = lookback // 2 if lookback else 25
+
+    last_high_idx: int | None = None
+    last_low_idx: int | None = None
+
+    for i in range(half, n - half):
+        window_high = highs[i - half : i + half + 1]
+        window_low = lows[i - half : i + half + 1]
+        if highs[i] == window_high.max():
+            last_high_idx = i
+        if lows[i] == window_low.min():
+            last_low_idx = i
+
+    if last_high_idx is not None and last_low_idx is not None:
+        high_val = float(highs[last_high_idx])
+        low_val = float(lows[last_low_idx])
+        if high_val > low_val:
+            return high_val, low_val
+
+    # Fallback: no clean two-sided leg found — use the high/low of the
+    # lookback window itself rather than an arbitrary +-1% padding.
+    window = df.tail(lookback) if len(df) >= lookback else df
+    return float(window["High"].max()), float(window["Low"].min())
+
+
+# ---------------------------------------------------------------------------
 # Fair Value Gap detection (new — does not exist in market_overview.py)
 # ---------------------------------------------------------------------------
 
@@ -156,9 +204,13 @@ def _find_fvg(df: pd.DataFrame) -> tuple[str | None, str | None]:
         if prev_high < next_low:
             gap_low = prev_high
             gap_high = next_low
-            # "unfilled" check: no later candle's low has dipped back into the gap
+            # "unfilled" check: a single later candle whose Low has already
+            # dipped back down into the gap (Low <= gap_high) counts as filled.
+            # (Previously this checked two independent .any() conditions that
+            # could each be satisfied by a *different* candle, which could
+            # mark an already-filled gap as still open.)
             later = data.iloc[i + 2 :]
-            filled = (later["Low"] <= gap_high).any() and (later["Low"] <= gap_low).any()
+            filled = (later["Low"] <= gap_high).any()
             if not filled:
                 bullish_fvg = f"{gap_low:.2f}-{gap_high:.2f}"
 
@@ -166,8 +218,10 @@ def _find_fvg(df: pd.DataFrame) -> tuple[str | None, str | None]:
         if prev_low > next_high:
             gap_low = next_high
             gap_high = prev_low
+            # Same single-candle fix: any later candle whose High has already
+            # traded back up into the gap (High >= gap_low) counts as filled.
             later = data.iloc[i + 2 :]
-            filled = (later["High"] >= gap_low).any() and (later["High"] >= gap_high).any()
+            filled = (later["High"] >= gap_low).any()
             if not filled:
                 bearish_fvg = f"{gap_low:.2f}-{gap_high:.2f}"
 
@@ -297,13 +351,17 @@ def _build_verdict(
     overall_bias: str,
     confluence_text: str | None,
     divergence_text: str | None,
+    premium_discount: str,
+    momentum_label: str,
 ) -> tuple[str, str]:
     """
     Rule (documented, easy to tune later):
       Favorable if:
         - alignment >= 3/4 timeframes agree on a direction, AND
         - a confluence zone matching that same direction was found, AND
-        - no divergence contradicts that direction.
+        - no divergence contradicts that direction, AND
+        - momentum and premium/discount zone do not contradict the bias.
+      If everything aligns except momentum/zone → "Favorable Bias, Wait for Confirmation".
       Otherwise: Wait.
     """
     confluence_matches_bias = False
@@ -320,7 +378,24 @@ def _build_verdict(
         if overall_bias == "bearish" and "Bullish Divergence" in divergence_text:
             divergence_contradicts = True
 
+    momentum_contradicts = (
+        (overall_bias == "bullish" and "Bearish" in momentum_label)
+        or (overall_bias == "bearish" and "Bullish" in momentum_label)
+    )
+    zone_contradicts = (
+        (overall_bias == "bullish" and premium_discount == "Premium Zone")
+        or (overall_bias == "bearish" and premium_discount == "Discount Zone")
+    )
+
     if agree_count >= 3 and confluence_matches_bias and not divergence_contradicts:
+        if momentum_contradicts or zone_contradicts:
+            reason = (
+                f"{agree_count}/4 timeframes aligned {overall_bias}, but price sits in "
+                f"{premium_discount} with {momentum_label} momentum — "
+                f"wait for pullback/confirmation before treating this as favorable"
+            )
+            return "⚠️ Favorable Bias, Wait for Confirmation", reason
+
         reason = (
             f"{agree_count}/4 timeframes aligned {overall_bias} and price is at a confluence zone"
         )
@@ -411,28 +486,28 @@ def build_market_analysis() -> dict:
     cfg = get_asset(asset)
 
     try:
-        daily = _download_ohlc(asset, period="6mo", interval="1d")
+        daily, daily_source = _download_ohlc(asset, period="6mo", interval="1d")
     except Exception as exc:
         logger.warning("market_analysis: daily tf fetch failed: %s", exc)
-        daily = pd.DataFrame()
+        daily, daily_source = pd.DataFrame(), "unknown"
 
     try:
-        h4 = _download_ohlc(asset, period="60d", interval="4h")
+        h4, h4_source = _download_ohlc(asset, period="60d", interval="4h")
     except Exception as exc:
         logger.warning("market_analysis: 4h tf fetch failed: %s", exc)
-        h4 = pd.DataFrame()
+        h4, h4_source = pd.DataFrame(), "unknown"
 
     try:
-        h1 = _download_ohlc(asset, period="60d", interval="1h")
+        h1, h1_source = _download_ohlc(asset, period="60d", interval="1h")
     except Exception as exc:
         logger.warning("market_analysis: 1h tf fetch failed: %s", exc)
-        h1 = pd.DataFrame()
+        h1, h1_source = pd.DataFrame(), "unknown"
 
     try:
-        m15 = _download_ohlc(asset, period="60d", interval="15m")
+        m15, m15_source = _download_ohlc(asset, period="60d", interval="15m")
     except Exception as exc:
         logger.warning("market_analysis: 15m tf fetch failed: %s", exc)
-        m15 = pd.DataFrame()
+        m15, m15_source = pd.DataFrame(), "unknown"
 
     current_price = (
         float(m15["Close"].iloc[-1]) if not m15.empty else
@@ -465,9 +540,11 @@ def build_market_analysis() -> dict:
     bull_ob, bear_ob = _find_order_blocks(ob_source)
     bull_fvg, bear_fvg = _find_fvg(ob_source)
 
-    # --- premium / discount (same formula as market_overview) ---
-    high = float(max(resistances)) if resistances else current_price * 1.01
-    low = float(min(supports)) if supports else current_price * 0.99
+    # --- premium / discount (framed by the last real impulse leg, not
+    # just the 2 nearest swing points) ---
+    high, low = _find_impulse_leg_range(
+        h1 if not h1.empty else h4, current_price, lookback=100
+    )
     mid = (high + low) / 2
     if abs(current_price - mid) < (high - low) * 0.05:
         premium_discount = "Equilibrium"
@@ -486,11 +563,19 @@ def build_market_analysis() -> dict:
 
     # --- verdict (new) ---
     verdict_label, verdict_reason = _build_verdict(
-        agree_count, overall_bias, confluence_text, divergence_text
+        agree_count, overall_bias, confluence_text, divergence_text,
+        premium_discount, momentum_label,
     )
 
     news_text = _news_risk_block()
 
+    data_source = (
+        m15_source if not m15.empty else
+        h1_source if not h1.empty else
+        h4_source if not h4.empty else
+        daily_source if not daily.empty else
+        "unknown"
+    )
     ai_payload = {
         "price": round(current_price, 2),
         "structures_with_recency": {
@@ -508,6 +593,7 @@ def build_market_analysis() -> dict:
         "buy_liquidity": buy_liq,
         "sell_liquidity": sell_liq,
         "verdict": verdict_label,
+        "data_source": data_source,
     }
     fallback_summary = (
         "Недостаточно данных для развёрнутого технического заключения — "
@@ -535,6 +621,7 @@ def build_market_analysis() -> dict:
         "premium_discount": premium_discount,
         "momentum_label": momentum_label,
         "divergence_text": divergence_text,
+        "data_source": data_source,
         "news_risk": news_text,
         "ai_summary": ai_summary,
     }
@@ -542,10 +629,17 @@ def build_market_analysis() -> dict:
 
 def format_market_analysis(ma: dict) -> str:
     """Render the analysis dict into the exact Telegram message format."""
+    source_label = {
+        "twelvedata": "🛰 Data source: Twelve Data (real market feed)",
+        "yfinance": "⚠️ Data source: Yahoo Finance fallback (GC=F futures, NOT broker prices)",
+        "unknown": "⚠️ Data source: unavailable",
+    }.get(ma.get("data_source", "unknown"), "⚠️ Data source: unknown")
+    
     lines = [
         "═══════════════════════════════",
         "        🔍 <b>Market Analysis</b>",
         "═══════════════════════════════",
+        source_label,
         "",
         "🎯 <b>Verdict</b>",
         f"{ma['verdict_label']} — {ma['verdict_reason']}",

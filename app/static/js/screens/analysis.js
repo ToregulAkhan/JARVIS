@@ -59,8 +59,16 @@
     var wrap = mkEl("div", "result-wrap");
 
     // 1. Verdict — акцентный баннер (зелёный для Favorable, жёлтый для Wait)
-    var favorable = String(a.verdict_label || "").indexOf("Favorable") !== -1;
-    var verdict = mkEl("div", "verdict-banner " + (favorable ? "good" : "warn"));
+    // Verdict status: green for Conditions Favorable, yellow for Wait for Confirmation, gray for Better to Wait
+    var verdict_label = String(a.verdict_label || "");
+    var class_name = "warn";  // default: gray/neutral
+    if (verdict_label.indexOf("✅ Conditions Favorable") !== -1) {
+        class_name = "good";  // green
+    } else if (verdict_label.indexOf("⚠️ Favorable Bias, Wait") !== -1) {
+        class_name = "caution";  // yellow/orange
+    }
+    var verdict = mkEl("div", "verdict-banner " + class_name);
+
     verdict.appendChild(mkEl("div", "vb-title", a.verdict_label || "—"));
     if (a.verdict_reason) verdict.appendChild(mkEl("div", "vb-reason", a.verdict_reason));
     wrap.appendChild(verdict);

@@ -22,6 +22,7 @@ import mplfinance as mpf
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from app.twelvedata_data import get_twelvedata_ohlc, is_twelvedata_available
 
 from app.assets import get_asset
 from app.calendar_engine import get_today_events
@@ -60,12 +61,24 @@ def _download_ohlc(
     asset: str,
     period: str = "60d",
     interval: str = "1h",
-) -> pd.DataFrame:
-    """Download OHLCV data for the asset via yfinance."""
+) -> tuple[pd.DataFrame, str]:
+    """Download OHLCV via priority: Twelve Data → yfinance.
+    Returns (DataFrame, source) where source is 'twelvedata' or 'yfinance'.
+    """
     cfg = get_asset(asset)
     if not cfg:
         raise ValueError(f"Unknown asset: {asset}")
 
+    # Try Twelve Data first
+    if is_twelvedata_available():
+        df = get_twelvedata_ohlc(symbol=asset, timeframe=interval, count=300)
+        if df is not None and not df.empty:
+            logger.info(f"Using Twelve Data for {asset}/{interval}")
+            return _normalize_ohlc(df), "twelvedata"
+        else:
+            logger.info(f"Twelve Data unavailable/exhausted for {asset}, falling back to yfinance")
+
+    # Fallback to yfinance
     df = yf.download(
         cfg["yfinance"],
         period=period,
@@ -77,8 +90,7 @@ def _download_ohlc(
         raise RuntimeError(
             f"Could not fetch market data for {asset} ({cfg['yfinance']})."
         )
-    return _normalize_ohlc(df)
-
+    return _normalize_ohlc(df), "yfinance"
 
 def _detect_trend(df: pd.DataFrame) -> str:
     """Heuristic trend detection using EMA50 vs close (🟢/🔴)."""
@@ -321,25 +333,25 @@ def build_market_overview() -> dict:
 
     # --- fetch TFs ---
     try:
-        daily = _download_ohlc(asset, period="6mo", interval="1d")
+        daily, _ = _download_ohlc(asset, period="6mo", interval="1d")
     except Exception as exc:
         logger.warning("daily tf fetch failed: %s", exc)
         daily = pd.DataFrame()
 
     try:
-        h4 = _download_ohlc(asset, period="60d", interval="4h")
+        h4, _ = _download_ohlc(asset, period="60d", interval="4h")
     except Exception as exc:
         logger.warning("4h tf fetch failed: %s", exc)
         h4 = pd.DataFrame()
 
     try:
-        h1 = _download_ohlc(asset, period="60d", interval="1h")
+        h1, _ = _download_ohlc(asset, period="60d", interval="1h")
     except Exception as exc:
         logger.warning("1h tf fetch failed: %s", exc)
         h1 = pd.DataFrame()
 
     try:
-        m15 = _download_ohlc(asset, period="60d", interval="15m")
+        m15, _ = _download_ohlc(asset, period="60d", interval="15m")
     except Exception as exc:
         logger.warning("15m tf fetch failed: %s", exc)
         m15 = pd.DataFrame()
@@ -501,7 +513,7 @@ def generate_overview_chart(asset: str, force_refresh: bool = False) -> bytes:
         ):
             return cached["image_bytes"]
 
-    m5 = _download_ohlc(asset, period="5d", interval="5m")
+    m5, _ = _download_ohlc(asset, period="5d", interval="5m")
     if m5 is None or m5.empty:
         raise RuntimeError(f"Could not fetch 5M chart data for {asset}")
 
