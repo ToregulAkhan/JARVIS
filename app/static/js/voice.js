@@ -31,6 +31,10 @@
 
   var statusEl = document.getElementById("ptt-status");
 
+  var orbWrap = document.getElementById("jw-orb-wrap");
+
+  var jwBody = document.getElementById("jw-body");
+
   var userMsg = document.getElementById("user-msg");
 
   var userText = document.getElementById("user-text");
@@ -44,6 +48,24 @@
   var textInput = document.getElementById("text-input");
 
   var textSend = document.getElementById("text-send");
+
+  var attachBtn = document.getElementById("jw-attach-btn");
+
+  var attachFile = document.getElementById("jw-attach-file");
+
+
+
+  // Орб микрофона: по центру, пока говоришь или ответа ещё нет;
+  // сжимается в правый верхний угол тела, как только показан ответ.
+  function setOrbCenter(center) {
+    if (!orbWrap) return;
+    orbWrap.classList.toggle("orb-center", center);
+    orbWrap.classList.toggle("orb-corner", !center);
+  }
+
+  function markHasContent() {
+    if (jwBody) jwBody.classList.add("has-content");
+  }
 
 
 
@@ -79,6 +101,7 @@
 
 
   function startRecording() {
+    hideError();
     // Если уже идёт обработка предыдущего запроса — прерываем его,
     // чтобы пользователь мог начать новую запись немедленно.
     if (currentRequestController) {
@@ -147,6 +170,7 @@
       isRecording = true;
       setStatus("Говорите…", "recording");
       pttBtn.classList.add("recording");
+      setOrbCenter(true);
     }).catch(function () {
       showError("Нет доступа к микрофону. Разрешите доступ или используйте текстовый ввод.");
     });
@@ -157,6 +181,11 @@
   function resetToIdleState() {
     pttBtn.classList.remove("recording");
     setStatus("Зажмите кнопку и говорите");
+    // Если запись отменилась (короткое/тихое нажатие) и ответ уже был
+    // показан раньше — орб не должен зависать по центру поверх него.
+    if (jwBody && jwBody.classList.contains("has-content")) {
+      setOrbCenter(false);
+    }
   }
 
 
@@ -280,6 +309,11 @@
     answerEl.classList.remove("text-mode");
     errorEl.style.display = "none";
     toolsEl.innerHTML = "";
+    // Середина панели снова пустая (готовимся к новому запросу) — орб должен
+    // вернуться в центр и увеличиться, как в самом начале, а не оставаться
+    // маленьким в углу от предыдущего ответа.
+    setOrbCenter(true);
+    if (jwBody) jwBody.classList.remove("has-content");
   }
 
 
@@ -341,6 +375,11 @@
   function render(d) {
     userText.textContent = d.transcript || "";
     userMsg.style.display = d.transcript ? "block" : "none";
+
+    if (d.transcript || d.answer) {
+      setOrbCenter(false);
+      markHasContent();
+    }
 
     if (d.answer) {
       var md = renderMarkdown(d.answer);
@@ -932,11 +971,20 @@
     errorEl.style.display = "block";
   }
 
+  function hideError() {
+    errorEl.style.display = "none";
+  }
+
 
 
   function sendText() {
+    if (busy) return;
+    if (pendingScreenshotFile) {
+      submitPendingScreenshot();
+      return;
+    }
     var t = textInput.value.trim();
-    if (!t || busy) return;
+    if (!t) return;
     textInput.value = "";
     sendVoice(null, t);
   }
@@ -944,6 +992,102 @@
   textSend.addEventListener("click", sendText);
 
   textInput.addEventListener("keydown", function (e) { if (e.key === "Enter") sendText(); });
+
+  // Чипы с готовыми вопросами — клик сразу отправляет вопрос тем же путём, что и ручной ввод.
+  document.querySelectorAll(".jw-chip").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      if (busy) return;
+      var q = chip.getAttribute("data-q");
+      if (!q) return;
+      sendVoice(null, q);
+    });
+  });
+
+  // Скриншот графика: выбираем файл → показываем чип-превью у поля ввода,
+  // но НЕ отправляем сразу. Реальная отправка — только по клику на стрелку
+  // (см. sendText()), как и с обычным текстом.
+  var pendingScreenshotFile = null;
+  var pendingScreenshotChip = null;
+
+  function clearPendingScreenshot() {
+    pendingScreenshotFile = null;
+    if (pendingScreenshotChip) {
+      pendingScreenshotChip.remove();
+      pendingScreenshotChip = null;
+    }
+  }
+
+  function stagePendingScreenshot(file) {
+    clearPendingScreenshot();
+    pendingScreenshotFile = file;
+    pendingScreenshotChip = document.createElement("div");
+    pendingScreenshotChip.className = "jw-pending-chip";
+    var label = document.createElement("span");
+    label.textContent = "📷 " + file.name;
+    var removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.textContent = "✕";
+    removeBtn.title = "Убрать скриншот";
+    removeBtn.addEventListener("click", function () { clearPendingScreenshot(); });
+    pendingScreenshotChip.appendChild(label);
+    pendingScreenshotChip.appendChild(removeBtn);
+    var chatForm = document.querySelector("#jarvis-panel .chat-form");
+    chatForm.parentNode.insertBefore(pendingScreenshotChip, chatForm);
+  }
+
+  function submitPendingScreenshot() {
+    var file = pendingScreenshotFile;
+    if (!file || busy) return;
+    clearPendingScreenshot();
+
+    busy = true;
+    clearOld();
+    userText.textContent = "📷 Скриншот графика";
+    userMsg.style.display = "block";
+    setStatus("Анализирую скриншот…");
+
+    var fd = new FormData();
+    fd.append("image", file);
+
+    fetch("/api/screenshots/analyze", { method: "POST", body: fd })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        busy = false;
+        var d = res.d;
+        if (!res.ok || d.status === "ai_error") {
+          showError((d && d.message) || "Не удалось распознать скриншот.");
+          setStatus("Готов. Зажмите кнопку и говорите");
+          return;
+        }
+        setOrbCenter(false);
+        markHasContent();
+        toolsEl.appendChild(renderToolCard("Анализ скриншота", d.analysis || {}));
+        setStatus("Готов. Зажмите кнопку и говорите");
+        var scrollTarget = toolsEl.lastElementChild || answerEl;
+        if (scrollTarget && scrollTarget.scrollIntoView) {
+          scrollTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      })
+      .catch(function () {
+        busy = false;
+        showError("Не удалось связаться с сервером.");
+        setStatus("Готов. Зажмите кнопку и говорите");
+      });
+  }
+
+  if (attachBtn && attachFile) {
+    attachBtn.addEventListener("click", function () {
+      if (busy) return;
+      attachFile.click();
+    });
+
+    attachFile.addEventListener("change", function () {
+      var file = attachFile.files && attachFile.files[0];
+      attachFile.value = "";
+      if (!file || busy) return;
+      stagePendingScreenshot(file);
+    });
+  }
 
   function showText(el, text) {
     if (!el) return;
