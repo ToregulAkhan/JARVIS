@@ -1089,6 +1089,7 @@
     });
   }
 
+
   function showText(el, text) {
     if (!el) return;
     var md = renderMenuMarkdown(text);
@@ -1098,7 +1099,8 @@
     el.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
-  /* --- экспорты для других модулей --- */
+
+  /* --- экспорты для других модулей -- */
   Object.assign(J, {
     pttBtn: pttBtn,
     renderMenuMarkdown: renderMenuMarkdown,

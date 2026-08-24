@@ -164,9 +164,11 @@ class Settings:
 
     RSS_FEEDS = [
         "https://www.investing.com/rss/news.rss",
-        "https://cointelegraph.com/rss",
         "https://www.forexlive.com/feed/",
         "https://feeds.reuters.com/reuters/businessNews",
+        # FXStreet: реалтайм-новости по forex/commodities, включая XAU/USD напрямую.
+        # cointelegraph убран - это крипта, не релевантна для золота, только шум.
+        "https://www.fxstreet.com/rss",
     ]
 
     RSS_FETCH_TIMEOUT_SECONDS: int = int(os.getenv("RSS_FETCH_TIMEOUT_SECONDS", "10"))
