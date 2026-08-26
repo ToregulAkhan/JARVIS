@@ -36,27 +36,43 @@
   function situationCard(sit, index) {
     var card = mkEl("div", "situation-card");
 
-    var icon = mkEl("div", "sc-asset-icon", "📈");
-    card.appendChild(icon);
+    // Превью скриншота сделки: реальная картинка (как в галерее скриншотов),
+    // а не просто эмодзи-иконка. Клик открывает её крупно в модалке.
+    // Если картинка не загрузилась (файл удалён/недоступен) — тихо
+    // откатываемся на иконку 📈, чтобы карточка не выглядела сломанной.
+    if (sit.has_screenshot && sit.screenshot_id) {
+      (function (shotId) {
+        var thumbWrap = mkEl("div", "sc-thumb-wrap");
+        thumbWrap.title = "Посмотреть скриншот этой сделки";
+        var im = document.createElement("img");
+        im.className = "sc-thumb";
+        im.src = "/api/screenshots/" + shotId + "/image";
+        im.alt = "Скриншот #" + shotId;
+        im.loading = "lazy";
+        im.addEventListener("error", function () {
+          if (im.parentNode) im.remove();
+          thumbWrap.classList.add("sc-thumb-fallback");
+          thumbWrap.appendChild(mkEl("div", "sc-asset-icon", "📈"));
+        });
+        thumbWrap.appendChild(im);
+        thumbWrap.addEventListener("click", function (e) {
+          e.stopPropagation();
+          var imgUrl = "/api/screenshots/" + shotId + "/image";
+          J.openScreenshotModal(imgUrl, "Скриншот #" + shotId, sit.raw_analysis);
+        });
+        card.appendChild(thumbWrap);
+      })(sit.screenshot_id);
+    } else {
+      var icon = mkEl("div", "sc-asset-icon", "📈");
+      card.appendChild(icon);
+    }
 
     var body = mkEl("div", "sc-body");
 
     var head = mkEl("div", "sc-head");
     if (sit.direction) head.appendChild(mkEl("span", "pill " + String(sit.direction).toLowerCase(), sit.direction === "BUY" ? "Покупка" : (sit.direction === "SELL" ? "Продажа" : sit.direction)));
     head.appendChild(mkEl("span", "sc-date", (sit.date || "—")));
-    if (sit.has_screenshot && sit.screenshot_id) {
-      (function (shotId) {
-        var chip = mkEl("button", "shot-trade", "🔗 Открыть график");
-        chip.type = "button";
-        chip.title = "Посмотреть скриншот этой сделки";
-        chip.addEventListener("click", function (e) {
-          e.stopPropagation();
-          var imgUrl = "/api/screenshots/" + shotId + "/image";
-          J.openScreenshotModal(imgUrl, "Скриншот #" + shotId);
-        });
-        head.appendChild(chip);
-      })(sit.screenshot_id);
-    } else if (sit.has_screenshot) {
+    if (sit.has_screenshot && !sit.screenshot_id) {
       // Без screenshot_id нельзя построить безопасную ссылку на изображение.
       head.appendChild(mkEl("span", "sc-shot-badge", "📷"));
     }

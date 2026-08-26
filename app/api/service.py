@@ -40,7 +40,7 @@ from app.calendar_engine import (
 )
 from app.config import settings
 from app.bot.formatters import _similarity_outcome_label
-from app.file_storage import delete_screenshot_file, save_screenshot_file
+from app.file_storage import delete_screenshot_file, normalize_stored_path, save_screenshot_file
 from app.journal_engine import (
     close_trade,
     compute_trade_stats,
@@ -351,8 +351,14 @@ def _latest_analysis_signature(db: Session, ticker: str) -> dict | None:
     return {"tags": tags, "summary": summary}
 
 
-def _similar_situation_dict(item: dict, screenshot_path: str | None) -> dict:
-    """LLM-вид одной найденной ситуации: только текст, без байтов картинок."""
+def _similar_situation_dict(item: dict, screenshot_path: str | None, raw_analysis: dict | None = None) -> dict:
+    """LLM-вид одной найденной ситуации: только текст, без байтов картинок.
+
+    raw_analysis — сохранённый SMC-анализ скриншота этой сделки (dict).
+    Прокидывается на фронтенд, чтобы модалка со скриншотом могла показать
+    рядом с картинкой тот же «Полный AI-анализ», что и в галерее скриншотов,
+    а не только само изображение.
+    """
     ctx = item.get("trade_context") or {}
     return {
         "date": ctx.get("date"),
@@ -366,6 +372,7 @@ def _similar_situation_dict(item: dict, screenshot_path: str | None) -> dict:
         "similarity_reason": item.get("similarity_reason", ""),
         "has_screenshot": screenshot_path is not None,
         "screenshot_id": item.get("screenshot_id"),
+        "raw_analysis": raw_analysis or {},
         # Приватный ключ: нужен только voice_assistant (читает файл и отдаёт
         # base64 отдельным списком) — он убирает путь до отправки в LLM/фронтенд.
         # HTTP-роут (app/api/routes.py) вырезает "_screenshot_path" перед
@@ -506,6 +513,7 @@ async def get_similar_situations_service(
     # Для trade-ситуаций (id > 0) достаём сохранённый скриншот, если он есть.
     trade_ids = [m["id"] for m in merged if m.get("kind") == "trade"]
     screenshot_paths: dict[int, str] = {}
+    screenshot_raw_analysis: dict[int, dict] = {}
     if trade_ids:
         for analysis in (
             db.query(ScreenshotAnalysis)
@@ -513,12 +521,20 @@ async def get_similar_situations_service(
             .all()
         ):
             screenshot_paths[analysis.trade_id] = analysis.image_path
+            try:
+                screenshot_raw_analysis[analysis.trade_id] = json.loads(
+                    analysis.raw_analysis_json or "{}"
+                )
+            except json.JSONDecodeError:
+                screenshot_raw_analysis[analysis.trade_id] = {}
             for candidate in merged:
                 if candidate.get("id") == analysis.trade_id:
                     candidate["screenshot_id"] = analysis.id
 
     situations = [
-        _similar_situation_dict(m, screenshot_paths.get(m["id"]))
+        _similar_situation_dict(
+            m, screenshot_paths.get(m["id"]), screenshot_raw_analysis.get(m["id"])
+        )
         for m in merged
     ]
     return {
@@ -892,7 +908,7 @@ def get_screenshot_image_file(db: Session, screenshot_id: int) -> Path | None:
         return None
 
     root = _screenshots_root()
-    candidate = Path(record.image_path)
+    candidate = normalize_stored_path(record.image_path)
     if not candidate.is_absolute():
         candidate = _PROJECT_ROOT / candidate
     candidate = candidate.resolve()

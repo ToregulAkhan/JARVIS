@@ -32,6 +32,7 @@ from app.api import service as api_service
 from app.async_helpers import run_blocking
 from app.assets import ASSETS
 from app.config import settings
+from app.file_storage import normalize_stored_path
 from app.bot.formatters import format_portfolio_for_telegram
 from app.voice_helpers import _transcribe_sync
 
@@ -476,7 +477,7 @@ def _read_screenshot_b64(path: str) -> str | None:
     делает file_storage.save_screenshot_file. Вернёт None, если файла нет
     или он не читается.
     """
-    p = Path(path)
+    p = normalize_stored_path(path)
     if not p.is_absolute():
         p = _PROJECT_ROOT / p
     if not p.exists():
