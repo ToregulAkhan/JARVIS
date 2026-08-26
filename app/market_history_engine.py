@@ -220,10 +220,17 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
             except json.JSONDecodeError:
                 tags = []
         summary = (trade.reason or trade.notes or "").strip()
+        if not summary and trade.screenshot_analysis is not None:
+            # У сделки нет своего reason/notes, но есть привязанный AI-анализ
+            # скриншота — там куда более содержательное описание рыночной
+            # логики (уровни, ордер-блоки, FVG, структура), чем голый список
+            # тегов. Ранкер сравнивает "по логике, а не по формулировке", и
+            # ему нужен именно такой текст, а не "BUY XAUUSD; паттерн: ...".
+            summary = (trade.screenshot_analysis.pattern_summary or "").strip()
         if not summary:
-            # Когда нет текстового описания — собираем информативный summary
-            # из направления, результата и тегов, чтобы ранкер мог найти
-            # сходство по движению цены, а не только по тексту.
+            # Последний fallback, когда нет вообще ничего текстового —
+            # собираем summary из направления, результата и тегов, чтобы
+            # ранкеру было на чём искать сходство.
             parts = [f"{trade.direction} {trade.asset}"]
             if trade.result_pct is not None:
                 prefix = "+" if trade.result_pct >= 0 else ""
@@ -254,6 +261,7 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
         .limit(limit)
         .all()
     )
+    signal_candidates: list[dict] = []
     for outcome in checked_outcomes:
         signal = outcome.signal
         if signal is None:
@@ -262,7 +270,7 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
         if not summary:
             summary = f"Signal {signal.asset} {signal.direction}"
         date_field = outcome.checked_at or signal.created_at
-        candidates.append({
+        signal_candidates.append({
             "id": -signal.id,
             "kind": "signal",
             "summary": summary,
@@ -276,7 +284,19 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
             },
         })
 
-    return candidates[:limit]
+    # Раньше сделки и сигналы просто конкатенировались, а потом резались
+    # срезом [:limit] — при >= `limit` закрытых сделках сигналы вообще не
+    # попадали в кандидатов, даже если они новее. Теперь сортируем
+    # объединённый пул по дате и берём самые свежие `limit` штук, независимо
+    # от типа (trade/signal).
+    for c in candidates:
+        c["_sort_date"] = c["trade_context"].get("date")
+    combined = candidates + signal_candidates
+    combined.sort(key=lambda c: c.get("_sort_date") or "", reverse=True)
+    for c in combined:
+        c.pop("_sort_date", None)
+
+    return combined[:limit]
 
 
 def merge_ranked_candidates(ranked: list[dict], candidates: list[dict]) -> list[dict]:
