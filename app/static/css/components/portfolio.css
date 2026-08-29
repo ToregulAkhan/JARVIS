@@ -127,7 +127,7 @@
 }
 .pf-trades-table td { padding: var(--space-2); border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .pf-trades-table tr:last-child td { border-bottom: none; }
-.pf-trades-table tbody tr:hover { background: rgba(255, 255, 255, .025); }
+.pf-trades-table tbody tr:hover { background: var(--row-hover); }
 .pf-trades-table .num { text-align: right; }
 .pf-dir { font-weight: 700; padding: 2px 8px; border-radius: var(--radius-pill); font-size: 10px; }
 .pf-dir.buy  { color: var(--green); background: rgba(var(--green-rgb), .14); }

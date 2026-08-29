@@ -1,11 +1,9 @@
 /* Базовые стили: сброс, типографика body, общие элементы (table, kbd, spin, num/pos/neg). */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
-html { color-scheme: dark; }
 body {
-  background:
-    radial-gradient(1100px 480px at 14% -8%, rgba(var(--accent-rgb), .07), transparent 60%),
-    var(--bg);
+  /* Плоский тёмный фон без фиолетового "тумана" — точно как в референсе. */
+  background: var(--bg);
   color: var(--text);
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -31,7 +29,7 @@ th, td { text-align: left; padding: var(--space-2) var(--space-2); border-bottom
 th { color: var(--muted); font-weight: 600; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .6px; }
 tr:last-child td { border-bottom: none; }
 tbody tr { transition: background var(--dur-fast) var(--ease); }
-tbody tr:hover { background: rgba(255, 255, 255, .025); }
+tbody tr:hover { background: var(--row-hover); }
 .num { text-align: right; font-variant-numeric: tabular-nums; font-family: "SF Mono", ui-monospace, "Cascadia Code", Consolas, monospace; }
 .pos { color: var(--green); } .neg { color: var(--red); }
 

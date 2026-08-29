@@ -155,7 +155,7 @@
   border-bottom: 1px solid var(--border);
 }
 .data-table td { padding: var(--space-2); border-bottom: 1px solid var(--border); }
-.data-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
+.data-table tbody tr:nth-child(even) { background: var(--row-alt); }
 .data-table tbody tr:hover { background: rgba(var(--blue-rgb), .07); }
 .data-table tr:last-child td { border-bottom: none; }
 

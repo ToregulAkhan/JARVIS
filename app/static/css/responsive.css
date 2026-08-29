@@ -47,9 +47,9 @@
     padding: 0 4px;
     overflow-x: auto; overflow-y: hidden;
     z-index: 100;
-    background: rgba(13, 17, 25, .97);
+    background: var(--bg-elevated);
     backdrop-filter: blur(10px);
-    box-shadow: 0 -6px 20px rgba(0, 0, 0, .35);
+    box-shadow: var(--shadow-lg);
   }
   .sb-brand { display: none; }
   .sb-nav { flex-direction: row; gap: var(--space-1); justify-content: space-around; flex: 1; }
@@ -69,6 +69,13 @@
   .sb-item.active::before { display: none; }
   .sb-item .sb-ico { font-size: 17px; width: auto; }
   #content { margin-left: 0; padding: var(--space-4) var(--space-3) 88px; }
+
+  /* Переключатель темы: компактно, справа от иконок навигации */
+  .sb-footer { margin-top: 0; padding-top: 0; border-top: none; flex: 0 0 auto; width: auto; }
+  .theme-toggle { width: 52px; padding: 3px; }
+  .theme-toggle-icon { width: 20px; height: 20px; font-size: 11px; }
+  .theme-toggle-track { height: 20px; }
+  .theme-toggle-label { display: none; }
 }
 
 /* Стат-карточки дашборда (jarvis.html 549–550) */

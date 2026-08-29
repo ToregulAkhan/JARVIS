@@ -1,0 +1,24 @@
+/* Точечные доработки светлой темы для мест, где значения были
+   зашиты жёстко (не через токены) — календарь P&L, тень плавающего
+   виджета JARVIS. Подключается последним, поэтому побеждает по каскаду. */
+
+:root[data-theme="light"] .cal-cell.win {
+  background: var(--green);
+  border-color: transparent;
+}
+:root[data-theme="light"] .cal-cell.win:hover { filter: brightness(1.08); }
+:root[data-theme="light"] .cal-cell.win .cc-day { color: rgba(255, 255, 255, .78); }
+
+:root[data-theme="light"] .cal-cell.loss {
+  background: var(--red);
+  border-color: transparent;
+}
+:root[data-theme="light"] .cal-cell.loss:hover { filter: brightness(1.08); }
+:root[data-theme="light"] .cal-cell.loss .cc-day { color: rgba(255, 255, 255, .78); }
+
+:root[data-theme="light"] #jarvis-fab {
+  box-shadow: 0 8px 22px rgba(var(--accent-rgb), .35);
+}
+:root[data-theme="light"] #jarvis-fab:hover {
+  box-shadow: 0 10px 28px rgba(var(--accent-rgb), .4);
+}
