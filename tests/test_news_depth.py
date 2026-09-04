@@ -99,7 +99,7 @@ def test_build_period_news_context_marks_content_level():
         {"news_id": 3, "title": "C", "severity": "HIGH"},
     ]
 
-    prepared = ai_analyzer._build_period_news_context(items)
+    prepared, levels = ai_analyzer._build_period_news_context(items)
 
     assert [entry["content_level"] for entry in prepared] == [
         "rss_summary",
@@ -108,7 +108,10 @@ def test_build_period_news_context_marks_content_level():
     ]
     # Служебные поля не уходят в промпт (лишние токены).
     assert all("news_id" not in entry for entry in prepared)
-    assert ai_analyzer._build_period_news_context([]) == []
+    assert levels == {"full_article": 1, "rss_summary": 1, "headline_only": 1}
+    empty_prepared, empty_levels = ai_analyzer._build_period_news_context([])
+    assert empty_prepared == []
+    assert empty_levels == {"full_article": 0, "rss_summary": 0, "headline_only": 0}
 
 
 def test_build_period_news_context_respects_char_budget(monkeypatch):
@@ -120,7 +123,7 @@ def test_build_period_news_context_respects_char_budget(monkeypatch):
         for index in range(10)
     ]
 
-    prepared = ai_analyzer._build_period_news_context(items)
+    prepared, _levels = ai_analyzer._build_period_news_context(items)
     total = sum(len(entry.get("article_text", "")) for entry in prepared)
 
     assert total <= 250
@@ -135,7 +138,7 @@ def test_build_period_news_context_prioritises_critical(monkeypatch):
         {"title": "critical", "severity": "CRITICAL", "article_text": "c" * 500},
     ]
 
-    prepared = ai_analyzer._build_period_news_context(items)
+    prepared, _levels = ai_analyzer._build_period_news_context(items)
 
     # Бюджета хватает только на одну новость - её должен получить CRITICAL.
     assert prepared[1]["content_level"] == "full_article"

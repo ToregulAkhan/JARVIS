@@ -647,7 +647,22 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     # итогового отобранного списка (десятки, а не сотни кандидатов).
     selected = await _enrich_selected_with_article_text(db, selected)
 
-    report = synthesize_news_period_report(selected, asset="XAUUSD", calendar_events=calendar_events)
+    # The period-report prompt has always documented an optional "technical"
+    # block for comparing the news narrative against actual price action, but
+    # nothing was ever fetching or passing it — the model only ever saw the
+    # narrative side. Best-effort: a missing technical snapshot degrades to
+    # sentiment_vs_technical="UNKNOWN" rather than breaking the report.
+    technical: dict | None = None
+    try:
+        technical = await async_get_technical_summary("XAUUSD")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("Technical summary unavailable for period report: %s", exc)
+
+    report = synthesize_news_period_report(
+        selected, asset="XAUUSD", calendar_events=calendar_events, technical=technical,
+    )
     return {
         "empty": False,
         "report": report,

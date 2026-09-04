@@ -674,7 +674,8 @@ You will receive JSON with:
       MUST NOT invent figures, quotes or details that are not present.
 - "calendar_events": optional confirmed economic calendar events with
   actual/forecast/previous values.
-- "technical": optional technical snapshot.
+- "technical": optional technical snapshot (last price, recent % change,
+  trend read). May be absent if the feed was unavailable.
 
 Write ONE cohesive analytical note. Weigh the items together, say where they
 agree or conflict, and integrate confirmed macro data and the technical picture.
@@ -682,6 +683,18 @@ agree or conflict, and integrate confirmed macro data and the technical picture.
 IMPORTANT: Calendar events are CONFIRMED FACTS (actual values), not
 interpretations. News items are market interpretations. Keep that distinction
 explicit in your reasoning.
+
+NARRATIVE VS FACT: this is the single most valuable signal in the report, so it
+gets its own required field instead of being buried in prose. Compare what the
+news narrative claims is happening (e.g. "gold rallying on rate-cut bets")
+against what "technical" actually shows for the same period. Set
+"sentiment_vs_technical" to:
+  * "ALIGNED" - price action for the period is consistent with the news
+    narrative and your overall sentiment.
+  * "DIVERGING" - the narrative and the actual price action point in
+    different directions (this is the case most worth flagging).
+  * "UNKNOWN" - no usable technical snapshot was provided, so no comparison
+    is possible - do not guess.
 
 DEPTH REQUIREMENTS (this is the core of the task):
 For EVERY entry in positive_factors and negative_factors write 4-6 full
@@ -706,7 +719,8 @@ Return ONLY JSON, no code fences, no other text, in exactly this shape:
   "positive_factors": ["factor 1", "factor 2", "..."],
   "negative_factors": ["factor 1", "factor 2", "..."],
   "general_analysis": "long multi-block professional synthesis",
-  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL"
+  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL",
+  "sentiment_vs_technical": "ALIGNED" | "DIVERGING" | "UNKNOWN"
 }}
 
 Rules:
@@ -723,6 +737,8 @@ Rules:
   confirms or contradicts, then the levels and triggers to watch next, then the
   balance of risks.
 - sentiment: overall market sentiment based on the weight of evidence.
+- sentiment_vs_technical: required. "UNKNOWN" only if technical is genuinely
+  empty - do not use it to avoid taking a position when data is present.
 - If a factor rests on a headline with no body text, say so honestly instead of
   fabricating detail, then explain the transmission mechanism.
 - If calendar_events is empty, base the analysis on news_items and technical.
@@ -746,7 +762,7 @@ _PERIOD_ITEM_PASSTHROUGH_KEYS = (
 )
 
 
-def _build_period_news_context(news_items: list[dict]) -> list[dict]:
+def _build_period_news_context(news_items: list[dict]) -> tuple[list[dict], dict[str, int]]:
     """Готовит news_items для промпта: заголовок + ТЕЛО статьи.
 
     Приоритет содержания (тот самый тихий fallback, из-за которого ничего не
@@ -761,7 +777,7 @@ def _build_period_news_context(news_items: list[dict]) -> list[dict]:
     где запрещено выдумывать цифры (защита от галлюцинаций).
     """
     if not news_items:
-        return []
+        return [], {"full_article": 0, "rss_summary": 0, "headline_only": 0}
 
     per_item = max(0, getattr(settings, "PERIOD_REPORT_ITEM_CONTEXT_CHARS", 2000))
     budget = max(0, getattr(settings, "PERIOD_REPORT_CONTEXT_BUDGET_CHARS", 24000))
@@ -818,7 +834,12 @@ def _build_period_news_context(news_items: list[dict]) -> list[dict]:
         "period report context: full=%s, summary=%s, headline_only=%s, символов тела=%s",
         levels["full_article"], levels["rss_summary"], levels["headline_only"], spent,
     )
-    return prepared
+    # levels was only reaching the logs before — the user in Telegram never
+    # saw whether a report was built from 8 full articles or 8 bare headlines,
+    # which is exactly the kind of thing that should change how much trust you
+    # put in the conclusions. Returned alongside prepared so callers can surface
+    # it as a "data_quality" line in the final report.
+    return prepared, levels
 
 
 def _salvage_truncated_json(raw: str) -> dict | None:
@@ -886,6 +907,7 @@ def synthesize_news_period_report(
     news_items: list[dict],
     asset: str = "XAUUSD",
     calendar_events: list[dict] | None = None,
+    technical: dict | None = None,
 ) -> dict:
     """
     Synthesize a period-based news report combining multiple analyzed news items
@@ -900,22 +922,29 @@ def synthesize_news_period_report(
     calendar_events : list[dict] | None
         Optional list of economic calendar events with keys like date, currency, event,
         importance, forecast, previous, actual.
+    technical : dict | None
+        Optional technical snapshot (price / % change / trend) for the same period.
+        Lets the model compare the news narrative against actual price action instead
+        of only discussing the narrative in isolation.
 
     Returns
     -------
     dict
         Report with keys: main_reasons, positive_factors, negative_factors,
-        general_analysis, sentiment. Falls back to non-AI aggregation if AI unavailable.
+        general_analysis, sentiment, sentiment_vs_technical, data_quality.
+        Falls back to non-AI aggregation if AI unavailable.
     """
     ticker = normalize_ticker(asset)
     system_prompt = _build_period_report_prompt(ticker)
 
     # В модель уходят не голые заголовки, а тело статей (где удалось его
     # вытянуть) с пометкой content_level — без этого разворачивать было нечего.
+    prepared_news, content_levels = _build_period_news_context(news_items)
     payload = {
         "asset": ticker,
-        "news_items": _build_period_news_context(news_items),
+        "news_items": prepared_news,
         "calendar_events": calendar_events or [],
+        "technical": technical or {},
     }
     user_content = json.dumps(
         payload,
@@ -937,7 +966,7 @@ def synthesize_news_period_report(
     )
     if text is None:
         # Fallback to non-AI aggregation
-        return _aggregate_period_report_fallback(news_items)
+        return _aggregate_period_report_fallback(news_items, content_levels)
 
     try:
         raw_data = json.loads(text)
@@ -947,7 +976,7 @@ def synthesize_news_period_report(
         raw_data = _salvage_truncated_json(text)
         if raw_data is None:
             logger.error(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
-            return _aggregate_period_report_fallback(news_items)
+            return _aggregate_period_report_fallback(news_items, content_levels)
         logger.warning(
             "AI period synthesis JSON was truncated for %s — восстановили частичный ответ",
             ticker,
@@ -955,18 +984,25 @@ def synthesize_news_period_report(
 
     if not isinstance(raw_data, dict):
         logger.warning(f"AI period synthesis returned non-dict for {ticker}: {raw_data!r}")
-        return _aggregate_period_report_fallback(news_items)
+        return _aggregate_period_report_fallback(news_items, content_levels)
 
     try:
         validated = PeriodReport.model_validate(raw_data)
     except ValidationError as e:
         logger.error(f"AI period report validation failed for {ticker}: {e}")
-        return _aggregate_period_report_fallback(news_items)
+        return _aggregate_period_report_fallback(news_items, content_levels)
 
-    return validated.model_dump()
+    result = validated.model_dump()
+    # Surfaced to the user (see bot/formatters.py) so a report built from 8
+    # bare headlines doesn't read with the same implied confidence as one
+    # built from 8 full articles.
+    result["data_quality"] = content_levels
+    return result
 
 
-def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
+def _aggregate_period_report_fallback(
+    news_items: list[dict], content_levels: dict[str, int] | None = None,
+) -> dict:
     """Non-AI fallback for period report synthesis.
 
     news_items only carries title/translated_title/source/link/severity/published_at
@@ -980,6 +1016,7 @@ def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
     headlines are in scope we pad with honest meta-statements so the fallback output still
     passes response_model validation instead of 500ing the endpoint with a schema error.
     """
+    empty_levels = {"full_article": 0, "rss_summary": 0, "headline_only": 0}
     if not news_items:
         return {
             "main_reasons": [
@@ -991,6 +1028,8 @@ def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
             "negative_factors": [],
             "general_analysis": "За указанный период не найдено значимых новостей.",
             "sentiment": "NEUTRAL",
+            "sentiment_vs_technical": "UNKNOWN",
+            "data_quality": content_levels or empty_levels,
         }
 
     severity_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
@@ -1031,6 +1070,8 @@ def _aggregate_period_report_fallback(news_items: list[dict]) -> dict:
             f"(критичных: {critical_count}, важных: {high_count}, средних: {medium_count})."
         ),
         "sentiment": "NEUTRAL",
+        "sentiment_vs_technical": "UNKNOWN",
+        "data_quality": content_levels or empty_levels,
     }
 
 

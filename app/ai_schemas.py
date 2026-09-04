@@ -61,6 +61,13 @@ class PeriodReport(BaseModel):
     negative_factors: list[str]
     general_analysis: str
     sentiment: Literal["BULLISH", "BEARISH", "NEUTRAL"]
+    # Explicit structured field for "news narrative vs actual price action".
+    # Previously this was only a free-text ask inside general_analysis ("how the
+    # technical picture confirms or contradicts"), so the model could bury the
+    # single most useful signal (narrative vs fact divergence) in a paragraph
+    # instead of surfacing it. "UNKNOWN" covers periods where no technical
+    # snapshot was available to compare against.
+    sentiment_vs_technical: Literal["ALIGNED", "DIVERGING", "UNKNOWN"] = "UNKNOWN"
 
 
 # ---------------------------------------------------------------------------

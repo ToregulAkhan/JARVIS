@@ -247,6 +247,23 @@ def _build_news_period_report_text(
         "BEARISH": "Медвежье",
     }.get(sentiment, "Нейтральное")
 
+    divergence = str(report.get("sentiment_vs_technical") or "UNKNOWN").upper()
+    divergence_line = {
+        "ALIGNED": "✅ Новостной нарратив совпадает с ценовым действием",
+        "DIVERGING": "⚠️ Новостной нарратив расходится с ценовым действием",
+        "UNKNOWN": "❔ Сравнить с ценой не удалось — нет технических данных",
+    }.get(divergence, "❔ Сравнить с ценой не удалось — нет технических данных")
+
+    quality = report.get("data_quality") or {}
+    quality_parts = []
+    if quality.get("full_article"):
+        quality_parts.append(f"{quality['full_article']} полных статей")
+    if quality.get("rss_summary"):
+        quality_parts.append(f"{quality['rss_summary']} кратких описаний")
+    if quality.get("headline_only"):
+        quality_parts.append(f"{quality['headline_only']} только заголовков")
+    quality_line = ", ".join(quality_parts) if quality_parts else None
+
     analyzed_at = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5)))
 
     sorted_selected = list(selected or [])
@@ -262,6 +279,7 @@ def _build_news_period_report_text(
         "",
         "📊 <b>Проанализировано:</b>",
         f"• {news_count} новостей",
+        *([f"• Качество данных: {html.escape(quality_line)}"] if quality_line else []),
         "",
         "🕒 <b>Время анализа:</b>",
         f"{analyzed_at.strftime('%d.%m.%Y %H:%M')} GMT+5",
@@ -293,6 +311,9 @@ def _build_news_period_report_text(
         "",
         "📈 <b>Настроение рынка</b>",
         f"{sentiment_emoji} {sentiment_label}",
+        "",
+        "🧭 <b>Новости vs факт цены</b>",
+        divergence_line,
     ]
 
     return "\n".join(lines)
