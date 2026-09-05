@@ -1,9 +1,5 @@
-@echo off
-
-cd /d "C:\Users\Zenbook\Desktop\jarvis"
-
-start "" /B py -m uvicorn app.main:app --host 0.0.0.0 --port 8000
-
-timeout /t 3 /nobreak >nul
-
+@echo off 
+cd /d "C:\Users\Zenbook\Desktop\jarvis" 
+start "" /B py -m uvicorn app.main:app --host 0.0.0.0 --port 8000 
+timeout /t 3 /nobreak >nul 
 py -m uvicorn app.web_server:app --host 0.0.0.0 --port 8010
