@@ -297,6 +297,26 @@ Statistics, удаление сделки, форматирование дат.
     var strategyEl = document.getElementById("new-trade-strategy");
     var amountEl = document.getElementById("new-trade-result-amount");
     var previewEl = document.getElementById("new-trade-preview");
+    var directionToggle = form.querySelector(".nt-direction");
+    var syncDirectionButtons = function () {};
+    if (directionToggle) {
+      dirEl.hidden = true;
+      directionToggle.hidden = false;
+      var directionButtons = directionToggle.querySelectorAll("[data-direction]");
+      syncDirectionButtons = function () {
+        directionButtons.forEach(function (button) {
+          button.setAttribute("aria-pressed", String(button.dataset.direction === dirEl.value));
+        });
+      };
+      directionButtons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          dirEl.value = button.dataset.direction;
+          dirEl.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      });
+      dirEl.addEventListener("input", syncDirectionButtons);
+      syncDirectionButtons();
+    }
 
     // Живое превью результата до отправки: BUY (exit-entry)/entry*100,
     // SELL (entry-exit)/entry*100 — та же формула, что считает journal_engine.
@@ -354,12 +374,14 @@ Statistics, удаление сделки, форматирование дат.
     btn.addEventListener("click", function () {
       var el = resultContainers["new-trade"];
       var direction = dirEl.value;
+      if (!lotEl.reportValidity()) return;
       var entry = parseFloat(entryEl.value);
       if (isNaN(entry) || entry <= 0) { setMenuError("Укажите корректную цену входа."); return; }
       var exit = parseFloat(exitEl.value);
       if (isNaN(exit) || exit <= 0) { setMenuError("Укажите корректную цену выхода."); return; }
       var rawAmt = parseFloat(amountEl.value);
-      if (isNaN(rawAmt)) { setMenuError("Укажите сумму прибыли или убытка в $."); return; }
+      if (!amountEl.reportValidity()) return;
+      if (!Number.isFinite(rawAmt) || rawAmt < 0) { amountEl.focus(); return; }
       var body = {
         asset: MENU_ASSET,
         direction: direction,
@@ -397,9 +419,10 @@ Statistics, удаление сделки, форматирование дат.
         wrap.appendChild(tradeCard(t));
         renderInto(el, wrap);
         if (form && typeof form.reset === "function") form.reset();
-        entryEl.value = ""; exitEl.value = ""; lotEl.value = "";
+        entryEl.value = ""; exitEl.value = ""; lotEl.value = "0.01";
         strategyEl.value = ""; amountEl.value = "";
-        if (dirEl && dirEl.tagName === "SELECT") dirEl.value = "BUY";
+        dirEl.value = "BUY";
+        if (directionToggle) syncDirectionButtons();
         setPl("profit");
         updatePreview();
 
@@ -435,6 +458,80 @@ Statistics, удаление сделки, форматирование дат.
         setMenuError("Не удалось связаться с сервером.");
       });
     });
+
+    // Bind the core form first: optional quote/upload UI must not disable trading inputs.
+    try {
+      var screen = document.getElementById("screen-trades-new");
+      var iconPaths = {
+        trend: '<path d="M3 17l6-6 4 3 8-10M15 4h6v6M3 21h18"/>',
+        gold: '<path d="M9 3h6l2 6H7zM3 13h6l2 7H1zM15 13h6l2 7H13z"/>',
+        target: '<circle cx="11" cy="13" r="8"/><circle cx="11" cy="13" r="4"/><path d="M11 13L21 3m-5 0h5v5"/>',
+        layers: '<path d="M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/>',
+        tag: '<path d="M3 12L13 2h8v8L11 20z"/><circle cx="17" cy="6" r="1"/>',
+        image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1"/><path d="M3 17l6-6 4 4 3-3 5 5"/>',
+        upload: '<path d="M7 18H5a4 4 0 010-8 7 7 0 0114 0 4 4 0 010 8h-2M12 20V10m-4 4 4-4 4 4"/>',
+        save: '<path d="M4 3h13l4 4v14H3V3zM7 3v6h10V3M7 21v-8h10v8"/>',
+        bulb: '<path d="M8 16a7 7 0 118 0l-1 3H9zM9 22h6"/>'
+      };
+      screen.querySelectorAll("[data-nt-icon]").forEach(function (node) {
+        node.setAttribute("aria-hidden", "true");
+        node.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + (iconPaths[node.dataset.ntIcon] || '') + '</svg>';
+      });
+      document.getElementById("new-trade-pick").addEventListener("click", function () { fileInput.click(); });
+      var drop = document.getElementById("new-trade-drop");
+      ["dragover", "dragleave", "drop"].forEach(function (eventName) {
+        drop.addEventListener(eventName, function (event) {
+          event.preventDefault();
+          drop.classList.toggle("drag-over", eventName === "dragover");
+          if (eventName === "drop" && event.dataTransfer.files.length) {
+            var transfer = new DataTransfer();
+            transfer.items.add(event.dataTransfer.files[0]);
+            fileInput.files = transfer.files;
+            fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        });
+      });
+      // Use the shared picker for preview/size checking; narrow this screen to PNG/JPG.
+      fileInput.addEventListener("change", function () {
+        var file = picker.getFile();
+        if (file && !["image/png", "image/jpeg"].includes(file.type)) {
+          picker.clear(); fileInput.value = "";
+          setMenuError("Выберите файл PNG или JPG.");
+        }
+      });
+      var quoteBusy = false, quoteUpdated = 0;
+      function refreshQuote() {
+        if (!screen.classList.contains("active") || document.hidden || quoteBusy || Date.now() - quoteUpdated < 60000) return;
+        quoteBusy = true;
+        var status = document.getElementById("new-trade-price-status");
+        menuRequest("/api/asset/" + MENU_ASSET + "/report").then(function (res) {
+          var quote = res.ok && res.data && res.data.technical;
+          var price = quote && quote.last_price;
+          var change = quote && quote.change_pct;
+          if (!Number.isFinite(price) || price <= 0) throw new Error("no quote");
+          document.getElementById("new-trade-price").textContent = price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          var delta = document.getElementById("new-trade-change");
+          delta.className = "nt-change";
+          delta.textContent = "—";
+          if (Number.isFinite(change) && change > -100) {
+            var usd = price - price / (1 + change / 100);
+            delta.classList.add(change >= 0 ? "pos" : "neg");
+            delta.textContent = (change >= 0 ? "↑ +" : "↓ −") + Math.abs(usd).toFixed(2) + " USD\n(" + (change >= 0 ? "+" : "") + change.toFixed(2) + "%)";
+          }
+          status.textContent = "Yahoo Finance · GC=F · к предыдущему дневному закрытию" + (res.data.cached ? " · из кэша отчёта" : "");
+        }).catch(function () {
+          document.getElementById("new-trade-price").textContent = "—";
+          document.getElementById("new-trade-change").textContent = "—";
+          status.textContent = "Котировка недоступна · повторим запрос автоматически";
+        }).finally(function () { quoteBusy = false; quoteUpdated = Date.now(); });
+      }
+      new MutationObserver(refreshQuote).observe(screen, { attributes: true, attributeFilter: ["class"] });
+      setInterval(refreshQuote, 60000);
+      refreshQuote();
+    } catch (error) {
+      console.error("New trade supplementary UI failed to initialize", error);
+    }
+
   }
 
 

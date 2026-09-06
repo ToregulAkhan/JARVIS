@@ -45,6 +45,7 @@
   <link rel="stylesheet" href="/static/css/responsive.css?v=20260813a">
   <!-- Точечные доработки светлой темы — подключается последним -->
   <link rel="stylesheet" href="/static/css/theme-light-fixes.css?v=20260829a">
+  <link rel="stylesheet" href="/static/css/components/new-trade.css?v=20260906f">
 
 </head>
 <body>
@@ -405,34 +406,35 @@
 
     <!-- ══ ➕ New Trade ══ -->
     <div id="screen-trades-new" class="screen">
-      <div class="back-row">
-        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
-      </div>
-      <div class="page-title">➕ New Trade</div>
-      <div id="new-trade-form">
-        <select id="new-trade-direction" class="form-field">
-          <option value="BUY">BUY</option>
-          <option value="SELL">SELL</option>
-        </select>
-        <input id="new-trade-entry" type="number" step="any" class="form-field" placeholder="Цена входа" required>
-        <input id="new-trade-exit" type="number" step="any" class="form-field" placeholder="Цена выхода" required>
-        <input id="new-trade-lot" type="number" step="any" class="form-field" placeholder="Лот (необязательно)">
-        <input id="new-trade-strategy" type="text" class="form-field" placeholder="Стратегия (необязательно)">
-        <div class="nt-pl-row">
-          <div class="pl-toggle" role="group" aria-label="Прибыль или убыток">
-            <button type="button" class="pl-tab active" data-pl="profit" aria-pressed="true">Прибыль</button>
-            <button type="button" class="pl-tab" data-pl="loss" aria-pressed="false">Убыток</button>
+      <header class="nt-heading">
+        <button type="button" class="back-btn" data-back="trades">← Назад</button>
+        <div class="nt-heading-title"><span class="nt-icon" data-nt-icon="trend"></span><div><h1 class="page-title">Новая сделка</h1><p>Добавьте детали вашей сделки</p></div></div>
+        <div class="nt-note"><span class="nt-icon" data-nt-icon="trend"></span><span>Дисциплина сегодня<br>= результат завтра</span></div>
+      </header>
+      <div class="nt-layout">
+        <div id="new-trade-form" class="nt-form-card">
+          <div class="nt-asset nt-asset-main"><span class="nt-gold" data-nt-icon="gold"></span><div><strong>XAUUSD</strong><small>Gold</small></div><span class="nt-badge">Всегда</span><div class="nt-session"><span class="nt-icon" data-nt-icon="trend"></span><div><small>Текущая сессия</small><span>Торговля золотом</span></div></div></div>
+          <div class="nt-fields">
+            <div class="nt-field"><label><span data-nt-icon="target"></span>Тип сделки</label><input id="new-trade-direction" type="hidden" value="BUY"><div class="nt-direction" role="group" aria-label="Тип сделки"><button type="button" data-direction="BUY" aria-pressed="true">↗ BUY</button><button type="button" data-direction="SELL" aria-pressed="false">↘ SELL</button></div></div>
+            <div class="nt-field"><label for="new-trade-lot"><span data-nt-icon="layers"></span>Лот</label><input id="new-trade-lot" type="number" step="any" min="0.00000001" inputmode="decimal" value="0.01" class="form-field" placeholder="Введите объём" required><small>Объём сделки</small></div>
+            <div class="nt-field"><label for="new-trade-entry"><span data-nt-icon="tag"></span>Цена входа</label><div class="nt-price-input"><input id="new-trade-entry" type="number" step="any" class="form-field" placeholder="Введите цену входа" required><span data-nt-icon="trend"></span></div></div>
+            <div class="nt-field"><label for="new-trade-exit"><span data-nt-icon="tag"></span>Цена выхода</label><div class="nt-price-input"><input id="new-trade-exit" type="number" step="any" class="form-field" placeholder="Введите цену выхода" required><span data-nt-icon="trend"></span></div></div>
+            <div class="nt-field nt-field-wide"><label for="new-trade-strategy"><span data-nt-icon="target"></span>Стратегия <small>Необязательно</small></label><select id="new-trade-strategy" class="form-field"><option value="">Выберите стратегию</option><option>SMC / ICT</option><option>Order Block</option><option>Fair Value Gap</option><option>Liquidity Sweep</option><option>Breakout</option></select></div>
+            <div class="nt-result-group">
+              <div class="nt-field"><label id="nt-result-label"><span data-nt-icon="layers"></span>Результат</label><div class="pl-toggle" role="group" aria-labelledby="nt-result-label"><button type="button" class="pl-tab active" data-pl="profit" aria-pressed="true">↗ Прибыль</button><button type="button" class="pl-tab" data-pl="loss" aria-pressed="false">↘ Убыток</button></div></div>
+              <div class="nt-field"><label for="new-trade-result-amount">Сумма, $</label><input id="new-trade-result-amount" type="number" step="any" min="0" inputmode="decimal" class="form-field" placeholder="Например, 25.00" required></div>
+              <small>Введите сумму без минуса — знак задаёт переключатель результата.</small>
+            </div>
           </div>
-          <input id="new-trade-result-amount" type="number" step="any" class="form-field" placeholder="Сумма в $ (прибыль/убыток)" required>
+          <div id="new-trade-preview" class="nt-preview" style="display:none"></div>
+          <div class="nt-upload" id="new-trade-drop"><span class="nt-upload-icon" data-nt-icon="image"></span><div class="nt-upload-copy"><label for="new-trade-shot">Скриншот (необязательно)</label><p>Перетащите файл сюда или выберите</p></div><div class="nt-upload-action"><button type="button" id="new-trade-pick" class="form-btn secondary"><span data-nt-icon="upload"></span>Выбрать файл</button><small>PNG, JPG • До 8 МБ</small></div><input id="new-trade-shot" type="file" accept="image/png,image/jpeg" hidden><div id="new-trade-shot-preview" class="file-preview-box"></div></div>
+          <div class="form-actions"><button type="button" class="form-btn" id="new-trade-submit"><span data-nt-icon="save"></span>Записать сделку</button></div>
         </div>
-        <div id="new-trade-preview" class="nt-preview" style="display:none"></div>
-        <label class="file-label">📷 Скриншот (необязательно)</label>
-        <input id="new-trade-shot" type="file" accept="image/*" class="form-field">
-        <div id="new-trade-shot-preview" class="file-preview-box"></div>
-        <div class="form-actions">
-          <button type="button" class="form-btn" id="new-trade-submit">Записать сделку</button>
-          <button type="button" class="form-btn secondary" data-back="trades">❌ Cancel</button>
-        </div>
+        <aside class="nt-aside" aria-label="Информация об инструменте">
+          <section class="nt-side-card nt-quote-card"><div class="nt-asset"><span class="nt-gold" data-nt-icon="gold"></span><div><strong>XAUUSD</strong><small>Gold</small></div><span class="nt-badge">Всегда</span></div><div class="nt-quote-values"><div><span>Текущая цена</span><div class="nt-price"><strong id="new-trade-price">—</strong> <small>USD</small></div></div><div id="new-trade-change" class="nt-change">—</div></div><small id="new-trade-price-status" aria-live="polite">Загрузка котировки…</small></section>
+          <details class="nt-side-card nt-tips" open><summary><span data-nt-icon="bulb"></span>Быстрые подсказки<span class="nt-chevron">⌄</span></summary><ul><li>Указывайте точные цены входа и выхода</li><li>Лот влияет на итоговый результат</li><li>Выбирайте стратегию для лучшего анализа</li><li>Загружайте скриншоты для подтверждения</li></ul></details>
+          <section class="nt-side-card nt-quote"><span class="nt-quote-icon" data-nt-icon="target"></span><div><p>Лучшие трейдеры не угадывают,<br>они следуют своей стратегии.</p><small>— JARVIS</small></div></section>
+        </aside>
       </div>
       <div id="new-trade-result" class="answer"></div>
     </div>
@@ -603,7 +605,7 @@
 <script src="/static/js/core/theme.js?v=20260829a"></script>
 <script src="/static/js/core/dom-helpers.js?v=20260811d"></script>
 <script src="/static/js/core/api.js?v=20260811d"></script>
-<script src="/static/js/screens/trades.js?v=20260811d"></script>
+<script src="/static/js/screens/trades.js?v=20260906e"></script>
 <script src="/static/js/screens/dashboard.js?v=20260813e"></script>
 <script src="/static/js/voice.js?v=20260821c"></script>
 <script src="/static/js/screens/analysis.js?v=20260811d"></script>
