@@ -104,6 +104,39 @@ def test_portfolio_unknown_asset_404(client):
     assert "Неизвестный тикер" in r.json()["detail"]
 
 
+def test_broker_status_reads_shared_heartbeat(client, db_session):
+    from datetime import datetime, timezone
+    from app.models import BrokerConnectionStatus
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db_session.add(BrokerConnectionStatus(id=1, connected=True,
+                   status_updated_at=now, last_sync_at=now))
+    db_session.commit()
+    response = client.get("/api/broker/status")
+    assert response.status_code == 200
+    assert response.json()["connected"] is True
+    assert response.json()["stale"] is False
+    assert response.json()["status_updated_at"] is not None
+
+
+@pytest.mark.parametrize("origin,allowed", [
+    ("http://127.0.0.1:8010", True),
+    ("http://localhost:8010", True),
+    ("http://localhost:8001", False),
+])
+def test_web_cors_matches_launch_port(origin, allowed):
+    from app.web_server import app as web_app
+    # No lifespan: preflight only, without touching the application's DB.
+    c = TestClient(web_app)
+    try:
+        response = c.options("/api/portfolio", headers={
+            "Origin": origin, "Access-Control-Request-Method": "GET",
+        })
+        assert response.status_code == (200 if allowed else 400)
+        assert response.headers.get("access-control-allow-origin") == (origin if allowed else None)
+    finally:
+        c.close()
+
+
 # ---------------------------------------------------------------------------
 # GET /api/trades/stats
 # ---------------------------------------------------------------------------
@@ -252,6 +285,17 @@ def test_sentiment_unknown_asset_404(client):
 # ---------------------------------------------------------------------------
 # POST /api/trades — preview vs. create (real in-memory DB, no AI)
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["entry_price", "exit_price", "stop_loss", "take_profit"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_trade_create_rejects_nonpositive_prices(client, db_session, field, value):
+    from app.models import Trade
+    payload = {"asset": "XAUUSD", "direction": "BUY", "entry_price": 2000,
+               "confirmed": True, field: value}
+    response = client.post("/api/trades", json=payload)
+    assert response.status_code == 422
+    assert db_session.query(Trade).count() == 0
 
 
 def test_trade_preview_does_not_write(client, db_session):

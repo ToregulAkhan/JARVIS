@@ -27,6 +27,15 @@
   var fmtDateTime = J.fmtDateTime;
 
   var NS = "http://www.w3.org/2000/svg";
+  var PORTFOLIO_MAX_DAYS = 3650;
+
+  function requirePortfolioData(res) {
+    if (!res.ok || !res.data) {
+      console.error("Portfolio API error", res.status, res.data);
+      throw new Error("Не удалось загрузить портфель (HTTP " + res.status + "). Попробуйте ещё раз.");
+    }
+    return res.data;
+  }
 
   /* ===== Загрузка данных ===== */
 
@@ -37,7 +46,7 @@
     function next() {
       return menuRequest("/api/trades?asset=" + encodeURIComponent(MENU_ASSET) + "&page=" + page + "&limit=100")
         .then(function (res) {
-          if (!res.ok || !res.data) return all;
+          requirePortfolioData(res);
           var trades = res.data.trades || [];
           for (var i = 0; i < trades.length; i++) all.push(trades[i]);
           if (res.data.has_next && page < 19) { page++; return next(); }
@@ -91,7 +100,7 @@
     if (loading) loading.style.display = "flex";
     hideErr();
 
-    var portfolioReq = menuRequest("/api/portfolio?asset=" + encodeURIComponent(MENU_ASSET) + "&days=36500");
+    var portfolioReq = menuRequest("/api/portfolio?asset=" + encodeURIComponent(MENU_ASSET) + "&days=" + PORTFOLIO_MAX_DAYS);
     var statsReq = menuRequest("/api/trades/stats?asset=" + encodeURIComponent(MENU_ASSET));
     var openReq = menuRequest("/api/trades/open?asset=" + encodeURIComponent(MENU_ASSET));
 
@@ -99,14 +108,14 @@
       .then(function (results) {
         if (loading) loading.style.display = "none";
         var all = results[0] || [];
-        var pf = (results[1] && results[1].ok) ? (results[1].data || {}) : {};
-        var stats = (results[2] && results[2].ok) ? (results[2].data || {}) : {};
-        var openData = (results[3] && results[3].ok) ? (results[3].data || {}) : {};
+        var pf = requirePortfolioData(results[1]);
+        var stats = requirePortfolioData(results[2]);
+        var openData = requirePortfolioData(results[3]);
         renderPortfolioCore(all, pf, stats, openData);
       })
-      .catch(function () {
+      .catch(function (err) {
         if (loading) loading.style.display = "none";
-        showErr("Не удалось загрузить портфель.");
+        showErr(err.message || "Не удалось загрузить портфель.");
       });
   }
 

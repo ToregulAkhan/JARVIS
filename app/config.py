@@ -26,6 +26,8 @@ logging.basicConfig(
 
 
 class Settings:
+    TWELVEDATA_API_KEY: str = os.getenv("TWELVEDATA_API_KEY", "").strip()
+
     # ---------------- База данных ----------------
 
     DATABASE_URL: str = os.getenv(

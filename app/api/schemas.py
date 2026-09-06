@@ -343,10 +343,10 @@ class TradeCreateRequest(BaseModel):
 
     asset: str = Field(min_length=1)
     direction: Literal["BUY", "SELL"]
-    entry_price: float
-    exit_price: Optional[float] = None
-    stop_loss: Optional[float] = None
-    take_profit: Optional[float] = None
+    entry_price: float = Field(gt=0, allow_inf_nan=False)
+    exit_price: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    stop_loss: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    take_profit: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     strategy_tag: Optional[str] = None
     notes: Optional[str] = None
     reason: Optional[str] = None
@@ -477,6 +477,8 @@ class BrokerStatusResponse(BaseModel):
 
     connected: bool
     last_sync_at: Optional[datetime] = None
+    status_updated_at: Optional[datetime] = None
+    stale: bool = True
     last_error: Optional[str] = None
 
 

@@ -201,6 +201,17 @@ class BalanceTransaction(Base):
     created_at = Column(DateTime, default=_utc_now)
 
 
+class BrokerConnectionStatus(Base):
+    """Single shared MT5 heartbeat, written by the synchronising process."""
+    __tablename__ = "broker_connection_status"
+
+    id = Column(Integer, primary_key=True)
+    connected = Column(Boolean, nullable=False, default=False)
+    last_sync_at = Column(DateTime, nullable=True)
+    status_updated_at = Column(DateTime, nullable=False)
+    last_error = Column(Text, nullable=True)
+
+
 # --- Engine и сессия ---
 engine = create_engine(
     settings.DATABASE_URL,

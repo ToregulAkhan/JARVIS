@@ -1,4 +1,5 @@
 import pytest
+import requests
 from unittest.mock import patch, MagicMock
 import pandas as pd
 from app.twelvedata_data import get_twelvedata_ohlc, is_twelvedata_available
@@ -57,11 +58,20 @@ def test_get_twelvedata_ohlc_api_error(mock_available, mock_get):
 def test_get_twelvedata_ohlc_http_error(mock_available, mock_get):
     """Test HTTP error handling."""
     mock_available.return_value = True
-    mock_get.side_effect = Exception("Connection timeout")
+    mock_get.side_effect = requests.Timeout("Connection timeout")
     
     df = get_twelvedata_ohlc("XAUUSD", "1h")
     
     assert df is None
+
+def test_twelvedata_availability_uses_settings(monkeypatch):
+    from app.config import settings
+    from app.twelvedata_data import is_twelvedata_available
+    monkeypatch.setattr(settings, "TWELVEDATA_API_KEY", "")
+    assert is_twelvedata_available() is False
+    monkeypatch.setattr(settings, "TWELVEDATA_API_KEY", "test-key")
+    assert is_twelvedata_available() is True
+
 
 def test_twelvedata_symbol_mapping():
     """Test symbol mapping for known/unknown symbols."""

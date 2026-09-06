@@ -69,6 +69,22 @@ def test_extract_entry_summary_returns_none_when_empty():
     assert news_fetcher.extract_entry_summary({}) is None
 
 
+def test_async_fetch_preserves_rss_summary(db_session, monkeypatch):
+    feed = b'''<rss version="2.0"><channel><title>Test feed</title>
+      <item><title>Gold update</title><link>https://example.com/async-summary</link>
+      <description><![CDATA[<p>Gold rose <b>2.4%</b> after the announcement.</p>]]></description>
+      </item></channel></rss>'''
+    monkeypatch.setattr(async_helpers.settings, "RSS_FEEDS", ["https://example.com/feed"])
+    monkeypatch.setattr(async_helpers, "_fetch_feed_bytes", lambda url: feed)
+    saved = asyncio.run(async_helpers.async_fetch_all_feeds(db_session))
+    assert len(saved) == 1
+    db_session.expire_all()
+    stored = db_session.query(News).one()
+    assert stored.summary == "Gold rose 2.4% after the announcement."
+    parsed_entry = news_fetcher.feedparser.parse(feed).entries[0]
+    assert stored.summary == news_fetcher.extract_entry_summary(parsed_entry)
+
+
 def test_news_model_stores_summary_and_full_text(db_session):
     item = News(
         source="Reuters",

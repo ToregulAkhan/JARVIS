@@ -494,10 +494,10 @@ def screenshot_delete(screenshot_id: int, db: Db = None):
 
 
 @router.get("/broker/status", response_model=BrokerStatusResponse)
-def broker_status():
+def broker_status(db: Db = None):
     """Статус подключения к MetaTrader 5 (только для MT5-сделок)."""
     from app.broker_sync import get_broker_status as _get_status
-    return _get_status()
+    return _get_status(db)
 
 
 # ---------------------------------------------------------------------------

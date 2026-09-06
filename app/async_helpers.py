@@ -46,7 +46,7 @@ from app.article_fetcher import fetch_article_text
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
 from app.config import settings
 from app.models import News, Signal
-from app.news_fetcher import _fetch_feed_bytes, title_hash
+from app.news_fetcher import _fetch_feed_bytes, extract_entry_summary, title_hash
 from app.signal_engine import (
     _create_signal_from_ai,
     _is_processed_for,
@@ -126,6 +126,7 @@ async def async_fetch_all_feeds(db: Session) -> list[News]:
                 link=link,
                 published_at=published_at,
                 normalized_title_hash=title_hash(title),
+                summary=extract_entry_summary(entry),
             )
             db.add(news_item)
             feed_added.append(news_item)

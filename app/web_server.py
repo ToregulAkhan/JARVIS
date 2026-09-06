@@ -3,10 +3,10 @@
 
 Только сайт: REST API поверх движков + статика + POST /api/voice.
 Telegram-бот, планировщики и cleanup здесь НЕ поднимаются — они живут в
-app/main.py (порт 8000). Сайт слушает 127.0.0.1:8001 и не публикуется наружу.
+app/main.py (порт 8000). Сайт слушает 127.0.0.1:8010 и не публикуется наружу.
 
 Запуск:
-    uvicorn app.web_server:app --host 127.0.0.1 --port 8001
+    uvicorn app.web_server:app --host 127.0.0.1 --port 8010
 
 JWT-готовность: роутер использует Depends(get_db); при добавлении авторизации
 (Этап 2) на app/api/routes.py навешивается Depends(require_user) — схемы
@@ -65,8 +65,8 @@ async def _response_validation_handler(request: Request, exc: ResponseValidation
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://127.0.0.1:8001",
-        "http://localhost:8001",
+        "http://127.0.0.1:8010",
+        "http://localhost:8010",
     ],
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],

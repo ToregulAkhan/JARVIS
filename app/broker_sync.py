@@ -13,7 +13,7 @@ from typing import Any
 from app.assets import normalize_ticker
 from app.config import settings
 from app.journal_engine import close_trade, log_trade
-from app.models import Trade, db_session
+from app.models import BrokerConnectionStatus, Trade, db_session
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,7 @@ def _set_disconnected(reason: str) -> None:
         logger.warning("MT5 disconnected: %s", reason)
     _state["status"] = "disconnected"
     _state["last_error"] = reason
+    _publish_status()
 
 
 def _set_connected() -> None:
@@ -49,13 +50,41 @@ def _set_connected() -> None:
         logger.info("MT5 connected")
     _state["status"] = "connected"
     _state["last_error"] = None
+    _publish_status()
 
 
-def get_broker_status() -> dict[str, Any]:
+def _publish_status() -> None:
+    try:
+        with db_session() as db:
+            row = db.get(BrokerConnectionStatus, 1)
+            if row is None:
+                row = BrokerConnectionStatus(id=1)
+                db.add(row)
+            row.connected = _state["status"] == "connected"
+            if _state["last_sync_at"] is not None:
+                row.last_sync_at = _state["last_sync_at"]
+            row.status_updated_at = _now()
+            row.last_error = _state["last_error"]
+            db.commit()
+    except Exception:
+        logger.exception("Could not persist MT5 status")
+
+
+def get_broker_status(db=None) -> dict[str, Any]:
+    if db is None:
+        with db_session() as session:
+            return get_broker_status(session)
+    row = db.get(BrokerConnectionStatus, 1)
+    # Allow two polling intervals plus a minute for scheduling/network delay.
+    max_age = max(60, settings.MT5_SYNC_INTERVAL_MINUTES * 120 + 60)
+    stale = row is None or (_now() - row.status_updated_at).total_seconds() > max_age
     return {
-        "connected": _state["status"] == "connected",
-        "last_sync_at": _state["last_sync_at"],
-        "last_error": _state["last_error"],
+        "connected": bool(row and row.connected and not stale),
+        "last_sync_at": row.last_sync_at if row else None,
+        "status_updated_at": row.status_updated_at if row else None,
+        "stale": stale,
+        "last_error": ("MT5 status is stale" if stale and row else
+                       row.last_error if row else None),
     }
 
 
@@ -131,11 +160,14 @@ def sync_trades_from_broker() -> None:
             history_from = _state["history_from"] or cycle_at
             deals = mt5.history_deals_get(history_from, cycle_at) or []
             for deal in deals:
-                ticket = int(_value(deal, "ticket"))
+                position_id = int(_value(deal, "position_id", 0))
+                # Entry deals and partial exits must not close a live position.
+                if _value(deal, "entry") not in (1, 3) or position_id in current_tickets:
+                    continue
                 trade = (
                     db.query(Trade)
                     .filter(
-                        Trade.broker_ticket_id == ticket,
+                        Trade.broker_ticket_id == position_id,
                         Trade.status == "OPEN",
                         Trade.source == "mt5_auto",
                     )
@@ -170,4 +202,4 @@ def disconnect_mt5() -> None:
             mt5.shutdown()
         except Exception:
             logger.exception("MT5 shutdown failed")
-    _state["status"] = "disconnected"
+    _set_disconnected("MT5 synchronisation stopped")

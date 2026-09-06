@@ -1,8 +1,9 @@
 from contextlib import contextmanager
+from datetime import timedelta
 from types import SimpleNamespace
 
 from app import broker_sync
-from app.models import Trade
+from app.models import BrokerConnectionStatus, Trade
 
 
 class FakeMT5:
@@ -37,8 +38,9 @@ def _position(ticket=42):
     )
 
 
-def _deal(ticket=42):
-    return SimpleNamespace(ticket=ticket, price=2005.0, profit=12.5, time=1700000300)
+def _deal(position_id=42, ticket=9001, entry=1):
+    return SimpleNamespace(ticket=ticket, position_id=position_id, entry=entry,
+                           price=2005.0, profit=12.5, time=1700000300)
 
 
 def _run(monkeypatch, db_session, mt5):
@@ -85,6 +87,23 @@ def test_known_live_trade_is_closed_from_deal(db_session, monkeypatch):
     assert trade.is_profit is True
 
 
+def test_deal_ticket_does_not_match_another_position(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5(positions=[_position(42)]))
+    _run(monkeypatch, db_session, FakeMT5(deals=[_deal(999, ticket=42)]))
+    assert db_session.query(Trade).one().status == "OPEN"
+
+
+def test_entry_deal_does_not_close_position(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5(positions=[_position(42)]))
+    _run(monkeypatch, db_session, FakeMT5(deals=[_deal(42, entry=0)]))
+    assert db_session.query(Trade).one().status == "OPEN"
+
+
+def test_partial_exit_does_not_close_live_position(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5(positions=[_position(42)], deals=[_deal(42)]))
+    assert db_session.query(Trade).one().status == "OPEN"
+
+
 def test_unavailable_mt5_does_not_touch_existing_trades(db_session, monkeypatch):
     existing = Trade(asset="XAUUSD", direction="BUY", entry_price=2000, status="OPEN")
     db_session.add(existing)
@@ -106,3 +125,33 @@ def test_manual_trade_is_never_read_or_changed(db_session, monkeypatch):
     refreshed = db_session.query(Trade).one()
     assert refreshed.source == "manual"
     assert refreshed.status == "OPEN"
+
+
+def test_status_is_read_from_shared_database(db_session, monkeypatch):
+    from sqlalchemy.orm import Session
+    _run(monkeypatch, db_session, FakeMT5())
+    monkeypatch.setitem(broker_sync._state, "status", "disconnected")
+    # An independent reader session, like the web process, ignores local state.
+    with Session(db_session.get_bind()) as reader:
+        status = broker_sync.get_broker_status(reader)
+    assert status["connected"] is True
+    assert status["stale"] is False
+    assert status["status_updated_at"] is not None
+
+
+def test_stale_heartbeat_is_not_connected(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5())
+    row = db_session.get(BrokerConnectionStatus, 1)
+    row.status_updated_at -= timedelta(days=1)
+    db_session.commit()
+    status = broker_sync.get_broker_status(db_session)
+    assert status["connected"] is False
+    assert status["stale"] is True
+    assert status["last_sync_at"] is not None
+
+
+def test_status_without_heartbeat_is_disconnected(db_session):
+    status = broker_sync.get_broker_status(db_session)
+    assert status["connected"] is False
+    assert status["stale"] is True
+    assert status["status_updated_at"] is None
