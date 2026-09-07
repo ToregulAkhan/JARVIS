@@ -174,9 +174,23 @@ class SelectedNewsItem(BaseModel):
     published_at: Optional[datetime] = None
 
 
+class NewsDataQuality(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    full_article: int = Field(ge=0)
+    rss_summary: int = Field(ge=0)
+    headline_only: int = Field(ge=0)
+
+
+class NewsPeriodReport(PeriodReport):
+    """AI report plus source metadata calculated by the server."""
+
+    data_quality: Optional[NewsDataQuality] = None
+
+
 class NewsPeriodResponse(BaseModel):
     empty: bool
-    report: Optional[PeriodReport] = None
+    report: Optional[NewsPeriodReport] = None
     selected_count: int = 0
     selected_news: list[SelectedNewsItem] = []
     message: Optional[str] = None
@@ -313,6 +327,16 @@ class TradeCloseResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class SimilarSituationResponse(BaseModel):
+    """One history result, including optional overlap details."""
+
+    model_config = ConfigDict(extra="allow")
+    similarity_reason: str = ""
+    similarity_pct: int = 0
+    matched_tags: list[str] = Field(default_factory=list)
+    mismatched_tags: list[str] = Field(default_factory=list)
+
+
 class SimilarSituationsResponse(BaseModel):
     """Return of api_service.get_similar_situations_service (5 статусов).
 
@@ -326,7 +350,7 @@ class SimilarSituationsResponse(BaseModel):
     message: Optional[str] = None
     count: Optional[int] = None
     min_required: Optional[int] = None
-    situations: Optional[list[dict[str, Any]]] = None
+    situations: Optional[list[SimilarSituationResponse]] = None
 
 
 # ---------------------------------------------------------------------------

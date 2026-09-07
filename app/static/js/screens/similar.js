@@ -72,6 +72,14 @@
     var head = mkEl("div", "sc-head");
     if (sit.direction) head.appendChild(mkEl("span", "pill " + String(sit.direction).toLowerCase(), sit.direction === "BUY" ? "Покупка" : (sit.direction === "SELL" ? "Продажа" : sit.direction)));
     head.appendChild(mkEl("span", "sc-date", (sit.date || "—")));
+    var similarity = Number(sit.similarity_pct) || 0;
+    var similarityTone = similarity >= 70 ? "high" : (similarity >= 40 ? "medium" : "low");
+    var similarityBadge = mkEl("span", "sc-similarity " + similarityTone,
+      similarity > 0 ? "Схожесть: " + similarity + "%" : "по смыслу");
+    similarityBadge.title = similarity > 0
+      ? "Совпадение признаков по весам; при противоположном направлении сделки — штраф 60%"
+      : "AI нашёл сходство по описанию, без подтверждённого совпадения тегов";
+    head.appendChild(similarityBadge);
     if (sit.has_screenshot && !sit.screenshot_id) {
       // Без screenshot_id нельзя построить безопасную ссылку на изображение.
       head.appendChild(mkEl("span", "sc-shot-badge", "📷"));
@@ -82,6 +90,18 @@
       body.appendChild(mkEl("div", "sc-desc", sit.similarity_reason));
     } else if (sit.notes) {
       body.appendChild(mkEl("div", "sc-desc", sit.notes));
+    }
+
+    if (Array.isArray(sit.matched_tags) && sit.matched_tags.length) {
+      var tags = mkEl("div", "sc-head");
+      tags.appendChild(mkEl("span", "sc-date", "Совпало:"));
+      sit.matched_tags.forEach(function (tag) {
+        var label = String(tag).split(":").pop().replace(/_/g, " ");
+        label = label.charAt(0).toUpperCase() + label.slice(1);
+        label = label.replace(/\bbos\b/ig, "BOS").replace(/\bchoch\b/ig, "CHoCH");
+        tags.appendChild(mkEl("span", "pill", label));
+      });
+      body.appendChild(tags);
     }
 
     card.appendChild(body);

@@ -1,6 +1,7 @@
 """Tests for the market history engine and screenshot analysis persistence."""
 
 import json
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from app.market_history_engine import (
@@ -8,8 +9,67 @@ from app.market_history_engine import (
     find_candidate_situations,
     get_trading_pattern_stats,
     save_screenshot_analysis,
+    score_tag_overlap,
+    similarity_percent,
 )
 from app.models import ScreenshotAnalysis, Trade
+
+
+@pytest.mark.parametrize("query,candidate,expected", [
+    (["trend:bullish", "structure:bos_up", "setup:breakout_retest"],
+     ["trend:bullish", "structure:bos_up", "setup:breakout_retest", "risk:high"], 83),
+    (["trend:bullish", "structure:bos_up", "setup:breakout_retest"],
+     ["trend:bullish", "setup:breakout_retest"], 60),
+    (["trend:bullish", "setup:breakout_retest", "risk:high"],
+     ["trend:bearish", "setup:breakout_retest", "risk:high"], 0),
+    ([], ["trend:bullish"], 0),
+    (["other"], ["other"], 0),
+    (["bos", "retest", "retest"], ["structure:bos_up"], 50),
+])
+def test_similarity_percent(query, candidate, expected):
+    assert similarity_percent(query, candidate) == expected
+
+
+@pytest.mark.parametrize("query_direction,candidate_direction,expected", [
+    ("BUY", "BUY", 100), ("BUY", "SELL", 40), ("SELL", "BUY", 40),
+    ("BUY", "UP", 100), ("BUY", "DOWN", 40), ("SELL", "DOWN", 100),
+    (None, "SELL", 100), ("BUY", None, 100),
+])
+def test_similarity_direction_penalty(query_direction, candidate_direction, expected):
+    tags = ["trend:bullish", "setup:breakout_retest"]
+    assert similarity_percent(tags, tags, query_direction, candidate_direction) == expected
+
+
+def test_weighted_prefilter_reads_legacy_tags(db_session):
+    recent = datetime.now(timezone.utc)
+    setup = ScreenshotAnalysis(
+        asset="XAUUSD", image_path="setup.jpg", raw_analysis_json="{}",
+        pattern_tags=json.dumps(["retest"]), created_at=recent - timedelta(days=1),
+    )
+    trend = ScreenshotAnalysis(
+        asset="XAUUSD", image_path="trend.jpg", raw_analysis_json="{}",
+        pattern_tags=json.dumps(["trend:bullish", "trend:impulse"]), created_at=recent,
+    )
+    db_session.add_all([setup, trend])
+    db_session.commit()
+    candidates = find_candidate_situations(
+        db_session, ["setup:breakout_retest", "trend:bullish", "trend:impulse"],
+    )
+    assert [c.id for c in candidates] == [trend.id]
+    assert build_candidate_payload([setup])[0]["tags"] == ["setup:breakout_retest"]
+    db_session.refresh(setup)
+    assert json.loads(setup.pattern_tags) == ["retest"]  # No database rewrite.
+
+
+@pytest.mark.parametrize("core", ["trend:bullish", "structure:bos_up"])
+def test_overlap_requires_core_match_when_query_has_core(core):
+    secondary = ["setup:breakout_retest", "risk:high", "zone:premium"]
+    assert score_tag_overlap([core, *secondary], ["trend:bearish", "structure:bos_down", *secondary]) == (0, [])
+
+
+def test_overlap_secondary_only_query_and_legacy_core():
+    assert score_tag_overlap(["setup:breakout_retest", "risk:high"], ["retest", "risk:high"])[0] == 3
+    assert score_tag_overlap(["structure:bos_up", "setup:breakout_retest"], ["bos", "retest"])[0] == 4
 
 
 def test_find_candidate_situations_sorts_by_intersection(db_session):

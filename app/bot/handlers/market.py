@@ -22,6 +22,7 @@ from app.ai_analyzer import (
 from app.market_history_engine import (
     build_candidate_payload, find_candidate_situations,
     get_trading_pattern_stats,
+    cached_screenshot_analysis,
 )
 from app.market_overview import (
     build_market_overview, format_market_overview, generate_overview_chart,
@@ -124,8 +125,11 @@ async def handle_market_history_query(
     status_msg = await update.message.reply_text("⏳ Ищу похожие ситуации в истории...")
     try:
         screenshot_analysis = None
+        cached = None
         if image_bytes is not None:
-            screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+            with db_session() as db:
+                cached = cached_screenshot_analysis(db, image_bytes)
+            screenshot_analysis = cached[0] if cached else await run_blocking(analyze_chart_screenshot, image_bytes)
             if screenshot_analysis is None:
                 try:
                     await status_msg.edit_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")
@@ -140,7 +144,7 @@ async def handle_market_history_query(
         if text is not None:
             signature_input["user_text"] = text
 
-        signature = await run_blocking(extract_pattern_signature, signature_input)
+        signature = cached[1] if cached and cached[1] and not text else await run_blocking(extract_pattern_signature, signature_input)
         if signature is None or not signature.get("tags") or not signature.get("summary"):
             try:
                 await status_msg.edit_text("⚠️ Не удалось проанализировать ситуацию, попробуйте позже.")

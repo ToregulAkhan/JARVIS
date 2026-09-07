@@ -184,6 +184,34 @@ def test_trade_stats_shape(monkeypatch, client):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("ai_available", [True, False])
+def test_news_period_data_quality(monkeypatch, client, ai_available):
+    import json
+    from app import ai_analyzer
+    from app.api import service as api_service
+
+    ai_report = {
+        "main_reasons": ["Reason 1", "Reason 2", "Reason 3"],
+        "positive_factors": [], "negative_factors": [],
+        "general_analysis": "Analysis", "sentiment": "NEUTRAL",
+    }
+    monkeypatch.setattr(
+        ai_analyzer, "_call_completion",
+        lambda *args, **kwargs: json.dumps(ai_report) if ai_available else None,
+    )
+    report = ai_analyzer.synthesize_news_period_report([{"title": "Gold news"}])
+
+    async def fake_news(db, asset, hours):
+        return {"empty": False, "report": report, "selected_count": 1}
+
+    monkeypatch.setattr(api_service, "get_news_period_service", fake_news)
+    response = client.get("/api/news/period?hours=24")
+    assert response.status_code == 200
+    assert response.json()["report"]["data_quality"] == {
+        "full_article": 0, "rss_summary": 0, "headline_only": 1,
+    }
+
+
 def test_news_period_shape(monkeypatch, client):
     async def fake_news(db, asset, hours):
         # `report` must match ai_schemas.PeriodReport (extra="forbid").
@@ -555,7 +583,7 @@ def test_asset_report_cache_not_poisoned_by_error(monkeypatch):
 
 
 def test_calendar_today_shape(monkeypatch, client):
-    async def fake_calendar(min_importance):
+    async def fake_calendar(db, min_importance):
         assert min_importance == "high"
         return {
             "tz_label": "GMT+5",

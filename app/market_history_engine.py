@@ -1,18 +1,110 @@
 """Market history CRUD helpers and pre-filtering for similarity search."""
 
 import json
+import hashlib
+from pathlib import Path
 import logging
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
 from app.models import Outcome, ScreenshotAnalysis, Trade
+from app.ai_analyzer import _normalize_pattern_tags
+
+_TAG_CATEGORY_WEIGHT = {
+    "trend": 1, "structure": 2, "liquidity": 2, "ob": 2,
+    "fvg": 1, "setup": 2, "zone": 1, "risk": 1,
+}
+
+
+def score_tag_overlap(query_tags: list[str], candidate_tags: list[str]) -> tuple[int, list[str]]:
+    """Weighted overlap of canonical tags; unknown tags are not evidence."""
+    query_set = set(_normalize_pattern_tags(query_tags)) - {"other"}
+    candidate_set = set(_normalize_pattern_tags(candidate_tags)) - {"other"}
+    matched = query_set & candidate_set
+    query_categories = {tag.split(":", 1)[0] for tag in query_set}
+    if query_categories & {"trend", "structure"}:
+        has_core_match = any(
+            tag.split(":", 1)[0] in ("trend", "structure") for tag in matched
+        )
+        if not has_core_match:
+            return 0, []
+    score = sum(_TAG_CATEGORY_WEIGHT.get(tag.split(":", 1)[0], 1) for tag in matched)
+    return score, sorted(matched)
+
+def similarity_percent(
+    query_tags: list[str], candidate_tags: list[str],
+    query_direction: str | None = None,
+    candidate_direction: str | None = None,
+) -> int:
+    """Weighted Jaccard of canonical tags, with a penalty for opposing directions."""
+    score, _ = score_tag_overlap(query_tags, candidate_tags)
+    if score == 0 or not query_tags or score_tag_overlap(candidate_tags, query_tags)[0] == 0:
+        return 0
+    # The symmetric union uses canonical, deduplicated tags, including legacy aliases.
+    normalized_query = (set(_normalize_pattern_tags(query_tags)) | set(_normalize_pattern_tags(candidate_tags))) - {"other"}
+    max_possible = sum(
+        _TAG_CATEGORY_WEIGHT.get(tag.split(":", 1)[0], 1) for tag in normalized_query
+    )
+    if max_possible == 0:
+        return 0
+    pct = score / max_possible * 100
+    # Checked signals use UP/DOWN, while journal trades use BUY/SELL.
+    directions = {"BUY": "BUY", "UP": "BUY", "SELL": "SELL", "DOWN": "SELL"}
+    query_direction = directions.get(str(query_direction or "").strip().upper())
+    candidate_direction = directions.get(str(candidate_direction or "").strip().upper())
+    if query_direction and candidate_direction and query_direction != candidate_direction:
+        pct *= 0.4
+    return min(round(pct), 100)
+
 
 logger = logging.getLogger(__name__)
 
 # Minimum number of completed situations (closed trades + checked signals)
 # required before "Similar situations" search makes sense.
 MIN_SIMILAR_SITUATIONS = 5
+
+
+def compute_image_hash(image_bytes: bytes) -> str:
+    return hashlib.sha256(image_bytes).hexdigest()
+
+
+def cached_screenshot_analysis(db: Session, image_bytes: bytes):
+    """Read a reusable analysis and signature, hashing accessible legacy files lazily."""
+    from app.file_storage import normalize_stored_path
+    from app.config import settings
+    digest = compute_image_hash(image_bytes)
+    records = db.query(ScreenshotAnalysis).filter(ScreenshotAnalysis.image_hash == digest).order_by(ScreenshotAnalysis.id).all()
+    if not records:
+        project = Path(__file__).resolve().parent.parent
+        root = Path(settings.SCREENSHOTS_DIR)
+        root = (root if root.is_absolute() else project / root).resolve()
+        for row in db.query(ScreenshotAnalysis).filter(ScreenshotAnalysis.image_hash.is_(None)).all():
+            path = normalize_stored_path(row.image_path)
+            path = (path if path.is_absolute() else project / path).resolve()
+            if root not in path.parents:
+                continue
+            try:
+                row.image_hash = compute_image_hash(path.read_bytes())
+            except OSError:
+                continue
+            if row.image_hash == digest:
+                records.append(row)
+        db.flush()
+    for row in records:
+        try:
+            raw = json.loads(row.raw_analysis_json)
+            tags = json.loads(row.pattern_tags or "[]")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(raw, dict) or not raw:
+            continue
+        signature = None
+        if isinstance(tags, list) and row.pattern_summary:
+            signature = {"tags": _normalize_pattern_tags(tags), "summary": row.pattern_summary,
+                         "direction": row.pattern_direction}
+        return raw, signature, row
+    return None
 
 
 def save_screenshot_analysis(
@@ -24,11 +116,15 @@ def save_screenshot_analysis(
     trade_id: Optional[int] = None,
     pattern_tags: Optional[list[str]] = None,
     pattern_summary: Optional[str] = None,
+    image_hash: Optional[str] = None,
+    pattern_direction: Optional[str] = None,
 ) -> ScreenshotAnalysis:
     """Create a ScreenshotAnalysis record from OCR/AI analysis data."""
     screenshot = ScreenshotAnalysis(
         asset=asset,
         image_path=image_path,
+        image_hash=image_hash,
+        pattern_direction=pattern_direction,
         raw_analysis_json=json.dumps(raw_analysis, ensure_ascii=False),
         pattern_tags=json.dumps(pattern_tags, ensure_ascii=False) if pattern_tags is not None else None,
         pattern_summary=pattern_summary,
@@ -70,7 +166,7 @@ def find_candidate_situations(
         if not isinstance(tags, list):
             continue
         normalized_tags = {t for t in tags if isinstance(t, str)}
-        score = len(query_tag_set & normalized_tags)
+        score, _ = score_tag_overlap(list(query_tag_set), list(normalized_tags))
         if score > 0:
             scored.append((score, candidate))
 
@@ -100,7 +196,7 @@ def build_candidate_payload(candidates: list[ScreenshotAnalysis]) -> list[dict]:
             {
                 "id": candidate.id,
                 "summary": candidate.pattern_summary or "",
-                "tags": tags,
+                "tags": _normalize_pattern_tags(tags),
                 "trade_context": trade_context,
             }
         )
@@ -117,7 +213,7 @@ def get_trading_pattern_stats(db: Session, tags: list[str]) -> dict:
             "win_rate_pct": None,
         }
 
-    query_tag_set = set(tags)
+    query_tag_set = set(_normalize_pattern_tags(tags)) - {"other"}
     candidates = db.query(ScreenshotAnalysis).filter(ScreenshotAnalysis.trade_id.isnot(None)).all()
 
     trades = []
@@ -131,7 +227,7 @@ def get_trading_pattern_stats(db: Session, tags: list[str]) -> dict:
             continue
         if not isinstance(candidate_tags, list):
             continue
-        normalized_tags = {t for t in candidate_tags if isinstance(t, str)}
+        normalized_tags = set(_normalize_pattern_tags(candidate_tags)) - {"other"}
         if query_tag_set & normalized_tags:
             if candidate.trade_id and candidate.trade_id not in seen_trade_ids and candidate.trade:
                 trades.append(candidate.trade)
@@ -219,6 +315,7 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
                 tags = json.loads(trade.screenshot_analysis.pattern_tags)
             except json.JSONDecodeError:
                 tags = []
+        tags = _normalize_pattern_tags(tags) if tags else []
         summary = (trade.reason or trade.notes or "").strip()
         if not summary and trade.screenshot_analysis is not None:
             # У сделки нет своего reason/notes, но есть привязанный AI-анализ
@@ -289,9 +386,9 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
     # попадали в кандидатов, даже если они новее. Теперь сортируем
     # объединённый пул по дате и берём самые свежие `limit` штук, независимо
     # от типа (trade/signal).
-    for c in candidates:
-        c["_sort_date"] = c["trade_context"].get("date")
     combined = candidates + signal_candidates
+    for c in combined:
+        c["_sort_date"] = c["trade_context"].get("date")
     combined.sort(key=lambda c: c.get("_sort_date") or "", reverse=True)
     for c in combined:
         c.pop("_sort_date", None)
@@ -329,7 +426,7 @@ def get_overall_pattern_stats_summary(db: Session, top_n: int = 5) -> list[dict]
         except json.JSONDecodeError:
             continue
         if isinstance(tags, list):
-            tag_counter.update(t for t in tags if isinstance(t, str))
+            tag_counter.update(set(_normalize_pattern_tags(tags)) - {"other"})
 
     top_tags = [tag for tag, _ in tag_counter.most_common(top_n)]
     summary: list[dict] = []

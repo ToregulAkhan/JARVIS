@@ -661,7 +661,8 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     except Exception as exc:
         logger.warning("Technical summary unavailable for period report: %s", exc)
 
-    report = synthesize_news_period_report(
+    report = await run_blocking(
+        synthesize_news_period_report,
         selected, asset="XAUUSD", calendar_events=calendar_events, technical=technical,
     )
     return {

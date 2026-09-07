@@ -28,6 +28,7 @@ from app.async_helpers import (
     run_blocking,
 )
 from app.ai_analyzer import (
+    _normalize_pattern_tags,
     analyze_chart_screenshot,
     extract_pattern_signature,
     rank_similar_market_situations,
@@ -56,6 +57,10 @@ from app.market_history_engine import (
     count_completed_situations,
     insufficient_history_message,
     merge_ranked_candidates,
+    score_tag_overlap,
+    similarity_percent,
+    cached_screenshot_analysis,
+    compute_image_hash,
     save_screenshot_analysis,
 )
 from app.market_analysis import build_market_analysis
@@ -348,7 +353,7 @@ def _latest_analysis_signature(db: Session, ticker: str) -> dict | None:
     summary = (latest.pattern_summary or "").strip()
     if not summary and not tags:
         return None
-    return {"tags": tags, "summary": summary}
+    return {"tags": _normalize_pattern_tags(tags), "summary": summary}
 
 
 def _similar_situation_dict(item: dict, screenshot_path: str | None, raw_analysis: dict | None = None) -> dict:
@@ -370,6 +375,9 @@ def _similar_situation_dict(item: dict, screenshot_path: str | None, raw_analysi
         "notes": ctx.get("notes"),
         "summary": item.get("summary"),
         "similarity_reason": item.get("similarity_reason", ""),
+        "matched_tags": item.get("matched_tags", []),
+        "similarity_pct": item.get("similarity_pct", 0),
+        "mismatched_tags": item.get("mismatched_tags", []),
         "has_screenshot": screenshot_path is not None,
         "screenshot_id": item.get("screenshot_id"),
         "raw_analysis": raw_analysis or {},
@@ -401,7 +409,8 @@ async def get_similar_situations_service(
 
     desc = (description or "").strip()
     if image_bytes is not None:
-        screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+        cached = cached_screenshot_analysis(db, image_bytes)
+        screenshot_analysis = cached[0] if cached else await run_blocking(analyze_chart_screenshot, image_bytes)
         if screenshot_analysis is None:
             return {
                 "status": "ai_error",
@@ -413,7 +422,25 @@ async def get_similar_situations_service(
         signature_input: dict = {"screenshot_analysis": screenshot_analysis}
         if desc:
             signature_input["user_text"] = desc
-        signature = await run_blocking(extract_pattern_signature, signature_input)
+        signature = cached[1] if cached and not desc else await run_blocking(extract_pattern_signature, signature_input)
+        if cached and not desc:
+            row = cached[2]
+            trade = row.trade
+            item = {
+                "summary": row.pattern_summary,
+                "similarity_reason": "Идентичный скриншот: совпадение SHA-256.",
+                "similarity_pct": 100,
+                "matched_tags": signature.get("tags", []) if signature else [],
+                "screenshot_id": row.id,
+                "trade_context": {
+                    "date": row.created_at.strftime("%Y-%m-%d") if row.created_at else None,
+                    "direction": trade.direction if trade else row.pattern_direction,
+                    "result_pct": trade.result_pct if trade else None,
+                    "is_profit": trade.is_profit if trade else None,
+                },
+            }
+            return {"status": "ok", "count": 1, "min_required": MIN_SIMILAR_SITUATIONS,
+                    "situations": [_similar_situation_dict(item, row.image_path, cached[0])]}
     elif desc:
         signature = await run_blocking(
             extract_pattern_signature, {"user_text": desc}
@@ -457,6 +484,7 @@ async def get_similar_situations_service(
             ),
         }
 
+    signature["tags"] = _normalize_pattern_tags(signature.get("tags", []))
     candidates = build_history_candidates(db, limit=20)
     ranked = await run_blocking(
         rank_similar_market_situations,
@@ -478,7 +506,7 @@ async def get_similar_situations_service(
             scored = []
             for c in candidates:
                 c_tags = set(c.get("tags", []) or [])
-                overlap = len(query_tags & c_tags)
+                overlap, matched = score_tag_overlap(list(query_tags), list(c_tags))
                 if overlap > 0:
                     scored.append((overlap, c))
         else:
@@ -502,13 +530,24 @@ async def get_similar_situations_service(
             {
                 **c,
                 "similarity_reason": (
-                    f"Похоже по паттерну: {', '.join(query_tags & set(c.get('tags', [])))}"
+                    f"Похоже по паттерну: {', '.join(score_tag_overlap(list(query_tags), c.get('tags', []))[1])}"
                 ),
             }
-            for _, c in scored
+            for _, c in scored[:5]
         ]
     else:
         merged = merge_ranked_candidates(ranked, candidates)
+
+    for candidate in merged:
+        _, matched = score_tag_overlap(signature["tags"], candidate.get("tags", []))
+        candidate["matched_tags"] = matched
+        candidate["similarity_pct"] = similarity_percent(
+            signature["tags"], candidate.get("tags", []),
+            signature.get("direction"), (candidate.get("trade_context") or {}).get("direction"),
+        )
+        candidate["mismatched_tags"] = sorted(
+            set(signature["tags"]) - {"other"} - set(matched)
+        )
 
     # Для trade-ситуаций (id > 0) достаём сохранённый скриншот, если он есть.
     trade_ids = [m["id"] for m in merged if m.get("kind") == "trade"]
@@ -810,7 +849,10 @@ async def analyze_screenshot_service(
     save_screenshot_file + save_screenshot_analysis (память для Market History).
     Никакой новой бизнес-логики: только те же функции движка.
     """
-    data = await run_blocking(analyze_chart_screenshot, image_bytes, mime_type)
+    cached = cached_screenshot_analysis(db, image_bytes)
+    data = cached[0] if cached else await run_blocking(analyze_chart_screenshot, image_bytes, mime_type)
+    if cached and cached[1]:
+        return {"status": "ok", "analysis": data}
     if data is None:
         return {
             "status": "ai_error",
@@ -820,7 +862,7 @@ async def analyze_screenshot_service(
             ),
         }
 
-    signature = await run_blocking(
+    signature = cached[1] if cached and cached[1] else await run_blocking(
         extract_pattern_signature, {"screenshot_analysis": data}
     )
     pattern_tags = signature["tags"] if signature else None
@@ -832,6 +874,8 @@ async def analyze_screenshot_service(
             db,
             image_path=image_path,
             raw_analysis=data,
+            image_hash=compute_image_hash(image_bytes),
+            pattern_direction=signature.get("direction") if signature else None,
             source="analyze_screenshot",
             pattern_tags=pattern_tags,
             pattern_summary=pattern_summary,
@@ -957,7 +1001,10 @@ async def attach_trade_screenshot_service(
     if trade is None:
         raise ValueError("Сделка не найдена")
 
-    data = await run_blocking(analyze_chart_screenshot, image_bytes, mime_type)
+    cached = cached_screenshot_analysis(db, image_bytes)
+    if cached and cached[1] and cached[2].trade_id == trade_id:
+        return {"status": "ok", "trade_id": trade_id, "screenshot_id": cached[2].id}
+    data = cached[0] if cached else await run_blocking(analyze_chart_screenshot, image_bytes, mime_type)
     if data is None:
         return {
             "status": "ai_error",
@@ -967,7 +1014,7 @@ async def attach_trade_screenshot_service(
             ),
         }
 
-    signature = await run_blocking(
+    signature = cached[1] if cached and cached[1] else await run_blocking(
         extract_pattern_signature, {"screenshot_analysis": data}
     )
     pattern_tags = signature["tags"] if signature else None
@@ -978,6 +1025,8 @@ async def attach_trade_screenshot_service(
         db,
         image_path=image_path,
         raw_analysis=data,
+        image_hash=compute_image_hash(image_bytes),
+        pattern_direction=signature.get("direction") if signature else None,
         asset=trade.asset,
         source="trade_journal",
         trade_id=trade_id,

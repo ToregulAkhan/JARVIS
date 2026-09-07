@@ -169,6 +169,7 @@ def _call_completion(
     max_tokens: int | None = None,
     task: ModelTask = ModelTask.TEXT,
     disable_thinking: bool = False,
+    temperature: float = 0.2,
 ) -> str | None:
     """Single point of contact with the OpenRouter completion endpoint."""
     if not settings.OPENROUTER_API_KEY:
@@ -190,7 +191,7 @@ def _call_completion(
             try:
                 kwargs: dict[str, Any] = {
                     "model": model_name,
-                    "temperature": 0.2,
+                    "temperature": temperature,
                     "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_content},
@@ -1103,6 +1104,7 @@ Analyze it visually and return ONLY a single JSON object, no markdown, no commen
 Rules:
 - Every value must be a short, concrete string written in fluent Russian (2-3 sentences max, or "не определено" if not visible on the chart).
 - Base every field strictly on what is visible in the screenshot (candles, levels, drawn lines) — never invent price levels you cannot see.
+- Every value must reference concrete visible price levels/zones whenever visible, not vague descriptions. This includes market_structure, liquidity, order_blocks and fair_value_gaps. If prices are unreadable, say so and describe relative visible structure without inventing numbers.
 - stop_loss and take_profit should reference actual visible price levels/zones when possible, otherwise describe them relative to visible structure.
 - risk should be a short qualitative read (e.g. low/medium/high and why), not financial advice disclaimers.
 - Return valid JSON only — nothing before or after it."""
@@ -1123,7 +1125,7 @@ def _call_vision_completion(image_b64: str, mime_type: str, *, label: str) -> st
             try:
                 response = client.chat.completions.create(
                     model=model_name,
-                    temperature=0.2,
+                    temperature=0.0,
                     messages=[
                         {"role": "system", "content": _SCREENSHOT_SYSTEM_PROMPT},
                         {
@@ -1159,26 +1161,34 @@ def _call_vision_completion(image_b64: str, mime_type: str, *, label: str) -> st
 
 
 PATTERN_TAGS = [
-    "impulse_move",
-    "accumulation",
-    "distribution",
-    "liquidity_sweep",
-    "bos",
-    "choch",
-    "false_breakout",
-    "retest",
-    "deep_correction",
-    "trend_reversal",
-    "trend_continuation",
-    "premium_zone",
-    "discount_zone",
-    "range_bound",
-    "breakout_continuation",
-    "slow_recovery",
-    "sharp_drop",
-    "order_block_reaction",
-    "fvg_fill",
+    "trend:bullish", "trend:bearish", "trend:ranging", "trend:channel", "trend:impulse",
+    "structure:bos_up", "structure:bos_down", "structure:choch_up", "structure:choch_down",
+    "structure:hh_hl", "structure:lh_ll",
+    "liquidity:sell_side_swept", "liquidity:buy_side_swept",
+    "liquidity:sell_side_resting", "liquidity:buy_side_resting",
+    "liquidity:equal_highs", "liquidity:equal_lows",
+    "ob:bullish_fresh", "ob:bearish_fresh", "ob:bullish_mitigated", "ob:bearish_mitigated",
+    "fvg:bullish_unfilled", "fvg:bearish_unfilled", "fvg:filled",
+    "setup:breakout_retest", "setup:false_breakout", "setup:trend_continuation",
+    "setup:trend_reversal", "setup:deep_correction", "setup:accumulation",
+    "setup:distribution", "setup:sharp_drop", "setup:slow_recovery",
+    "zone:premium", "zone:discount", "zone:equilibrium",
+    "risk:low", "risk:medium", "risk:high",
 ]
+
+# Directionless legacy tags use fixed compatibility aliases, not newly observed direction.
+LEGACY_TAG_MAP = {
+    "impulse_move": "trend:impulse", "bos": "structure:bos_up",
+    "choch": "structure:choch_up", "retest": "setup:breakout_retest",
+    "accumulation": "setup:accumulation", "distribution": "setup:distribution",
+    "false_breakout": "setup:false_breakout", "deep_correction": "setup:deep_correction",
+    "trend_reversal": "setup:trend_reversal", "trend_continuation": "setup:trend_continuation",
+    "premium_zone": "zone:premium", "discount_zone": "zone:discount",
+    "range_bound": "trend:ranging", "breakout_continuation": "setup:trend_continuation",
+    "slow_recovery": "setup:slow_recovery", "sharp_drop": "setup:sharp_drop",
+    "order_block_reaction": "ob:bullish_mitigated", "fvg_fill": "fvg:filled",
+    "liquidity_sweep": "liquidity:sell_side_swept",
+}
 
 
 def _normalize_pattern_tags(raw_tags: list) -> list[str]:
@@ -1187,8 +1197,11 @@ def _normalize_pattern_tags(raw_tags: list) -> list[str]:
 
     normalized: list[str] = []
     for tag in raw_tags:
+        if isinstance(tag, str):
+            tag = LEGACY_TAG_MAP.get(tag, tag)
         if isinstance(tag, str) and tag in PATTERN_TAGS:
-            normalized.append(tag)
+            if tag not in normalized:
+                normalized.append(tag)
         elif isinstance(tag, str) and tag != "other":
             logger.warning(f"Dropped unknown market history tag: {tag}")
 
@@ -1212,14 +1225,26 @@ def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
 
     system_prompt = (
         "You are an AI that extracts the underlying market logic from a chart analysis and/or a trader's text. "
-        "Focus on the price movement logic and market structure, not on visual chart decorations or exact price levels. "
+        "Focus on price movement logic and market structure, not visual chart decorations. "
+        "The summary MUST preserve any concrete price levels/zones mentioned in the input "
+        "(they matter for later comparison), while tags themselves must never contain numbers. "
+        "Pick 4-8 tags, but ONLY for categories where the input gives clear, unambiguous evidence. "
+        "It is normal and expected to return tags from just 1-2 categories "
+        "(e.g. only trend + structure) if that's all the input clearly supports. "
+        "NEVER fabricate a tag just to cover a category — a missing category is better "
+        "than a guessed one. When in doubt about a specific tag, omit it rather than guess. "
         "Use ONLY the following tags, and never invent additional tags. If none of them fit, return [\"other\"].\n\n"
         f"Allowed tags: {', '.join(PATTERN_TAGS)}\n\n"
         "Return only valid JSON with exactly these fields:\n"
         "{\n"
         "  \"tags\": [ ... ],\n"
-        "  \"summary\": \"...\"\n"
+        "  \"summary\": \"...\",\n"
+        "  \"direction\": \"BUY\" | \"SELL\" | null\n"
         " }\n"
+        "Determine direction from the intended trade logic in the source text/chart analysis: "
+        "an upward reversal or long entry means BUY, a downward reversal or short entry means SELL. "
+        "Do not confuse the preceding trend with the intended trade direction. "
+        "Return null when the direction is absent, ambiguous, or conflicting. Never infer it from tags alone. "
         "The summary must be written in fluent Russian. No extra fields, no markdown, no explanation."
     )
     user_content = json.dumps(payload, ensure_ascii=False)
@@ -1227,6 +1252,7 @@ def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
         system_prompt,
         user_content,
         label="market_history pattern signature",
+        temperature=0.0,
         max_tokens=500,
         disable_thinking=True,
     )
@@ -1254,7 +1280,7 @@ def extract_pattern_signature(analysis_or_text: dict | str) -> dict | None:
         return None
 
     validated_tags = _normalize_pattern_tags(tags) if isinstance(tags, list) else ["other"]
-    result = {"tags": validated_tags, "summary": summary.strip()}
+    result = {"tags": validated_tags, "summary": summary.strip(), "direction": raw_data.get("direction")}
 
     try:
         validated = PatternSignature.model_validate(result)
@@ -1279,6 +1305,9 @@ def rank_similar_market_situations(
         "You are a trader's memory assistant. You are given the current market situation "
         "and a list of past candidate situations. Your task is to rank the truly similar "
         "market movements by logic, not by wording or surface similarity. "
+        "Tags are a rough hint, not ground truth — always judge similarity primarily from "
+        "query_summary and candidate summary text, not from tag overlap alone. Two situations "
+        "sharing a risk/zone tag but differing in trend or structure are NOT similar. "
         "Return at most 5 candidates, sorted from most to least similar. If none are genuinely similar, return an empty list. "
         "Do not invent similarity. Only choose candidates that are really relevant. "
         "Return strictly JSON: an array of objects with fields {\n"

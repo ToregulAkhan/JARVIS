@@ -555,8 +555,15 @@ def _format_similar_situations_result(results: list[dict]) -> str:
         lines.append(f"📅 {date}  {html.escape(direction)}")
         lines.append(f"📝 {html.escape(_truncate(summary, limit=120))}")
         lines.append(f"📊 Итог: {_similarity_outcome_label(ctx)}")
+        pct = item.get("similarity_pct", 0)
+        if pct > 0:
+            lines.append(f"🎯 Схожесть: {pct}%")
         if reason:
             lines.append(f"💡 Похоже: {html.escape(_truncate(reason, limit=120))}")
+        matched_tags = item.get("matched_tags") or []
+        if matched_tags:
+            readable = ", ".join(t.split(":", 1)[-1] for t in matched_tags[:5])
+            lines.append(f"🔖 Совпало: {html.escape(readable)}")
         notes = ctx.get("notes")
         if notes:
             lines.append(f"📌 Заметка: {html.escape(_truncate(notes, limit=120))}")

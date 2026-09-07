@@ -41,9 +41,9 @@ def _make_response(json_data, status_code=200):
 
 
 def _today_ny() -> str:
-    """Return today's date in America/New_York (UTC-4) as YYYY-MM-DDT00:00:00-04:00."""
-    ny_tz = timezone(timedelta(hours=-4))
-    today = datetime.now(ny_tz).strftime("%Y-%m-%d")
+    """Date for daytime NY feed samples that must land on today in GMT+5."""
+    target_tz = timezone(timedelta(hours=5))
+    today = datetime.now(target_tz).strftime("%Y-%m-%d")
     return today
 
 

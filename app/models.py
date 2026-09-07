@@ -179,6 +179,8 @@ class ScreenshotAnalysis(Base):
     id = Column(Integer, primary_key=True, index=True)
     asset = Column(String(50), index=True, nullable=True)
     image_path = Column(String(500), nullable=False)
+    image_hash = Column(String(64), index=True, nullable=True)
+    pattern_direction = Column(String(4), nullable=True)
     raw_analysis_json = Column(Text, nullable=False)
     pattern_tags = Column(Text, nullable=True)
     pattern_summary = Column(Text, nullable=True)
@@ -238,6 +240,12 @@ def init_db():
 
     with engine.begin() as conn:
         inspector = inspect(conn)
+        screenshot_columns = {c["name"] for c in inspector.get_columns("screenshot_analyses")}
+        if "image_hash" not in screenshot_columns:
+            conn.execute(text("ALTER TABLE screenshot_analyses ADD COLUMN image_hash VARCHAR(64)"))
+        if "pattern_direction" not in screenshot_columns:
+            conn.execute(text("ALTER TABLE screenshot_analyses ADD COLUMN pattern_direction VARCHAR(4)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_screenshot_analyses_image_hash ON screenshot_analyses (image_hash)"))
         news_columns = {c["name"] for c in inspector.get_columns("news")}
         if "normalized_title_hash" not in news_columns:
             conn.execute(

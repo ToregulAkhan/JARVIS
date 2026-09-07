@@ -16,6 +16,7 @@ from app.ai_analyzer import (
 )
 from app.async_helpers import run_blocking
 from app.market_history_engine import (
+    cached_screenshot_analysis,
     build_candidate_payload, find_candidate_situations,
     get_overall_pattern_stats_summary,
 )
@@ -238,7 +239,9 @@ async def handle_ai_chat_screenshot(
     status_msg = await update.message.reply_text("⏳ Анализирую график и ищу похожие ситуации...")
     try:
         # Analyze the screenshot
-        screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+        with db_session() as db:
+            cached = cached_screenshot_analysis(db, image_bytes)
+        screenshot_analysis = cached[0] if cached else await run_blocking(analyze_chart_screenshot, image_bytes)
         if screenshot_analysis is None:
             try:
                 await status_msg.edit_text("⚠️ Не удалось проанализировать скриншот, попробуйте позже.")
@@ -252,7 +255,7 @@ async def handle_ai_chat_screenshot(
         if caption:
             signature_input["user_text"] = caption
 
-        signature = await run_blocking(extract_pattern_signature, signature_input)
+        signature = cached[1] if cached and cached[1] and not caption else await run_blocking(extract_pattern_signature, signature_input)
         if not signature or not signature.get("tags") or not signature.get("summary"):
             try:
                 await status_msg.edit_text("⚠️ Не удалось определить паттерн на графике, попробуйте позже.")

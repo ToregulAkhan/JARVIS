@@ -99,6 +99,7 @@ class PatternSignature(BaseModel):
 
     tags: list[str]
     summary: str
+    direction: Literal["BUY", "SELL"] | None = None
 
 
 # ---------------------------------------------------------------------------

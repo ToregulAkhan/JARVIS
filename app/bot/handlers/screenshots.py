@@ -14,6 +14,8 @@ from app.ai_analyzer import analyze_chart_screenshot, extract_pattern_signature
 from app.file_storage import save_screenshot_file
 from app.market_history_engine import (
     save_screenshot_analysis,
+    cached_screenshot_analysis,
+    compute_image_hash,
 )
 from app.models import ScreenshotAnalysis, db_session
 from app.bot.utils import _safe_delete_message
@@ -55,7 +57,9 @@ async def handle_screenshot_message(
         photo_file = await photo.get_file()
         image_bytes = bytes(await photo_file.download_as_bytearray())
 
-        data = await run_blocking(analyze_chart_screenshot, image_bytes)
+        with db_session() as db:
+            cached = cached_screenshot_analysis(db, image_bytes)
+        data = cached[0] if cached else await run_blocking(analyze_chart_screenshot, image_bytes)
 
         if data is None:
             try:
@@ -65,7 +69,7 @@ async def handle_screenshot_message(
                 await update.message.reply_text("⚠️ Не удалось проанализировать скриншот, попробуйте позже.")
             return
 
-        signature = await run_blocking(extract_pattern_signature, {"screenshot_analysis": data})
+        signature = cached[1] if cached and cached[1] else await run_blocking(extract_pattern_signature, {"screenshot_analysis": data})
         pattern_tags = signature["tags"] if signature else None
         pattern_summary = signature["summary"] if signature else None
 
@@ -77,6 +81,7 @@ async def handle_screenshot_message(
                 data,
                 pattern_tags=pattern_tags,
                 pattern_summary=pattern_summary,
+                pattern_direction=signature.get("direction") if signature else None,
             )
 
         text = _format_screenshot_analysis(data)
@@ -154,7 +159,9 @@ async def _handle_log_trade_photo(update: Update, context: ContextTypes.DEFAULT_
     trade_data = context.user_data.get("log_trade_data", {})
     status_msg = await update.message.reply_text("⏳ Анализирую скриншот для сделки...")
     try:
-        analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
+        with db_session() as db:
+            cached = cached_screenshot_analysis(db, image_bytes)
+        analysis = cached[0] if cached else await run_blocking(analyze_chart_screenshot, image_bytes)
         if analysis is None:
             try:
                 await status_msg.edit_text("⚠️ Не удалось проанализировать скриншот, пожалуйста, попробуйте снова или нажмите Skip.")
@@ -164,13 +171,15 @@ async def _handle_log_trade_photo(update: Update, context: ContextTypes.DEFAULT_
             return
 
         with db_session() as db:
-            signature = await run_blocking(extract_pattern_signature, {"screenshot_analysis": analysis})
+            signature = cached[1] if cached and cached[1] else await run_blocking(extract_pattern_signature, {"screenshot_analysis": analysis})
             pattern_tags = signature["tags"] if signature else None
             pattern_summary = signature["summary"] if signature else None
             screenshot = save_screenshot_analysis(
                 db,
                 image_path=save_screenshot_file(image_bytes, "image/jpeg"),
                 raw_analysis=analysis,
+                image_hash=compute_image_hash(image_bytes),
+                pattern_direction=signature.get("direction") if signature else None,
                 source="trade_journal",
                 pattern_tags=pattern_tags,
                 pattern_summary=pattern_summary,
@@ -205,13 +214,20 @@ async def _save_screenshot_analysis_record(
     trade_id=None,
     pattern_tags=None,
     pattern_summary=None,
+    pattern_direction=None,
 ):
+    if source == "analyze_screenshot":
+        cached = cached_screenshot_analysis(db, image_bytes)
+        if cached and cached[1]:
+            return cached[2]
     image_path = save_screenshot_file(image_bytes, mime_type)
     try:
         save_screenshot_analysis(
             db,
             image_path=image_path,
             raw_analysis=raw_analysis,
+            image_hash=compute_image_hash(image_bytes),
+            pattern_direction=pattern_direction,
             source=source,
             trade_id=trade_id,
             pattern_tags=pattern_tags,

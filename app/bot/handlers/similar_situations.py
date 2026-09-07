@@ -25,6 +25,8 @@ from app.market_history_engine import (
     count_completed_situations,
     insufficient_history_message,
     merge_ranked_candidates,
+    score_tag_overlap,
+    similarity_percent,
 )
 from app.models import db_session
 from app.bot.utils import _safe_delete_message
@@ -60,6 +62,17 @@ async def handle_similar_situations_query(
 
     status_msg = await update.message.reply_text("⏳ Ищу похожие ситуации в истории...")
     try:
+        if image_bytes is not None:
+            from app.api.service import get_similar_situations_service
+            with db_session() as db:
+                result = await get_similar_situations_service(db, context.user_data.get("asset", "XAUUSD"), text or "", image_bytes)
+            items = result.get("situations") or []
+            for item in items:
+                item["trade_context"] = {k: item.get(k) for k in (
+                    "date", "direction", "result_pct", "is_profit", "was_correct", "notes")}
+            output = _format_similar_situations_result(items) if items else result.get("message", "Похожих ситуаций нет.")
+            await status_msg.edit_text(output, parse_mode="HTML")
+            return
         screenshot_analysis = None
         if image_bytes is not None:
             screenshot_analysis = await run_blocking(analyze_chart_screenshot, image_bytes)
@@ -114,6 +127,12 @@ async def handle_similar_situations_query(
                 return
 
             merged = merge_ranked_candidates(ranked, candidates)
+            for item in merged:
+                _, item["matched_tags"] = score_tag_overlap(signature["tags"], item.get("tags", []))
+                item["similarity_pct"] = similarity_percent(
+                    signature["tags"], item.get("tags", []),
+                    signature.get("direction"), (item.get("trade_context") or {}).get("direction"),
+                )
             text_result = _format_similar_situations_result(merged)
             try:
                 await status_msg.edit_text(text_result, parse_mode="HTML")

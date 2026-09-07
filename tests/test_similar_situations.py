@@ -6,6 +6,8 @@ Covers the two required scenarios:
 """
 
 import json
+import asyncio
+import pytest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -19,6 +21,73 @@ from app.market_history_engine import (
     merge_ranked_candidates,
 )
 from app.models import Outcome, Signal, Trade
+from app.ai_analyzer import LEGACY_TAG_MAP, PATTERN_TAGS, _normalize_pattern_tags
+from app.market_history_engine import score_tag_overlap
+
+
+@pytest.mark.parametrize("legacy,canonical", LEGACY_TAG_MAP.items())
+def test_legacy_tags_normalize(legacy, canonical):
+    assert canonical in PATTERN_TAGS
+    assert _normalize_pattern_tags([legacy, canonical]) == [canonical]
+
+
+def test_tag_overlap_weights_and_unknowns():
+    assert score_tag_overlap(["setup:breakout_retest"], ["retest"]) == (2, ["setup:breakout_retest"])
+    assert score_tag_overlap(["trend:bullish"], ["trend:bullish"]) == (1, ["trend:bullish"])
+    assert score_tag_overlap(["other"], ["other"]) == (0, [])
+    assert score_tag_overlap(["structure:bos_up"], ["structure:bos_down"]) == (0, [])
+
+
+@pytest.mark.parametrize("ranked", [None, [], [{"id": 1, "similarity_reason": "Ретест"}]])
+@pytest.mark.parametrize("direction,expected_pct", [(None, 75), ("BUY", 75), ("SELL", 30)])
+def test_service_returns_overlap_details(monkeypatch, db_session, ranked, direction, expected_pct):
+    from app.api import service
+    from app.api.schemas import SimilarSituationsResponse
+
+    monkeypatch.setattr(service, "extract_pattern_signature", lambda _: {
+        "tags": ["setup:breakout_retest", "trend:bullish", "risk:high"], "summary": "Ретест 2450",
+        "direction": direction,
+    })
+    monkeypatch.setattr(service, "count_completed_situations", lambda _: 5)
+    monkeypatch.setattr(service, "build_history_candidates", lambda *a, **kw: [{
+        "id": 1, "kind": "signal", "summary": "Прошлый ретест", "tags": ["retest", "trend:bullish"],
+        "trade_context": {"direction": "BUY"},
+    }])
+    monkeypatch.setattr(service, "rank_similar_market_situations", lambda *a: ranked)
+    result = asyncio.run(service.get_similar_situations_service(db_session, description="Ретест 2450"))
+    situation = result["situations"][0]
+    assert situation["matched_tags"] == ["setup:breakout_retest", "trend:bullish"]
+    assert situation["mismatched_tags"] == ["risk:high"]
+    assert situation["similarity_pct"] == expected_pct
+    validated = SimilarSituationsResponse.model_validate(result).model_dump()
+    assert validated["situations"][0]["matched_tags"] == situation["matched_tags"]
+    assert validated["situations"][0]["similarity_pct"] == expected_pct
+    assert "Совпало: breakout_retest" in _format_similar_situations_result([situation])
+    assert f"🎯 Схожесть: {expected_pct}%" in _format_similar_situations_result([situation])
+
+
+def test_semantic_match_without_core_overlap_is_preserved(monkeypatch, db_session):
+    from app.api import service
+    from app.api.schemas import SimilarSituationsResponse
+
+    monkeypatch.setattr(service, "extract_pattern_signature", lambda _: {
+        "tags": ["trend:bullish", "risk:high"], "summary": "Текущая ситуация",
+    })
+    monkeypatch.setattr(service, "count_completed_situations", lambda _: 5)
+    monkeypatch.setattr(service, "build_history_candidates", lambda *a, **kw: [{
+        "id": -1, "kind": "signal", "summary": "Аналогия по описанию",
+        "tags": ["risk:high"], "trade_context": {},
+    }])
+    monkeypatch.setattr(service, "rank_similar_market_situations", lambda *a: [
+        {"id": -1, "similarity_reason": "Общий механизм движения"},
+    ])
+    result = asyncio.run(service.get_similar_situations_service(db_session, description="Ситуация"))
+    assert result["status"] == "ok"
+    assert result["count"] == 1
+    situation = SimilarSituationsResponse.model_validate(result).model_dump()["situations"][0]
+    assert situation["similarity_pct"] == 0
+    assert situation["similarity_reason"] == "Общий механизм движения"
+    assert "Схожесть:" not in _format_similar_situations_result([situation])
 
 
 def _utc_now():
@@ -50,6 +119,22 @@ def test_count_completed_situations_counts_closed_trades_and_checked_outcomes(db
     # 1 closed trade + 1 signal with a checked outcome = 2; the open trade and
     # the unchecked outcome are NOT counted.
     assert count_completed_situations(db_session) == 2
+
+
+def test_recent_signal_is_not_displaced_by_older_trades(db_session):
+    now = _utc_now()
+    db_session.add(Trade(
+        asset="XAUUSD", direction="BUY", entry_price=100,
+        status="CLOSED", closed_at=now - timedelta(days=2),
+    ))
+    signal = Signal(asset="XAUUSD", direction="UP", confidence=70, reasoning="Recent signal")
+    db_session.add(signal)
+    db_session.commit()
+    db_session.add(Outcome(signal_id=signal.id, was_correct=True, checked_at=now))
+    db_session.commit()
+
+    candidates = build_history_candidates(db_session, limit=1)
+    assert [c["id"] for c in candidates] == [-signal.id]
 
 
 def test_zero_history_is_insufficient(db_session):
