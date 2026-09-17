@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="/static/css/components/menu-card.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/dash-board.css?v=20260813e">
   <link rel="stylesheet" href="/static/css/components/portfolio.css?v=20260811d">
+  <link rel="stylesheet" href="/static/css/components/cot.css?v=20260918c">
   <link rel="stylesheet" href="/static/css/components/calendar.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/result-cards.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/news.css?v=20260811d">
@@ -67,6 +68,7 @@
       <button type="button" class="sb-item" data-nav="trades"><span class="sb-ico"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12.7 2 4.5 13.2h5.8l-1 8.8L18.5 10.8h-5.8l1-8.8Z"/></svg></span><span class="sb-txt">Сделки</span></button>
       <button type="button" class="sb-item" data-nav="calendar-pnl"><span class="sb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v3.5M16 3v3.5"/><path d="M8.7 15.2 11 17.5l4.3-4.7"/></svg></span><span class="sb-txt">Календарь</span></button>
       <button type="button" class="sb-item" data-nav="screenshots"><span class="sb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="14" rx="2"/><circle cx="8.3" cy="9.3" r="1.5" fill="currentColor" stroke="none"/><path d="m21 15.5-5.3-5-4.2 4-2.7-2.5L3 16.5"/></svg></span><span class="sb-txt">Скриншоты</span></button>
+      <button type="button" class="sb-item" data-nav="cot"><span class="sb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17.5 9 11l4 4 8-9"/><path d="M15.5 5.5H21v5.5"/><path d="M3 21h18"/></svg></span><span class="sb-txt">COT · Золото</span></button>
     </nav>
 
     <!-- ══ Переключатель темы: тёмная / светлая ══ -->
@@ -183,6 +185,27 @@
     </div>
 
     <!-- ══ 📅 Economic Calendar ══ -->
+    <div id="screen-cot" class="screen">
+      <div class="pf-header">
+        <div>
+          <div class="pf-title-main">COT · Позиции по золоту</div>
+          <div class="pf-title-sub">COMEX Gold · 088691 · Legacy, только фьючерсы</div>
+          <div class="pf-title-sub">Публикация обычно по пятницам в 15:30 по Нью-Йорку. История — 52 отчёта.</div>
+        </div>
+        <button type="button" class="pf-action-btn" id="cot-refresh">Обновить</button>
+      </div>
+      <div id="cot-status" role="status" aria-live="polite"></div>
+      <section class="widget cot-widget" aria-labelledby="cot-index-title">
+        <h2 class="w-title" id="cot-index-title">COT Index · положение в диапазоне</h2>
+        <div class="cot-index-controls" role="group" aria-label="Период расчёта COT Index">
+          <button type="button" class="pf-action-btn primary" id="cot-index-26" aria-pressed="true">26 недель</button>
+          <button type="button" class="pf-action-btn" id="cot-index-156" aria-pressed="false">156 недель</button>
+        </div>
+        <p class="pf-title-sub">Ниже 20 — около минимума, выше 80 — около максимума. От 20 до 80 — нейтральная зона.</p>
+        <div id="cot-index-content" aria-live="polite"></div>
+      </section>
+      <div id="cot-content"></div>
+    </div>
     <div id="screen-calendar" class="screen">
       <div class="page-title">📅 Economic Calendar</div>
       <div id="calendar-content"></div>
@@ -614,7 +637,8 @@
 <script src="/static/js/screens/portfolio.js?v=20260811e"></script>
 <script src="/static/js/screens/similar.js?v=20260811d"></script>
 <script src="/static/js/screens/screenshots.js?v=20260811d"></script>
-<script src="/static/js/core/navigation.js?v=20260811d"></script>
+<script src="/static/js/screens/cot.js?v=20260918c"></script>
+<script src="/static/js/core/navigation.js?v=20260918a"></script>
 <script src="/static/js/main.js?v=20260811d"></script>
 <script>
   (function () {

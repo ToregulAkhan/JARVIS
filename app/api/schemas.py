@@ -11,12 +11,42 @@ PeriodReport), чтобы не дублировать валидацию.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.ai_schemas import AssetReport, PeriodReport
+
+
+class COTReportResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    report_date: date
+    non_commercial_long: int
+    non_commercial_short: int
+    non_commercial_spreading: int
+    commercial_long: int
+    commercial_short: int
+    net_position_non_commercial: int
+    net_position_commercial: int
+    change_net_position: int | None
+    open_interest: int
+    created_at: datetime
+
+
+class COTHistoryResponse(BaseModel):
+    reports: list[COTReportResponse]
+
+
+class COTLatestResponse(COTReportResponse):
+    cot_index_non_commercial: float | None = Field(ge=0, le=100)
+    cot_index_commercial: float | None = Field(ge=0, le=100)
+    cot_index_non_commercial_available: float = Field(ge=0, le=100)
+    cot_index_commercial_available: float = Field(ge=0, le=100)
+    actual_weeks_used: int = Field(ge=1, le=156)
+    requested_weeks: Literal[26, 156]
 
 # ---------------------------------------------------------------------------
 # GET /api/portfolio

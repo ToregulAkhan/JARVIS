@@ -16,6 +16,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -43,6 +44,7 @@ from app.telegram_bot import (
 )
 from app.bot.bot import start_bot_in_background, stop_bot
 from app.broker_sync import disconnect_mt5, sync_trades_from_broker
+from app.cot_service import sync_cot_job
 
 
 configure_logging(settings)
@@ -386,6 +388,16 @@ async def lifespan(app: FastAPI):
     # MT5 LIVE TRADE SYNC
     # ========================================================
 
+    # COT bootstrap runs in the background; regular polling retries delayed
+    # Friday releases after 15:30 ET without blocking application startup.
+    cot_scheduler = BackgroundScheduler()
+    cot_scheduler.add_job(
+        sync_cot_job, "interval", minutes=15, id="cot-gold-sync",
+        next_run_time=datetime.now(timezone.utc), replace_existing=True,
+        max_instances=1, coalesce=True,
+    )
+    cot_scheduler.start()
+
     mt5_scheduler = None
 
     if settings.MT5_SYNC_ENABLED:
@@ -445,6 +457,7 @@ async def lifespan(app: FastAPI):
     if mt5_scheduler is not None:
         mt5_scheduler.shutdown(wait=False)
 
+    cot_scheduler.shutdown(wait=False)
     disconnect_mt5()
     stop_bot()
 

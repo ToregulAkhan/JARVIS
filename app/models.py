@@ -12,9 +12,10 @@ from datetime import datetime, timezone
 from typing import Generator
 
 from sqlalchemy import (
-    create_engine, Column, Integer, String, Text, DateTime, Float, Boolean, ForeignKey
+    create_engine, Column, Integer, String, Text, Date, DateTime, Float, Boolean, ForeignKey
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker, Session
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy import event, inspect, text
 from app.config import settings
 
@@ -23,6 +24,31 @@ Base = declarative_base()
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class COTReport(Base):
+    """COMEX Gold, Legacy futures only. report_date is the Tuesday as-of date."""
+    __tablename__ = "cot_reports"
+
+    id = Column(Integer, primary_key=True)
+    report_date = Column(Date, nullable=False, unique=True, index=True)
+    non_commercial_long = Column(Integer, nullable=False)
+    non_commercial_short = Column(Integer, nullable=False)
+    non_commercial_spreading = Column(Integer, nullable=False)
+    commercial_long = Column(Integer, nullable=False)
+    commercial_short = Column(Integer, nullable=False)
+    open_interest = Column(Integer, nullable=False)
+    # None means the preceding week's report was unavailable, not zero change.
+    change_net_position = Column(Integer, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=_utc_now)
+
+    @hybrid_property
+    def net_position_non_commercial(self):
+        return self.non_commercial_long - self.non_commercial_short
+
+    @hybrid_property
+    def net_position_commercial(self):
+        return self.commercial_long - self.commercial_short
 
 
 class News(Base):

@@ -70,6 +70,7 @@ JARVIS (открыть/свернуть), делегирование клико�
     "news-result":   document.getElementById("screen-news-result"),
     "analysis":      document.getElementById("screen-analysis"),
     "calendar":      document.getElementById("screen-calendar"),
+    "cot":           document.getElementById("screen-cot"),
     "similar":       document.getElementById("screen-similar"),
     "portfolio":     document.getElementById("screen-portfolio"),
     "portfolio-deposit":  document.getElementById("screen-portfolio-deposit"),
@@ -117,6 +118,7 @@ JARVIS (открыть/свернуть), делегирование клико�
     else if (id === "calendar-pnl") { menuCalendarPnl(); }
     else if (id === "analysis") { menuAnalysis(); }
     else if (id === "calendar") { menuCalendar(); }
+    else if (id === "cot") { J.menuCot(); }
     else if (id === "trades-stats") { menuStats(); }
     else if (id === "trades-history") { menuTradeHistory(); }
     else if (id === "portfolio") { menuPortfolio(); }
@@ -185,6 +187,7 @@ JARVIS (открыть/свернуть), делегирование клико�
     "news": "news", "news-result": "news",
     "analysis": "analysis",
     "calendar": "calendar",
+    "cot": "cot",
     "similar": "similar",
     "portfolio": "portfolio", "portfolio-deposit": "portfolio", "portfolio-withdraw": "portfolio",
     "trades": "trades", "trades-new": "trades", "trades-history": "trades",

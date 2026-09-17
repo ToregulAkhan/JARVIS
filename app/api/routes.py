@@ -41,6 +41,8 @@ from app.api.schemas import (
     VoiceResponse,
 )
 from app.models import get_db
+from app import cot_service
+from app.api.schemas import COTHistoryResponse, COTLatestResponse, COTReportResponse
 from app.voice_assistant import handle_voice_audio
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["jarvis"])
 
 Db = Annotated[Session, Depends(get_db)]
+
+
+@router.get("/cot/history", response_model=COTHistoryResponse)
+def cot_history(db: Db, weeks: int = Query(52, ge=1, le=cot_service.MAX_WEEKS)):
+    return {"reports": cot_service.get_cot_history(db, weeks)}
+
+
+@router.get("/cot/latest", response_model=COTLatestResponse | None)
+def cot_latest(db: Db, lookback: int = Query(26)):
+    if lookback not in cot_service.COT_INDEX_PERIODS:
+        raise HTTPException(status_code=422, detail="Период COT Index: 26 или 156 недель")
+    reports = cot_service.get_cot_history(db, lookback)
+    if not reports:
+        return None
+    return {
+        **COTReportResponse.model_validate(reports[-1]).model_dump(),
+        **cot_service.get_cot_index(reports, lookback),
+    }
 
 
 def _not_found_ticker(exc: api_service.AssetNotFoundError) -> HTTPException:
