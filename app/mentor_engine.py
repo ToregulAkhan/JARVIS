@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models import Trade
+from app.trade_result import result_kind, result_kind_expression
 from app.portfolio_engine import get_portfolio_stats
 from app.ai_analyzer import _call_completion
 
@@ -53,7 +54,7 @@ def _losing_streak_active(db: Session, asset: Optional[str] = None) -> bool:
     if len(trades) < 3:
         return False
     return all(
-        t.result_pct is not None and t.result_pct < 0 for t in trades
+        result_kind(t) == "loss" for t in trades
     )
 
 
@@ -64,7 +65,7 @@ def _revenge_trading_active(db: Session, asset: Optional[str] = None) -> bool:
     # Get the most recent closed losing trade
     q = db.query(Trade).filter(
         Trade.status == "CLOSED",
-        Trade.result_pct < 0,
+        result_kind_expression(Trade) == "loss",
     )
     if asset is not None:
         q = q.filter(Trade.asset == asset)

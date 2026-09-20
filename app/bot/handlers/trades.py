@@ -2,6 +2,7 @@
 Trade journal handlers — log trade, close trade, history, statistics.
 """
 import html
+from app.result_formatting import result_badge
 import logging
 
 from telegram import Update, ReplyKeyboardMarkup
@@ -218,7 +219,7 @@ async def handle_log_trade_message(
             )
             if trade_data.get("reason"):
                 summary += f"💡 Reason: {trade_data['reason']}\n"
-            result_label = "✅ Profit" if trade_data["is_profit"] else "❌ Loss"
+            result_label = " ".join(result_badge(trade_data))
             summary += f"📊 Result: {result_label}\n"
             summary += f"💵 Amount: <b>{trade_data['result_amount']}</b>\n"
             summary += "━━━━━━━━━━━━━━\n"
@@ -271,8 +272,7 @@ async def handle_log_trade_message(
                     context.user_data.pop("log_trade_step", None)
                     context.user_data.pop("log_trade_data", None)
 
-                    result_emoji = "🟢" if trade.is_profit else "🔴"
-                    result_text = "Profit" if trade.is_profit else "Loss"
+                    result_emoji, result_text = result_badge(trade)
 
                     lines = [
                         "✅ <b>Trade Added to History</b>",
@@ -288,7 +288,8 @@ async def handle_log_trade_message(
                         lines.append(f"💡 Reason: {html.escape(trade.reason)}")
                     lines.append(f"{result_emoji} Result: {result_text}")
                     lines.append(f"💵 Amount: <b>{trade.result_amount}</b>")
-                    lines.append(f"📊 Return: <b>{trade.result_pct:.2f}%</b>")
+                    if trade.result_pct is not None:
+                        lines.append(f"📊 Return: <b>{trade.result_pct:.2f}%</b>")
                     lines.append("━━━━━━━━━━━━━━")
 
                     await update.message.reply_text(
@@ -568,13 +569,10 @@ async def show_trade_history_handler(
                     lines.append(f"Entry: {t.entry_price}  •  Exit: —  •  Lot: {lot_str}")
                     lines.append(f"P/L: —  •  {date_str}")
                 else:
-                    if t.result_pct is not None and t.result_pct > 0:
-                        emoji, sign = "🟢", "+"
-                    else:
-                        emoji, sign = "🔴", ""
-                    pnl = f"{sign}{t.result_pct:.2f}%" if t.result_pct is not None else "—"
+                    emoji, _ = result_badge(t)
+                    pnl = f"{t.result_pct:+.2f}%" if t.result_pct is not None else "—"
                     if t.result_amount is not None:
-                        pnl += f" ({sign}{t.result_amount})"
+                        pnl += f" ({t.result_amount:+g})"
                     lines.append(f"{emoji} {t.direction}")
                     lines.append(f"Entry: {t.entry_price}  •  Exit: {t.exit_price}  •  Lot: {lot_str}")
                     lines.append(f"P/L: {pnl}  •  {date_str}")
@@ -792,7 +790,7 @@ async def handle_close_trade_message(
                 context.user_data.pop("close_trade_step", None)
                 context.user_data.pop("close_trade_data", None)
 
-                result_emoji = "🟢 Profit" if trade.result_pct > 0 else "🔴 Loss"
+                result_emoji = " ".join(result_badge(trade))
                 lines = [
                     "✅ Trade Closed",
                     "━━━━━━━━━━━━━━",

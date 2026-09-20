@@ -150,7 +150,7 @@ def process_unprocessed_news(
     targets = [normalize_ticker(asset)] if asset else all_tickers()
 
     recent_news = (
-        db.query(News)
+        db.query(News).filter(News.archived_at.is_(None))
         .order_by(News.fetched_at.desc())
         .limit(200)
         .all()
@@ -178,7 +178,7 @@ def filter_news_for_asset(db: Session, asset: str, limit: int = 10) -> list[News
     """Return recent news headlines relevant to the given asset."""
     ticker = normalize_ticker(asset)
     recent = (
-        db.query(News)
+        db.query(News).filter(News.archived_at.is_(None))
         .order_by(News.fetched_at.desc())
         .limit(150)
         .all()

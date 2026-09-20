@@ -107,7 +107,7 @@ async def show_gold_news_handler(
         # filter by AI relevance instead of loose keyword match)
         try:
             news_items = (
-                db.query(News)
+                db.query(News).filter(News.archived_at.is_(None))
                 .order_by(News.fetched_at.desc())
                 .limit(150)
                 .all()
@@ -266,34 +266,8 @@ AI_CHAT_SYSTEM_PROMPT = (
 # the call needs to be extended.
 
 
-def _check_gold_cache(db, news_id: int) -> GoldNewsCache | None:
-    """Look up cached AI result for a news item in the Gold News pipeline."""
-    return (
-        db.query(GoldNewsCache)
-        .filter(GoldNewsCache.news_id == news_id)
-        .first()
-    )
-
-
-def _save_gold_cache(
-    db, news_id: int, relevant: bool, severity: str, translated_title: str | None
-) -> None:
-    """Persist AI result so the same headline is never sent to the AI twice."""
-    from app.models import _utc_now as _model_utc_now
-    existing = _check_gold_cache(db, news_id)
-    if existing:
-        existing.relevant_to_gold = relevant
-        existing.severity = severity
-        existing.translated_title = translated_title
-        existing.processed_at = _model_utc_now()
-    else:
-        db.add(GoldNewsCache(
-            news_id=news_id,
-            relevant_to_gold=relevant,
-            severity=severity,
-            translated_title=translated_title,
-        ))
-    db.commit()
+# Re-export for existing bot callers; storage belongs to the service layer.
+from app.gold_news_cache import _check_gold_cache, _save_gold_cache
 
 
 def _process_gold_news_item(title: str) -> dict:

@@ -48,7 +48,7 @@ def test_service_returns_overlap_details(monkeypatch, db_session, ranked, direct
         "tags": ["setup:breakout_retest", "trend:bullish", "risk:high"], "summary": "Ретест 2450",
         "direction": direction,
     })
-    monkeypatch.setattr(service, "count_completed_situations", lambda _: 5)
+    monkeypatch.setattr(service, "count_completed_situations", lambda _, **kw: 5)
     monkeypatch.setattr(service, "build_history_candidates", lambda *a, **kw: [{
         "id": 1, "kind": "signal", "summary": "Прошлый ретест", "tags": ["retest", "trend:bullish"],
         "trade_context": {"direction": "BUY"},
@@ -73,7 +73,7 @@ def test_semantic_match_without_core_overlap_is_preserved(monkeypatch, db_sessio
     monkeypatch.setattr(service, "extract_pattern_signature", lambda _: {
         "tags": ["trend:bullish", "risk:high"], "summary": "Текущая ситуация",
     })
-    monkeypatch.setattr(service, "count_completed_situations", lambda _: 5)
+    monkeypatch.setattr(service, "count_completed_situations", lambda _, **kw: 5)
     monkeypatch.setattr(service, "build_history_candidates", lambda *a, **kw: [{
         "id": -1, "kind": "signal", "summary": "Аналогия по описанию",
         "tags": ["risk:high"], "trade_context": {},
@@ -328,3 +328,16 @@ def test_format_similar_situations_result_shows_date_outcome_note():
 def test_format_similar_situations_result_empty():
     text = _format_similar_situations_result([])
     assert "Похожих ситуаций в истории не найдено" in text
+
+
+def test_history_filters_instrument_before_limit(db_session):
+    now = _utc_now()
+    db_session.add_all([
+        Trade(asset="XAUUSD", direction="BUY", entry_price=100, status="CLOSED", closed_at=now-timedelta(days=1)),
+        Trade(asset="EURUSD", direction="BUY", entry_price=1, status="CLOSED", closed_at=now),
+    ])
+    db_session.commit()
+    assert count_completed_situations(db_session, asset="XAUUSD") == 1
+    candidates = build_history_candidates(db_session, limit=1, asset="XAUUSD")
+    assert len(candidates) == 1
+    assert "XAUUSD" in candidates[0]["summary"]

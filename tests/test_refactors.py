@@ -71,7 +71,7 @@ def test_news_title_normalization_is_stable():
 
 
 def test_outcome_evaluation_marks_correct_signal():
-    result = evaluate_outcome(price_at_signal=100.0, price_after_1h=105.0, price_after_4h=102.0, price_after_24h=98.0, direction="UP")
+    result = evaluate_outcome(price_at_signal=100.0, price_after_1h=105.0, price_after_4h=102.0, price_after_24h=108.0, direction="UP")
     assert result["was_correct"] is True
     assert result["outcome_direction"] == "UP"
 

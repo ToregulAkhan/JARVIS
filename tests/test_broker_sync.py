@@ -21,7 +21,7 @@ class FakeMT5:
     def positions_get(self):
         return self.positions
 
-    def history_deals_get(self, *args):
+    def history_deals_get(self, *args, **kwargs):
         return self.deals
 
     def shutdown(self):
@@ -155,3 +155,46 @@ def test_status_without_heartbeat_is_disconnected(db_session):
     assert status["connected"] is False
     assert status["stale"] is True
     assert status["status_updated_at"] is None
+
+
+def test_history_error_does_not_advance_cursor(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5(positions=[_position()]))
+    before = db_session.get(BrokerConnectionStatus, 1).last_sync_at
+    failed = FakeMT5()
+    failed.history_deals_get = lambda *a, **kw: None
+    _run(monkeypatch, db_session, failed)
+    row = db_session.get(BrokerConnectionStatus, 1)
+    assert row.last_sync_at == before
+    assert row.connected is False
+    assert db_session.query(Trade).one().status == "OPEN"
+
+
+def test_empty_history_is_success(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5())
+    assert db_session.get(BrokerConnectionStatus, 1).connected is True
+
+
+def test_partial_exits_include_all_fees_after_restart(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5(positions=[_position()]))
+    first, last = _deal(), _deal(ticket=9002)
+    first.profit, last.profit = 20, -5
+    first.commission, last.swap, last.fee = -2, -1, -0.5
+    # _run clears the process-local state, simulating a restart.
+    _run(monkeypatch, db_session, FakeMT5(deals=[first, last]))
+    assert db_session.query(Trade).one().result_amount == 11.5
+
+
+def test_restart_uses_persisted_history_cursor(db_session, monkeypatch):
+    _run(monkeypatch, db_session, FakeMT5())
+    row = db_session.get(BrokerConnectionStatus, 1)
+    row.last_sync_at -= timedelta(days=3)
+    before = row.last_sync_at
+    db_session.commit()
+    calls = []
+    fake = FakeMT5()
+    def history(*args, **kwargs):
+        calls.append(args)
+        return []
+    fake.history_deals_get = history
+    _run(monkeypatch, db_session, fake)
+    assert calls[0][0] == before - timedelta(seconds=1)

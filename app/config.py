@@ -1,13 +1,14 @@
 """
 Конфигурация проекта.
-Все настройки берутся из .env
+Переменные окружения имеют приоритет над локальным .env
 """
 
 import logging
 import os
 from dotenv import load_dotenv
 
-load_dotenv(override=True)
+# Deployment and test environment values take precedence over local defaults.
+load_dotenv(override=False)
 
 _td_key = os.getenv("TWELVEDATA_API_KEY", "")
 if _td_key:
@@ -26,6 +27,8 @@ logging.basicConfig(
 
 
 class Settings:
+    APP_ENV: str = os.getenv("APP_ENV", "local").strip().lower()
+    JARVIS_API_KEY: str = os.getenv("JARVIS_API_KEY", "").strip()
     TWELVEDATA_API_KEY: str = os.getenv("TWELVEDATA_API_KEY", "").strip()
 
     # ---------------- База данных ----------------

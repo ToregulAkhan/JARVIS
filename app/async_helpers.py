@@ -7,13 +7,9 @@ be used inside asyncio Tasks that need to stay cancellable: RSS fetching
 download + charting (yfinance, matplotlib), and the requests-based
 Telegram senders in telegram_bot.py.
 
-Design: every unit of blocking work runs via `run_blocking` (a thin
-wrapper over `loop.run_in_executor`), and multi-item loops (per RSS feed,
-per news item x asset) `await` between units instead of doing the whole
-batch inside one executor call. That gives `asyncio.Task.cancel()` a
-cancellation point roughly once per unit, so switching screens in the bot
-interrupts within a fraction of a second instead of waiting for the whole
-operation to finish.
+Design: blocking calls run in executors. Database pipelines own a session in
+one worker; network calls and ORM stages remain separate. Cancellation waits
+for the current unit to release its resources before propagating.
 
 These functions intentionally reuse the existing private helpers in
 app/signal_engine.py and app/news_fetcher.py rather than re-implementing
@@ -39,9 +35,7 @@ from app.ai_analyzer import (
     synthesize_news_period_report,
     classify_gold_news_item,
 )
-# _check_gold_cache / _save_gold_cache imported locally inside
-# async_generate_news_period_report to avoid circular import
-# (app.bot.handlers.news imports from app.async_helpers).
+from app.gold_news_cache import _check_gold_cache, _save_gold_cache
 from app.article_fetcher import fetch_article_text
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
 from app.config import settings
@@ -64,15 +58,91 @@ T = TypeVar("T")
 
 
 async def run_blocking(func: Callable[..., T], *args, **kwargs) -> T:
-    """Run a synchronous function in the default thread-pool executor.
+    """Run blocking work with worker-owned sessions and cancellation-safe cleanup.
 
-    Awaiting the returned future IS a cancellation point: if the enclosing
-    asyncio.Task is cancelled while this is pending, CancelledError is
-    raised here immediately (the underlying thread keeps running to
-    completion in the background, but its result is discarded).
+    Only committed ORM identities cross the thread boundary. Callers must commit
+    changes before asking another unit of work to observe them.
     """
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, functools.partial(func, *args, **kwargs))
+    from contextlib import ExitStack
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.engine import Engine
+    from sqlalchemy.orm import sessionmaker
+
+    binds = []
+    def snapshot(value):
+        if isinstance(value, Session):
+            bind = value.get_bind()
+            # A Connection belongs to its transaction; never share it with a worker.
+            if not isinstance(bind, Engine):
+                raise ValueError("Background DB work requires an Engine-bound Session")
+            index = len(binds)
+            binds.append(bind)
+            return ("__session__", index)
+        state = sa_inspect(value, raiseerr=False)
+        if state is not None and hasattr(state, "mapper"):
+            if state.identity is None:
+                raise ValueError("Commit ORM records before background work")
+            return ("__record__", state.mapper.class_, state.identity)
+        if isinstance(value, list):
+            return [snapshot(item) for item in value]
+        if isinstance(value, dict):
+            return {key: snapshot(item) for key, item in value.items()}
+        return value
+
+    saved_args = [snapshot(value) for value in args]
+    saved_kwargs = {key: snapshot(value) for key, value in kwargs.items()}
+    def work():
+        with ExitStack() as stack:
+            sessions = [stack.enter_context(sessionmaker(bind=bind, expire_on_commit=False)()) for bind in binds]
+            def restore(value):
+                if isinstance(value, tuple) and value and value[0] == "__session__":
+                    return sessions[value[1]]
+                if isinstance(value, tuple) and value and value[0] == "__record__":
+                    if not sessions:
+                        raise ValueError("ORM arguments require an explicit DB session")
+                    return sessions[0].get(value[1], value[2])
+                if isinstance(value, list):
+                    return [restore(item) for item in value]
+                if isinstance(value, dict):
+                    return {key: restore(item) for key, item in value.items()}
+                return value
+            return func(*(restore(value) for value in saved_args), **{key: restore(value) for key, value in saved_kwargs.items()})
+
+    future = asyncio.get_running_loop().run_in_executor(None, work)
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        # A thread cannot be cancelled. Drain it before releasing caller resources.
+        while not future.done():
+            try:
+                await asyncio.shield(future)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not future.cancelled():
+            future.exception()  # retrieve any error while preserving cancellation
+        raise
+
+
+from contextvars import ContextVar
+_db_worker = ContextVar("jarvis_db_worker", default=False)
+
+
+def database_unit(func):
+    """Keep synchronous ORM stages off the server loop in one owned unit of work."""
+    @functools.wraps(func)
+    async def wrapped(db, *args, **kwargs):
+        if _db_worker.get() or not isinstance(db, Session):
+            return await func(db, *args, **kwargs)
+        def execute(owned_db):
+            token = _db_worker.set(True)
+            try:
+                return asyncio.run(func(owned_db, *args, **kwargs))
+            finally:
+                _db_worker.reset(token)
+        return await run_blocking(execute, db)
+    return wrapped
 
 
 def _utc_now() -> datetime:
@@ -84,9 +154,11 @@ def _utc_now() -> datetime:
 # ---------------------------------------------------------------------------
 
 
+@database_unit
 async def async_fetch_all_feeds(db: Session) -> list[News]:
     """Cancellable equivalent of news_fetcher.fetch_all_feeds."""
     new_items: list[News] = []
+    seen_links, seen_titles = set(), set()
 
     for feed_url in settings.RSS_FEEDS:
         raw = await run_blocking(_fetch_feed_bytes, feed_url)  # <- cancel point
@@ -106,6 +178,12 @@ async def async_fetch_all_feeds(db: Session) -> list[News]:
             title = (entry.get("title") or "").strip()
             if not link or not title:
                 continue
+            signature = title_hash(title)
+            # Avoid duplicates even when autoflush is disabled.
+            if link in seen_links or signature in seen_titles:
+                continue
+            seen_links.add(link)
+            seen_titles.add(signature)
             if (
                 db.query(News)
                 .filter((News.link == link) | (News.normalized_title_hash == title_hash(title)))
@@ -128,8 +206,14 @@ async def async_fetch_all_feeds(db: Session) -> list[News]:
                 normalized_title_hash=title_hash(title),
                 summary=extract_entry_summary(entry),
             )
-            db.add(news_item)
-            feed_added.append(news_item)
+            try:
+                # A race on one unique key must not roll back unrelated headlines.
+                with db.begin_nested():
+                    db.add(news_item)
+                    db.flush()
+                feed_added.append(news_item)
+            except IntegrityError:
+                logger.info("Duplicate headline skipped during RSS insert")
 
         try:
             db.commit()
@@ -155,6 +239,7 @@ async def async_fetch_all_feeds(db: Session) -> list[News]:
 # ---------------------------------------------------------------------------
 
 
+@database_unit
 async def async_process_unprocessed_news(
     db: Session, asset: str | None = None
 ) -> list[Signal]:
@@ -165,7 +250,7 @@ async def async_process_unprocessed_news(
     """
     targets = [normalize_ticker(asset)] if asset else all_tickers()
 
-    recent_news = db.query(News).order_by(News.fetched_at.desc()).limit(200).all()
+    recent_news = db.query(News).filter(News.archived_at.is_(None)).order_by(News.fetched_at.desc()).limit(200).all()
 
     fresh_signals: list[Signal] = []
 
@@ -227,7 +312,7 @@ async def async_build_morning_briefing(db, asset: str = "XAUUSD") -> dict:
     return await run_blocking(_sync_build_morning_briefing, db, asset)
 
 
-async def async_portfolio_summary(db, asset: str = "XAUUSD") -> dict:
+async def async_portfolio_summary(db, asset: str = "XAUUSD", days: int = 30) -> dict:
     """Cancellable wrapper around portfolio_engine + mentor_engine.
 
     Returns
@@ -237,7 +322,7 @@ async def async_portfolio_summary(db, asset: str = "XAUUSD") -> dict:
     from app.portfolio_engine import get_balance_stats, get_portfolio_stats
     from app.mentor_engine import get_discipline_check
 
-    portfolio = await run_blocking(get_portfolio_stats, db, asset, 30)
+    portfolio = await run_blocking(get_portfolio_stats, db, asset, days)
     balance = await run_blocking(get_balance_stats, db, asset)
     mentor = await run_blocking(get_discipline_check, db, asset)
     return {"portfolio": portfolio, "balance": balance, "mentor": mentor}
@@ -416,7 +501,6 @@ def _finalize_report(
 # not rate-limit at the platform level (only :free variants have a 20 RPM cap).
 # 10 concurrent requests are comfortably safe; any provider-side 429 is already
 # retried with backoff by _call_completion.
-_CLASSIFY_CONCURRENCY = 10
 
 
 async def _enrich_selected_with_article_text(db: Session, selected: list[dict]) -> list[dict]:
@@ -520,6 +604,7 @@ async def _enrich_selected_with_article_text(db: Session, selected: list[dict]) 
     return selected
 
 
+@database_unit
 async def async_generate_news_period_report(db: Session, hours: int = 24) -> dict:
     """Generate a single Gold-news summary for a selected period."""
     try:
@@ -539,7 +624,7 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
         720: 900,
     }
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
-    query = db.query(News).filter(News.published_at >= cutoff).order_by(News.published_at.desc())
+    query = db.query(News).filter(News.archived_at.is_(None), News.published_at >= cutoff).order_by(News.published_at.desc())
     limit = _PERIOD_QUERY_LIMITS.get(hours, 300)
     if hasattr(query, "limit"):
         query = query.limit(limit)
@@ -548,18 +633,8 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     if not news_items:
         return {"empty": True, "message": "Новостей за выбранный период не найдено."}
 
-    # Local import to avoid a circular dependency: telegram_handlers imports async_helpers.
-    from app.bot.handlers.news import _check_gold_cache, _save_gold_cache
-
-    # Per-news classification is the expensive part of this report: one AI call
-    # per uncached item, previously done one item at a time on the event loop
-    # (DeepSeek V4 Pro with thinking on => 6+ min for a 24h period). Now run the
-    # blocking AI calls concurrently through run_blocking, capped by a semaphore
-    # so we stay well under OpenRouter rate limits. DB cache reads/writes stay
-    # on the event-loop thread (SQLite sessions are not thread-safe). asyncio.
-    # gather preserves news_items order, so the classifier sees the same order
-    # as before.
-    semaphore = asyncio.Semaphore(_CLASSIFY_CONCURRENCY)
+    # Network classification is offloaded; the AI adapter shares a process-wide
+    # limit. Cache operations run on the DB-owning worker, not the server loop.
 
     async def _classify_item(item: News) -> dict | None:
         cached = _check_gold_cache(db, item.id)
@@ -580,8 +655,8 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
                 }
             return None
 
-        async with semaphore:
-            result = await run_blocking(classify_gold_news_item, item.title or "")
+        # The AI adapter enforces one shared budget across concurrent reports.
+        result = await run_blocking(classify_gold_news_item, item.title or "")
         if result.get("translated_title") is not None:
             _save_gold_cache(
                 db,
@@ -673,6 +748,7 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     }
 
 
+@database_unit
 async def async_generate_asset_report(
     db: Session, asset: str, news_window: int = 50
 ) -> dict | None:
@@ -691,13 +767,12 @@ async def async_generate_asset_report(
        a single analyst-style report. Falls back to a non-AI aggregation if
        that call fails.
 
-    Every `await` below is a cancellation point, so switching screens while
-    this runs still interrupts promptly.
+    Cancellation waits for the owning DB unit to finish and close its session.
     """
     ticker = normalize_ticker(asset)
 
     recent_news = (
-        db.query(News).order_by(News.fetched_at.desc()).limit(news_window).all()
+        db.query(News).filter(News.archived_at.is_(None)).order_by(News.fetched_at.desc()).limit(news_window).all()
     )
     relevant_news = [n for n in recent_news if is_relevant_to_asset(n.title or "", ticker)]
 

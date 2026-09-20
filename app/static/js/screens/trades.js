@@ -145,12 +145,14 @@ Statistics, удаление сделки, форматирование дат.
       var num = Number(t.result_pct);
       pnlCls = num >= 0 ? "pos" : "neg";
       pnlText = (num >= 0 ? "+" : "") + num.toFixed(2) + "%";
-      if (t.result_amount !== null && t.result_amount !== undefined) {
-        var amt = Number(t.result_amount);
-        amountText = (amt >= 0 ? "+" : "") + amt.toFixed(2) + " $";
-      }
     }
-    var card = mkEl("div", "trade-card " + (isOpen ? "open" : (pnlCls === "pos" ? "win" : "loss")));
+    // Result classification comes from the server's canonical domain model.
+    if (!isOpen && t.result_amount !== null && t.result_amount !== undefined) {
+      var amt = Number(t.result_amount);
+      amountText = (amt >= 0 ? "+" : "") + amt.toFixed(2) + " $";
+    }
+    var kind = t.result_kind || "unknown";
+    var card = mkEl("div", "trade-card " + (isOpen ? "open" : kind));
     card.setAttribute("data-trade-id", t.id);
 
     var main = mkEl("div", "tc-main");

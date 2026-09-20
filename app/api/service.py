@@ -26,6 +26,7 @@ from app.async_helpers import (
     async_generate_news_period_report,
     async_portfolio_summary,
     run_blocking,
+    database_unit,
 )
 from app.ai_analyzer import (
     _normalize_pattern_tags,
@@ -40,7 +41,7 @@ from app.calendar_engine import (
     get_today_events,
 )
 from app.config import settings
-from app.bot.formatters import _similarity_outcome_label
+from app.result_formatting import _similarity_outcome_label
 from app.file_storage import delete_screenshot_file, normalize_stored_path, save_screenshot_file
 from app.journal_engine import (
     close_trade,
@@ -66,6 +67,7 @@ from app.market_history_engine import (
 from app.market_analysis import build_market_analysis
 from app.market_overview import generate_overview_chart
 from app.models import ScreenshotAnalysis, Trade
+from app.trade_result import result_kind_expression
 from app.sentiment_engine import get_sentiment_summary
 from app.portfolio_engine import (
     get_balance_stats,
@@ -99,14 +101,9 @@ def _utc_now() -> datetime:
 async def get_portfolio_service(
     db: Session, asset: str = "XAUUSD", days: int = 30
 ) -> dict:
-    """То же, что собирает show_portfolio_handler через async_portfolio_summary.
-
-    days пробрасывается в get_portfolio_stats (async_portfolio_summary
-    хардкодит 30), поэтому композиция повторена здесь в три строки — движки
-    те же, ничего нового.
-    """
+    """Portfolio metrics for the requested asset and actual requested period."""
     ticker = require_asset(asset) if asset else None
-    return await async_portfolio_summary(db, ticker)
+    return await async_portfolio_summary(db, ticker, days)
 
 
 # ---------------------------------------------------------------------------
@@ -134,12 +131,11 @@ def get_trade_stats_service(db: Session, asset: str | None = None) -> dict:
 async def get_news_period_service(
     db: Session, asset: str = "XAUUSD", hours: int = 24
 ) -> dict:
-    # Реализация period-отчёта в боте завязана на Gold (классификатор
-    # classify_gold_news_item + календарь) — это фича «Gold News» из
-    # app/async_helpers.async_generate_news_period_report. Тонко оборачиваем её
-    # как есть; asset валидируем для консистентности API, но пайплайн один.
-    require_asset(asset)
-    return await async_generate_news_period_report(db, hours)
+    # The classifier and macro context are gold-specific; reject misleading reports.
+    if require_asset(asset) != "XAUUSD":
+        raise ValueError("Period news analysis supports only XAUUSD (gold).")
+    key = ("gold-period", id(db.get_bind()) if isinstance(db, Session) else None, hours)
+    return await cached_report(key, _cache_ttl_seconds(), lambda: async_generate_news_period_report(db, hours))
 
 
 # ---------------------------------------------------------------------------
@@ -147,44 +143,21 @@ async def get_news_period_service(
 # ---------------------------------------------------------------------------
 
 
-_ASSET_REPORT_CACHE: dict[str, tuple[float, dict]] = {}
+from app.report_cache import VALUES as _ASSET_REPORT_CACHE, cached_report
 
 
 def _cache_ttl_seconds() -> int:
     return settings.ASSET_REPORT_CACHE_TTL_SECONDS
 
 
-async def get_asset_report_service(
-    db: Session, asset: str, news_window: int = 50
-) -> dict:
+async def get_asset_report_service(db: Session, asset: str, news_window: int = 50) -> dict:
     ticker = require_asset(asset)
-    now = time.monotonic()
-    ttl = _cache_ttl_seconds()
-
-    # Свежий кэш: вернуть без повторного запуска 3 AI-вызовов.
-    cached = _ASSET_REPORT_CACHE.get(ticker)
-    if cached is not None:
-        cached_at, value = cached
-        if now - cached_at < ttl:
-            cache_age = int(now - cached_at)
-            value = dict(value)
-            value["cached"] = True
-            value["cache_age_seconds"] = cache_age
-            logger.info(f"[cache] asset_report hit for {ticker} (age {cache_age}s)")
-            return value
-
-    logger.info(f"[cache] asset_report miss {ticker} — generating")
-    result = await async_generate_asset_report(db, ticker, news_window)
-    if result is None:
-        # Просто "пусто" — кэшировать нечего, вернём, как было.
-        return {"empty": True, "message": "Нет новостей для анализа по этому активу."}
-
-    # Не кэшируем ошибки: если движок упал, следующий запрос пробует заново.
-    _ASSET_REPORT_CACHE[ticker] = (now, result)
-    result = dict(result)
-    result["cached"] = False
-    result["cache_age_seconds"] = 0
-    return result
+    # Window and data source affect the result just as much as the ticker.
+    key = ("asset", id(db.get_bind()) if isinstance(db, Session) else None, ticker, news_window)
+    async def generate():
+        result = await async_generate_asset_report(db, ticker, news_window)
+        return result if result is not None else {"empty": True, "message": "No news available for this asset."}
+    return await cached_report(key, _cache_ttl_seconds(), generate)
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +178,7 @@ def get_sentiment_service(db: Session, asset: str, hours: int = 24) -> dict:
 def _trade_preview_dict(payload: dict) -> dict:
     """Собрать в памяти то, что создаст log_trade, не трогая БД."""
     status = payload.get("status") or "OPEN"
-    closed_at = None
+    closed_at = _utc_now() if status == "CLOSED" else None
     result_pct = None
 
     entry_price = float(payload["entry_price"])
@@ -240,6 +213,7 @@ def _trade_preview_dict(payload: dict) -> dict:
 def _serialize_trade(trade) -> dict:
     return {
         "id": trade.id,
+        "result_kind": trade.result_kind,
         "asset": trade.asset,
         "direction": trade.direction,
         "entry_price": trade.entry_price,
@@ -259,13 +233,16 @@ def _serialize_trade(trade) -> dict:
     }
 
 
-def prepare_or_create_trade(db: Session, payload: dict) -> dict:
+def prepare_or_create_trade(db: Session, payload: dict, *, commit: bool = True) -> dict:
     """Запись сделки с обязательным подтверждением.
 
     confirmed=False -> {"status": "preview", "preview": {...}} (БД не трогается).
     confirmed=True  -> создаёт через journal_engine.log_trade и возвращает
     {"status": "created", "trade": {...}}.
     """
+    from app.api.schemas import TradeCreateRequest
+    # Voice and direct service callers must obey the same contract as HTTP.
+    payload = TradeCreateRequest.model_validate(payload).model_dump()
     ticker = require_asset(payload["asset"])
     payload = {**payload, "asset": ticker}
 
@@ -293,6 +270,7 @@ def prepare_or_create_trade(db: Session, payload: dict) -> dict:
         is_profit=payload.get("is_profit"),
         status=payload.get("status") or "OPEN",
         lot_size=payload.get("lot_size"),
+        commit=commit,
     )
     return {
         "status": "created",
@@ -389,6 +367,7 @@ def _similar_situation_dict(item: dict, screenshot_path: str | None, raw_analysi
     }
 
 
+@database_unit
 async def get_similar_situations_service(
     db: Session,
     asset: str = "XAUUSD",
@@ -470,7 +449,7 @@ async def get_similar_situations_service(
             ),
         }
 
-    total = count_completed_situations(db)
+    total = count_completed_situations(db, asset=ticker)
     if insufficient_history_message(total) is not None:
         # Не хватает истории — возвращаем структурированный статус, не идём
         # в LLM-ранжирование (как в Telegram-версии).
@@ -485,7 +464,7 @@ async def get_similar_situations_service(
         }
 
     signature["tags"] = _normalize_pattern_tags(signature.get("tags", []))
-    candidates = build_history_candidates(db, limit=20)
+    candidates = build_history_candidates(db, limit=20, asset=ticker)
     ranked = await run_blocking(
         rank_similar_market_situations,
         signature["summary"],
@@ -685,11 +664,12 @@ def record_balance_tx_service(
     asset: str,
     tx_type: str,
     amount: float,
+    *, commit: bool = True,
 ) -> dict:
     """Пополнить/снять баланс. Та же функция, что у Portfolio в Telegram-боте
     (portfolio_engine.record_balance_transaction). Никакой новой бизнес-логики."""
     ticker = require_asset(asset)
-    record_balance_transaction(db, ticker, tx_type, float(amount))
+    record_balance_transaction(db, ticker, tx_type, float(amount), commit=commit)
     balance = get_balance_stats(db, ticker)
     return {"status": "ok", "current_balance": balance["current_balance"]}
 
@@ -779,7 +759,7 @@ def get_pnl_calendar_service(db: Session, asset: str = "XAUUSD", month: str = ""
             func.date(Trade.closed_at).label("d"),
             func.count(Trade.id).label("cnt"),
             func.sum(Trade.result_amount).label("pnl"),
-            func.sum(case((Trade.is_profit.is_(True), 1), else_=0)).label("wins"),
+            func.sum(case((result_kind_expression(Trade) == "win", 1), else_=0)).label("wins"),
         )
         .filter(
             Trade.asset == ticker,
@@ -819,6 +799,8 @@ def get_market_analysis_service(asset: str = "XAUUSD") -> dict:
     build_market_analysis() + generate_overview_chart(). Никакой новой логики.
     """
     ticker = require_asset(asset)
+    if ticker != "XAUUSD":
+        raise ValueError("Deep market analysis supports only XAUUSD (gold).")
     analysis = build_market_analysis()
     chart_bytes = generate_overview_chart(ticker)
 
@@ -840,6 +822,7 @@ def get_market_analysis_service(asset: str = "XAUUSD") -> dict:
 MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024  # 8 MB
 
 
+@database_unit
 async def analyze_screenshot_service(
     db: Session, image_bytes: bytes, mime_type: str = "image/jpeg"
 ) -> dict:
@@ -985,6 +968,7 @@ def delete_screenshot_service(db: Session, screenshot_id: int) -> None:
     db.commit()
 
 
+@database_unit
 async def attach_trade_screenshot_service(
     db: Session,
     trade_id: int,

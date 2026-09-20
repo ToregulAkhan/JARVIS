@@ -23,7 +23,7 @@ def _utc_now() -> datetime:
 
 def cleanup_expired_data(db: Session) -> dict[str, int]:
     """
-    Severity-aware news retention policy:
+    Severity-aware raw-text retention; minimal context and outcomes are retained:
 
     - CRITICAL news (classified in GoldNewsCache.severity == "CRITICAL")
       are kept for NEWS_RETENTION_DAYS_CRITICAL days (default 90).
@@ -39,7 +39,6 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
     cutoff_critical = _utc_now() - timedelta(days=settings.NEWS_RETENTION_DAYS_CRITICAL)
     cutoff_non_critical = _utc_now() - timedelta(days=settings.NEWS_RETENTION_DAYS_NON_CRITICAL)
     cutoff_unclassified = _utc_now() - timedelta(days=settings.NEWS_RETENTION_DAYS)
-    cutoff_outcomes = _utc_now() - timedelta(days=settings.OUTCOME_RETENTION_DAYS)
     cutoff_economic_events = _utc_now() - timedelta(days=settings.ECONOMIC_EVENT_RETENTION_DAYS)
 
     # Build a subquery of classified news IDs with their severity
@@ -51,6 +50,7 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
         db.query(News)
         .outerjoin(classified_ids_subq, News.id == classified_ids_subq.c.news_id)
         .filter(
+            News.archived_at.is_(None),
             or_(
                 # Classified as CRITICAL — long retention
                 and_(
@@ -73,33 +73,20 @@ def cleanup_expired_data(db: Session) -> dict[str, int]:
         .all()
     )
 
-    outcomes_to_remove = db.query(Outcome).filter(Outcome.checked_at < cutoff_outcomes).all()
-
     removed_news = len(news_to_remove)
-    removed_outcomes = len(outcomes_to_remove)
-
-    # Explicitly delete dependent records before News to avoid foreign key constraint errors
-    # This ensures cleanup works even on existing databases without CASCADE constraints
+    removed_outcomes = 0
+    # Statistical history has an independent lifetime: never delete results by
+    # news severity. The remaining News row is its minimal context snapshot.
     for news_item in news_to_remove:
-        # Delete Outcomes referencing the Signals being removed (pre-emptive,
-        # because the database-level CASCADE may not be present on existing schemas)
-        signal_ids = [
-            row[0] for row in
-            db.query(Signal.id).filter(Signal.news_id == news_item.id).all()
-        ]
-        if signal_ids:
-            db.query(Outcome).filter(Outcome.signal_id.in_(signal_ids)).delete(
-                synchronize_session=False
-            )
-        db.query(Signal).filter(Signal.news_id == news_item.id).delete(synchronize_session=False)
-        db.query(NewsAssetProcessing).filter(NewsAssetProcessing.news_id == news_item.id).delete(synchronize_session=False)
-        db.query(GoldNewsCache).filter(GoldNewsCache.news_id == news_item.id).delete(synchronize_session=False)
+        news_item.summary = None
+        news_item.full_text = None
+        news_item.full_text_failed = True
+        news_item.title = (news_item.title or "")[:1000]
+        news_item.archived_at = _utc_now()
 
-    for outcome in outcomes_to_remove:
-        db.delete(outcome)
-
-    for news_item in news_to_remove:
-        db.delete(news_item)
+    # Expired proposals contain private trade drafts and no longer authorize writes.
+    from app.models import VoiceProposal
+    db.query(VoiceProposal).filter(VoiceProposal.expires_at < _utc_now() - timedelta(days=1)).delete(synchronize_session=False)
 
     # Clean up old economic events (keep for 180 days by default)
     economic_events_to_remove = db.query(EconomicEvent).filter(

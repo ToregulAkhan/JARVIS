@@ -268,7 +268,7 @@
     if (text) fd.append("text", text);
     fd.append("session_id", SESSION_ID);
 
-    fetch("/api/voice", { method: "POST", body: fd, signal: controller.signal })
+    J.authFetch("/api/voice", { method: "POST", body: fd, signal: controller.signal })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
         // Если запрос был прерван пользователем — тихо выходим.
@@ -344,31 +344,7 @@
 
   // on* / javascript: атрибуты, прежде чем вставить HTML в документ.
 
-  function sanitizeHtml(html) {
-    var doc = new DOMParser().parseFromString(html, "text/html");
-    var strip = function (node) {
-      Array.prototype.slice.call(node.childNodes || []).forEach(function (ch) {
-        if (ch.nodeType === 1) {
-          var tag = ch.tagName.toLowerCase();
-          if (tag === "script" || tag === "style" || tag === "iframe" ||
-              tag === "object" || tag === "embed" || tag === "link") {
-            ch.remove(); return;
-          }
-          Array.prototype.slice.call(ch.attributes || []).forEach(function (a) {
-            var aName = a.name.toLowerCase();
-            var val = (a.value || "").trim().toLowerCase();
-            if (aName.indexOf("on") === 0 ||
-                ((aName === "href" || aName === "src") && val.indexOf("javascript:") === 0)) {
-              ch.removeAttribute(a.name);
-            }
-          });
-        }
-        strip(ch);
-      });
-    };
-    strip(doc.body);
-    return doc.body.innerHTML;
-  }
+  var sanitizeHtml = window.JARVIS.sanitizeHtml;
 
 
 
@@ -399,7 +375,18 @@
       var b = document.createElement("button");
       b.textContent = "Да, подтверждаю";
       b.style.cssText = "background:var(--green); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer;";
-      b.addEventListener("click", function () { sendVoice(null, "подтверждаю"); });
+      b.addEventListener("click", async function () {
+        b.disabled = true;
+        try {
+          var base = "/api/voice/proposals/" + encodeURIComponent(d.pending_proposal_id);
+          var consent = await J.authFetch(base + "/authorize", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({consent: true})});
+          if (!consent.ok) throw new Error("Предложение устарело");
+          var authorization = await consent.json();
+          var saved = await J.authFetch(base + "/confirm", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(authorization)});
+          if (!saved.ok) throw new Error("Не удалось подтвердить сделку");
+          b.textContent = "Сделка записана";
+        } catch (e) { b.textContent = e.message; b.disabled = false; }
+      });
       c.appendChild(b);
       answerEl.appendChild(c);
     }
@@ -1049,7 +1036,7 @@
     var fd = new FormData();
     fd.append("image", file);
 
-    fetch("/api/screenshots/analyze", { method: "POST", body: fd })
+    J.authFetch("/api/screenshots/analyze", { method: "POST", body: fd })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
         busy = false;

@@ -14,12 +14,12 @@
 
 Запуск:
     cd jarvis
-    python fix_screenshot_paths.py
+    python scripts/maintenance/fix_screenshot_paths.py
 """
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "trading_ai.db"
+DB_PATH = Path(__file__).resolve().parents[2] / "trading_ai.db"
 
 
 def main() -> None:

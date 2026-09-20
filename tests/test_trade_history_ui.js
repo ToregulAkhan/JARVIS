@@ -24,12 +24,12 @@ function renderHistory(trade) {
   return container.node.children[0].children[0];
 }
 
-for (const [amount, profit, color] of [[25, true, 'win'], [-12.5, false, 'loss'], [0, true, 'win'], [0, false, 'loss']]) {
+for (const [amount, profit, color] of [[25, true, 'win'], [-12.5, false, 'loss'], [0, true, 'breakeven'], [0, false, 'breakeven']]) {
   test(`history displays ${amount} dollars, is_profit=${profit}, without exit price`, () => {
     const card = renderHistory({
       id: 1, asset: 'XAUUSD', direction: 'SELL', status: 'CLOSED',
       entry_price: 2500, exit_price: null, lot_size: null,
-      result_pct: null, result_amount: amount, is_profit: profit,
+      result_pct: null, result_amount: amount, is_profit: profit, result_kind: color,
       opened_at: '2026-09-09T12:00:00', closed_at: null,
     });
     assert.equal(card.className, `trade-card ${color}`);
@@ -45,7 +45,7 @@ for (const [amount, profit, color] of [[25, true, 'win'], [-12.5, false, 'loss']
 
 test('history still displays percentage and dollar results for existing trades', () => {
   const card = renderHistory({ id: 2, status: 'CLOSED', result_pct: 1.25,
-    result_amount: 50, is_profit: true });
+    result_amount: 50, is_profit: true, result_kind: "win" });
   assert.equal(card.children[1].children[0].textContent, '+1.25%');
   assert.equal(card.children[1].children[1].textContent, '+50.00 $');
 });

@@ -20,7 +20,7 @@ def cot_api():
     app = FastAPI()
     app.include_router(router, prefix="/api")
     app.dependency_overrides[get_db] = lambda: session
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-API-Key": "test-local-key"}) as client:
         yield client, session
     session.close()
     engine.dispose()

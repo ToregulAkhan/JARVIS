@@ -502,7 +502,7 @@ def _format_market_history_result(results: list[dict], stats: dict | None) -> st
         trade_context = item.get("trade_context")
         if trade_context:
             result_pct = trade_context.get("result_pct")
-            profit_label = "прибыль" if trade_context.get("is_profit") else "убыток"
+            profit_label = _similarity_outcome_label(trade_context)
             pct_display = f"{result_pct:+.2f}%" if isinstance(result_pct, float) else "—"
             reason = trade_context.get("reason") or trade_context.get("notes") or "—"
             lines.append(f"  <b>Trade:</b> {profit_label}, {pct_display}")
@@ -518,24 +518,7 @@ def _format_market_history_result(results: list[dict], stats: dict | None) -> st
     return _truncate("\n".join(lines))
 
 
-def _similarity_outcome_label(ctx: dict) -> str:
-    """Human-readable outcome string for a trade/signal context block."""
-    result_pct = ctx.get("result_pct")
-    if isinstance(result_pct, (int, float)):
-        if result_pct > 0:
-            return f"✅ прибыль {result_pct:+.2f}%"
-        return f"❌ убыток {result_pct:+.2f}%"
-    was_correct = ctx.get("was_correct")
-    if was_correct is True:
-        return "✅ сигнал подтвердился"
-    if was_correct is False:
-        return "❌ сигнал не подтвердился"
-    is_profit = ctx.get("is_profit")
-    if is_profit is True:
-        return "✅ прибыль"
-    if is_profit is False:
-        return "❌ убыток"
-    return "—"
+from app.result_formatting import _similarity_outcome_label
 
 
 def _format_similar_situations_result(results: list[dict]) -> str:

@@ -4,8 +4,8 @@ REST-роутер локального сайта JARVIS.
 Все эндпоинты — тонкие обёртки: вызывают app.api.service, который дёргает
 существующие функции движков. Никакой новой бизнес-логики.
 
-Авторизация: пока отсутствует (localhost). Структура готова под JWT —
-достаточно навесить Depends(require_user) из app/auth/ на этот роутер.
+Все изменения требуют локальный X-API-Key. Для сетевого доступа весь сайт,
+включая финансовые GET-запросы, должен защищать reverse proxy.
 """
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ import logging
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import Request, APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api import service as api_service
@@ -47,7 +47,10 @@ from app.voice_assistant import handle_voice_audio
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["jarvis"])
+from app.api.auth import require_write_key
+
+# Every mutation, including expensive upload/voice requests, requires a key.
+router = APIRouter(tags=["jarvis"], dependencies=[Depends(require_write_key)])
 
 Db = Annotated[Session, Depends(get_db)]
 
@@ -78,50 +81,42 @@ def _not_found_ticker(exc: api_service.AssetNotFoundError) -> HTTPException:
 # Валидация загружаемого изображения (все screenshot-эндпоинты)
 # ---------------------------------------------------------------------------
 
-_IMAGE_MAGIC = (
-    (b"\xff\xd8\xff", "image/jpeg"),
-    (b"\x89PNG\r\n\x1a\n", "image/png"),
-    (b"GIF87a", "image/gif"),
-    (b"GIF89a", "image/gif"),
-)
+async def _read_bounded_upload(upload: UploadFile, limit: int) -> bytes:
+    # Read at most limit+1, even when called outside the ASGI middleware.
+    data = await upload.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(422, "Файл слишком большой")
+    if not data:
+        raise HTTPException(422, "Файл пустой")
+    return data
 
 
-def _sniff_image_mime(data: bytes) -> str | None:
-    """Определить mime по magic-байтам (не доверяем только content-type)."""
-    for magic, mime in _IMAGE_MAGIC:
-        if data[: len(magic)] == magic:
-            return mime
-    return None
+def _decode_image(data: bytes) -> str:
+    from io import BytesIO
+    import warnings
+    from PIL import Image, UnidentifiedImageError
+    # Decode pixels as well as verifying the container; MIME and magic can lie.
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(data)) as image:
+                if image.width * image.height > 20_000_000:
+                    raise ValueError("Image exceeds pixel limit")
+                mime = {"PNG": "image/png", "JPEG": "image/jpeg", "GIF": "image/gif", "WEBP": "image/webp"}.get(image.format)
+                if mime is None:
+                    raise ValueError("Unsupported image format")
+                image.verify()
+            with Image.open(BytesIO(data)) as image:
+                image.load()
+        return mime
+    except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise HTTPException(422, "Файл не является допустимым изображением") from exc
 
 
 async def _read_screenshot_upload(image: UploadFile) -> tuple[bytes, str]:
-    """Прочитать и проверить загруженное изображение. 422 при отказе.
-
-    Проверки: не пусто, ≤ MAX_SCREENSHOT_BYTES, content-type image/* или
-    magic-байты известного формата. Возвращает (байты, mime).
-    """
-    ctype = (image.content_type or "").lower()
-    data = await image.read()
-    if not data:
-        raise HTTPException(status_code=422, detail="Файл пустой — выберите изображение.")
-    if len(data) > api_service.MAX_SCREENSHOT_BYTES:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Файл слишком большой: максимум "
-                f"{api_service.MAX_SCREENSHOT_BYTES // (1024 * 1024)} MB."
-            ),
-        )
-    sniffed = _sniff_image_mime(data)
-    if sniffed is not None:
-        return data, sniffed
-    if ctype.startswith("image/"):
-        # Неизвестный image/* формат (webp и т.п.) — сохраняем как JPEG.
-        return data, "image/jpeg"
-    raise HTTPException(
-        status_code=422,
-        detail=f"Файл не является изображением (content-type: {ctype or 'не определён'}).",
-    )
+    from starlette.concurrency import run_in_threadpool
+    data = await _read_bounded_upload(image, api_service.MAX_SCREENSHOT_BYTES)
+    return data, await run_in_threadpool(_decode_image, data)
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +156,7 @@ def trades_stats(asset: str | None = Query(None), db: Db = None):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/news/period", response_model=NewsPeriodResponse)
+@router.get("/news/period", response_model=NewsPeriodResponse, description="Gold-only news analysis. Other assets return 422.")
 async def news_period(
     asset: str = Query("XAUUSD"),
     hours: int = Query(24, ge=1, le=720),
@@ -172,6 +167,8 @@ async def news_period(
         return await api_service.get_news_period_service(db, asset, hours)
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         # Непредвиденная ошибка пайплайна: не оставляем клиенту глухой
         # «Internal Server Error» — логируем traceback и отдаём понятный detail.
@@ -227,10 +224,12 @@ def sentiment(ticker: str, hours: int = Query(24, ge=1, le=720), db: Db = None):
 
 
 @router.post("/trades", response_model=TradeCreateResponse)
-def create_trade(payload: TradeCreateRequest, db: Db = None):
+def create_trade(payload: TradeCreateRequest, request: Request, db: Db = None):
     """Открытие сделки. Только с confirmed=true; иначе — предпросмотр без записи."""
     try:
-        return api_service.prepare_or_create_trade(db, payload.model_dump())
+        from app.idempotency import execute
+        return execute(db, request.headers.get("Idempotency-Key"), request.state.principal, "create-trade", payload.model_dump(),
+                       lambda commit: api_service.prepare_or_create_trade(db, payload.model_dump(), commit=commit))
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
     except ValueError as exc:
@@ -325,7 +324,7 @@ async def trade_screenshot(trade_id: int, image: UploadFile = File(...), db: Db 
 class BalanceTxRequest(BaseModel):
     asset: str = "XAUUSD"
     tx_type: Literal["DEPOSIT", "WITHDRAWAL"]
-    amount: float
+    amount: float = Field(gt=0, le=1e15, allow_inf_nan=False)
 
 
 class BalanceTxResponse(BaseModel):
@@ -334,12 +333,12 @@ class BalanceTxResponse(BaseModel):
 
 
 @router.post("/portfolio/balance", response_model=BalanceTxResponse)
-def portfolio_balance(payload: BalanceTxRequest, db: Db = None):
+def portfolio_balance(payload: BalanceTxRequest, request: Request, db: Db = None):
     """Пополнить/снять баланс — тонкая обёртка portfolio_engine."""
     try:
-        return api_service.record_balance_tx_service(
-            db, payload.asset, payload.tx_type, payload.amount
-        )
+        from app.idempotency import execute
+        return execute(db, request.headers.get("Idempotency-Key"), request.state.principal, "balance", payload.model_dump(),
+                       lambda commit: api_service.record_balance_tx_service(db, payload.asset, payload.tx_type, payload.amount, commit=commit))
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
     except ValueError as exc:
@@ -432,8 +431,8 @@ async def similar_situations(
 
 @router.post("/similar-situations", response_model=SimilarSituationsResponse)
 async def similar_situations_with_image(
-    asset: str = Form("XAUUSD"),
-    description: str | None = Form(None),
+    asset: str = Form("XAUUSD", max_length=50),
+    description: str | None = Form(None, max_length=10000),
     image: Annotated[UploadFile | None, File()] = None,
     db: Db = None,
 ):
@@ -487,11 +486,7 @@ def screenshot_image(screenshot_id: int, db: Db = None) -> FileResponse:
     path = api_service.get_screenshot_image_file(db, screenshot_id)
     if path is None:
         raise HTTPException(status_code=404, detail="Скриншот не найден.")
-    media_type = (
-        "image/png"
-        if path.suffix.lower() == ".png"
-        else ("image/gif" if path.suffix.lower() == ".gif" else "image/jpeg")
-    )
+    media_type = {".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
     return FileResponse(path, media_type=media_type)
 
 
@@ -529,9 +524,10 @@ _VOICE_HELP = "Передайте audio (multipart) либо text — транс
 
 @router.post("/voice", response_model=VoiceResponse)
 async def voice(
+    request: Request,
     audio: Annotated[UploadFile | None, File(description="Запись с микрофона")] = None,
-    text: Annotated[str | None, Form(description="Готовая текстовая реплика (без STT)")] = None,
-    session_id: Annotated[str | None, Form()] = None,
+    text: Annotated[str | None, Form(description="Готовая текстовая реплика (без STT)", max_length=10000)] = None,
+    session_id: Annotated[str | None, Form(max_length=128)] = None,
     db: Db = None,
 ):
     """Голосовая реплика: STT → LLM function-calling → ответ на русском → TTS.
@@ -542,9 +538,37 @@ async def voice(
         transcript = text.strip()
         audio_bytes = None
     elif audio is not None and audio.filename:
-        audio_bytes = await audio.read()
+        audio_bytes = await _read_bounded_upload(audio, 16 * 1024 * 1024)
         transcript = None
     else:
         raise HTTPException(status_code=422, detail=_VOICE_HELP)
 
-    return await handle_voice_audio(db, audio_bytes, transcript, session_id)
+    from app.voice_assistant import _get_session
+    # Bind the conversation to the credential, not the caller-supplied ID alone.
+    owned_id = request.state.principal + ":" + (session_id or __import__("uuid").uuid4().hex)
+    _, session = _get_session(owned_id)
+    session["principal"] = request.state.principal
+    result = await handle_voice_audio(db, audio_bytes, transcript, owned_id)
+    result["session_id"] = session_id or owned_id.split(":", 1)[1]
+    return result
+
+
+class ProposalConsent(BaseModel):
+    consent: Literal[True]
+
+
+class ProposalConfirmation(BaseModel):
+    token: str
+
+
+@router.post("/voice/proposals/{proposal_id}/authorize")
+def authorize_proposal(proposal_id: str, payload: ProposalConsent, request: Request, db: Db):
+    from app.trade_proposals import authorize
+    # A new explicit user action mints a token; no tool exposes this operation.
+    return {"token": authorize(db, proposal_id, request.state.principal)}
+
+
+@router.post("/voice/proposals/{proposal_id}/confirm", response_model=TradeCreateResponse)
+def confirm_proposal(proposal_id: str, payload: ProposalConfirmation, request: Request, db: Db):
+    from app.trade_proposals import confirm
+    return confirm(db, proposal_id, payload.token, request.state.principal)

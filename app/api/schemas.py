@@ -16,6 +16,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.trade_validation import TradeInput, Price, Cash, Volume
 from app.ai_schemas import AssetReport, PeriodReport
 
 
@@ -148,6 +149,9 @@ class StrategyAvgRRRow(BaseModel):
 
 
 class DrawdownStats(BaseModel):
+    return_pct: float | None = None
+    equity_curve: list[dict] = Field(default_factory=list)
+    data_complete: bool = True
     """Return of journal_engine.get_max_drawdown_by_balance."""
 
     model_config = ConfigDict(extra="ignore")
@@ -243,6 +247,8 @@ class AssetReportResponse(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    cached: bool = False
+    cache_age_seconds: int = 0
     empty: bool = False
     message: Optional[str] = None
     ticker: str = ""
@@ -339,9 +345,9 @@ class TradeCloseRequest(BaseModel):
     цене (иначе result_pct посчитается от бессмысленного значения).
     """
 
-    exit_price: float = Field(gt=0)
+    exit_price: Price
     notes: Optional[str] = None
-    result_amount: Optional[float] = None
+    result_amount: Cash | None = None
     is_profit: Optional[bool] = None
 
 
@@ -388,30 +394,13 @@ class SimilarSituationsResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class TradeCreateRequest(BaseModel):
-    """Тело запроса на открытие сделки.
-
-    `confirmed: bool` — обязательное подтверждение на уровне API. Без
-    `confirmed=true` сделка НЕ создаётся: возвращается только предпросмотр.
-    """
-
-    asset: str = Field(min_length=1)
-    direction: Literal["BUY", "SELL"]
-    entry_price: float = Field(gt=0, allow_inf_nan=False)
-    exit_price: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
-    stop_loss: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
-    take_profit: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
-    strategy_tag: Optional[str] = None
-    notes: Optional[str] = None
-    reason: Optional[str] = None
-    result_amount: Optional[float] = None
-    is_profit: Optional[bool] = None
-    status: Literal["OPEN", "CLOSED"] = "OPEN"
-    lot_size: Optional[float] = None
+class TradeCreateRequest(TradeInput):
+    # The same domain schema is used by non-HTTP callers before persistence.
     confirmed: bool = False
 
 
 class TradeOut(BaseModel):
+    result_kind: Literal["open", "win", "loss", "breakeven", "unknown"] = "unknown"
     """Сериализация записи Trade (как в журнале)."""
 
     id: int
@@ -424,7 +413,7 @@ class TradeOut(BaseModel):
     opened_at: datetime
     closed_at: Optional[datetime] = None
     result_pct: Optional[float] = None
-    result_amount: Optional[float] = None
+    result_amount: Cash | None = None
     is_profit: Optional[bool] = None
     lot_size: Optional[float] = None
     strategy_tag: Optional[str] = None
@@ -537,6 +526,7 @@ class BrokerStatusResponse(BaseModel):
 
 
 class VoiceResponse(BaseModel):
+    pending_proposal_id: str | None = None
     session_id: str
     transcript: str
     answer: str

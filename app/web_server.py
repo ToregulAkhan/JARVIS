@@ -1,19 +1,11 @@
-"""
-Локальный веб-сервер JARVIS (Этап 1).
+"""Local dashboard and REST API on 127.0.0.1:8010.
 
-Только сайт: REST API поверх движков + статика + POST /api/voice.
-Telegram-бот, планировщики и cleanup здесь НЕ поднимаются — они живут в
-app/main.py (порт 8000). Сайт слушает 127.0.0.1:8010 и не публикуется наружу.
-
-Запуск:
-    uvicorn app.web_server:app --host 127.0.0.1 --port 8010
-
-JWT-готовность: роутер использует Depends(get_db); при добавлении авторизации
-(Этап 2) на app/api/routes.py навешивается Depends(require_user) — схемы
-ответов уже чистые, без поля "user".
+Background tasks run separately in app.worker. Network access requires an
+ authenticating reverse proxy; writes also require the local X-API-Key.
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
 
@@ -31,7 +23,18 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="Trading AI Assistant — Web JARVIS", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app):
+    from app.api.auth import warn_auth_configuration
+    warn_auth_configuration()
+    init_db()
+    yield
+
+
+app = FastAPI(title="Trading AI Assistant — Web JARVIS", version="0.1.0", lifespan=lifespan)
+from app.api.body_limit import BodyLimitMiddleware
+app.add_middleware(BodyLimitMiddleware)
+
 
 
 @app.exception_handler(ResponseValidationError)
@@ -73,10 +76,6 @@ app.add_middleware(
 )
 
 
-@app.on_event("startup")
-def _startup() -> None:
-    """Создать таблицы, если их ещё нет (локальный сайт)."""
-    init_db()
 
 
 app.include_router(api_router, prefix="/api")

@@ -28,6 +28,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from openai import OpenAI
+from app.ai_limits import limited_completion
 
 from app.article_fetcher import cap_text
 from app.assets import get_asset, normalize_ticker
@@ -148,7 +149,7 @@ def _is_retryable(error: Exception) -> bool:
 def ai_unavailable_message() -> str | None:
     """
     Return a user-facing explanation when AI is unavailable.
-    
+
     Checks if OpenRouter's daily free-model quota is exhausted.
     Returns a specific message if so, otherwise None.
     """
@@ -209,7 +210,7 @@ def _call_completion(
                     kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
                 if empty_retried:
                     kwargs["timeout"] = _EMPTY_RESPONSE_RETRY_TIMEOUT
-                response = client.chat.completions.create(**kwargs)
+                response = limited_completion(client.chat.completions.create, **kwargs)
 
                 content = response.choices[0].message.content
                 if not content:
@@ -1123,7 +1124,7 @@ def _call_vision_completion(image_b64: str, mime_type: str, *, label: str) -> st
         logger.info(f"Attempting vision model: {model_name} for {label}")
         for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
             try:
-                response = client.chat.completions.create(
+                response = limited_completion(client.chat.completions.create,
                     model=model_name,
                     temperature=0.0,
                     messages=[
@@ -1489,7 +1490,7 @@ def _process_gold_news_item(title: str) -> dict:
     Send ONE request to the AI asking for relevance-to-gold, severity, and
     translation in a single JSON response.  Reuses the existing
     _call_completion helper from app/ai_analyzer.py.
-    
+
     Returns {"relevant_to_gold": bool, "severity": str, "translated_title": str}
     On failure / invalid JSON — returns relevance False, severity HIGH, and no title.
     (fail closed — exclude the item from display entirely).

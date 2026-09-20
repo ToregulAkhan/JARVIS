@@ -105,7 +105,9 @@ def test_init_db_adds_hash_to_legacy_schema(monkeypatch):
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE screenshot_analyses (id INTEGER PRIMARY KEY, image_path VARCHAR(500), raw_analysis_json TEXT)"))
     monkeypatch.setattr(models, "engine", engine)
-    models.init_db()
+    from app.migrate import upgrade_database
+    upgrade_database(engine)
+    upgrade_database(engine)
     models.init_db()
     columns = {c["name"] for c in inspect(engine).get_columns("screenshot_analyses")}
     assert {"image_hash", "pattern_direction"} <= columns

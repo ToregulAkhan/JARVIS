@@ -54,7 +54,7 @@ def client(db_engine):
         session.close()
 
     app.dependency_overrides[get_db] = _override
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Key": "test-local-key"}) as c:
         yield c
     app.dependency_overrides.pop(get_db, None)
 
@@ -522,20 +522,14 @@ def test_asset_report_cache_expires(monkeypatch):
     import app.api.service as svc
     monkeypatch.setattr(svc, "async_generate_asset_report", fake_generate)
 
-    # Счётчик вызовов: первые 2 (от первого get_asset_report_service) → 0.0,
-    # все последующие (включая asyncio internals) → 400.0 (> TTL 300).
-    call_n = [0]
-
-    def mock_monotonic():
-        call_n[0] += 1
-        return 0.0 if call_n[0] <= 2 else 400.0
-
-    monkeypatch.setattr(svc.time, "monotonic", mock_monotonic)
+    now = [0.0]
+    monkeypatch.setattr(svc.time, "monotonic", lambda: now[0])
 
     import asyncio
     loop = asyncio.new_event_loop()
     try:
         r1 = loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
+        now[0] = 400.0
         r2 = loop.run_until_complete(svc.get_asset_report_service(None, "XAUUSD"))
     finally:
         loop.close()
@@ -970,8 +964,12 @@ def test_similar_situations_insufficient_history_route(monkeypatch, client):
 
 
 def _png_bytes() -> bytes:
-    """Минимально валидный PNG (magic-байты достаточно для _sniff_image_mime)."""
-    return b"\x89PNG\r\n\x1a\n" + b"fakepngdata"
+    # Exercise actual decoding, not a forged magic header.
+    from io import BytesIO
+    from PIL import Image
+    buffer = BytesIO()
+    Image.new("RGB", (2, 2)).save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def test_screenshots_analyze_ok(monkeypatch, client, db_session):
@@ -1308,3 +1306,38 @@ def test_pnl_calendar_bad_month_422(client):
     assert r.status_code == 422
     r = client.get("/api/trades/pnl-calendar?asset=XAUUSD&month=august")
     assert r.status_code == 422
+
+
+def test_screenshot_rejects_forged_mime(client):
+    response = client.post("/api/screenshots/analyze", files={"image": ("fake.png", b"not an image", "image/png")})
+    assert response.status_code == 422
+
+
+def test_period_news_rejects_non_gold(client):
+    response = client.get("/api/news/period?asset=EURUSD")
+    assert response.status_code == 422
+    assert "XAUUSD" in response.json()["detail"]
+
+
+def test_trade_creation_idempotency(client, db_session):
+    from app.models import Trade
+    payload = {"asset": "XAUUSD", "direction": "BUY", "entry_price": 2500, "confirmed": True}
+    headers = {"Idempotency-Key": "trade-retry-1"}
+    first = client.post("/api/trades", json=payload, headers=headers)
+    second = client.post("/api/trades", json=payload, headers=headers)
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert db_session.query(Trade).count() == 1
+    conflict = client.post("/api/trades", json={**payload, "entry_price": 2501}, headers=headers)
+    assert conflict.status_code == 409
+
+
+def test_balance_creation_idempotency(client, db_session):
+    from app.models import BalanceTransaction
+    payload = {"asset": "XAUUSD", "tx_type": "DEPOSIT", "amount": 100}
+    headers = {"Idempotency-Key": "balance-retry-1"}
+    first = client.post("/api/portfolio/balance", json=payload, headers=headers)
+    second = client.post("/api/portfolio/balance", json=payload, headers=headers)
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert db_session.query(BalanceTransaction).count() == 1

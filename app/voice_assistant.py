@@ -15,8 +15,13 @@ TTS провайдер выбирается настройкой VOICE_TTS_PROVI
 """
 from __future__ import annotations
 
+import asyncio
+import functools
+import inspect
+from contextvars import ContextVar
 import base64
 import json
+from app.ai_limits import limited_completion
 import logging
 import re
 import threading
@@ -100,12 +105,9 @@ SYSTEM_PROMPT = (
     "реально получен, либо никаких обещаний будущих действий не должно "
     "быть в тексте.\n"
     "Правила открытия сделок: используй ТОЛЬКО инструмент propose_new_trade. "
-    "Сначала вызови его с confirmed=false — получишь предпросмотр сделки. Затем "
-    "ОБЯЗАТЕЛЬНО задай пользователю явный вопрос на подтверждение, перечислив "
-    "параметры (актив, направление, цена входа, стоп, тейк). Создавать сделку "
-    "(confirmed=true) можно только если пользователь явно подтвердил её в "
-    "этой или предыдущей реплике. Если инструмент вернул ошибку или просьбу "
-    "уточнить параметры — спроси пользователя и не создавай сделку.\n"
+    "Инструмент создаёт только черновик с confirmed=false. Перечисли параметры "
+    "и попроси подтвердить их отдельной кнопкой интерфейса. Никогда не вызывай "
+    "confirmed=true: модель не имеет права записывать сделку, даже после ответа да.\n"
     "\n"
     "Твой финальный ответ — JSON с двумя полями:\n"
     "- speech: краткая голосовая сводка (4-7 предложений) связным разговорным "
@@ -277,7 +279,7 @@ TOOLS: list[dict] = [
             "name": "propose_new_trade",
             "description": (
                 "ПРЕДЛОЖИТЬ новую сделку (НЕ создавать без подтверждения). "
-                "При confirmed=false возвращает предпросмотр сделки; при confirmed=true создаёт её в журнале. "
+                "Создаёт только черновик. Запись выполняется сервером после отдельного подтверждения кнопкой. "
                 "Сначала спроси пользователя про параметры, которые не названы вслух."
             ),
             "parameters": {
@@ -291,7 +293,7 @@ TOOLS: list[dict] = [
                     "lot_size": {"type": "number"},
                     "strategy_tag": {"type": "string"},
                     "reason": {"type": "string"},
-                    "confirmed": {"type": "boolean", "default": False},
+                    "confirmed": {"type": "boolean", "const": False, "default": False},
                 },
                 "required": ["ticker", "direction"],
             },
@@ -356,16 +358,63 @@ _sessions: dict[str, dict[str, Any]] = {}
 _sessions_lock = threading.Lock()
 
 
+_SESSION_TTL = 1800
+_MAX_SESSIONS = 1024
+_active_voice_session = ContextVar("active_voice_session", default=None)
+
+
 def _get_session(session_id: str | None) -> tuple[str, dict[str, Any]]:
-    """Вернуть (session_id, session). Без id — создаём новую сессию и отдаём её id."""
+    now = time.monotonic()
     with _sessions_lock:
-        if not session_id:
-            session_id = uuid.uuid4().hex
+        session_id = session_id or uuid.uuid4().hex
+        # Never evict a session with a request running or waiting for its lock.
+        for key, value in list(_sessions.items()):
+            if not value.get("active", 0) and now - value.get("last_used", now) > _SESSION_TTL:
+                del _sessions[key]
         session = _sessions.get(session_id)
         if session is None:
-            session = {"history": [], "pending_trade": None, "id": session_id}
+            if len(_sessions) >= _MAX_SESSIONS:
+                idle = [key for key, value in _sessions.items() if not value.get("active", 0)]
+                if not idle:
+                    from fastapi import HTTPException
+                    raise HTTPException(429, "Too many active voice sessions")
+                del _sessions[min(idle, key=lambda key: _sessions[key]["last_used"])]
+            session = {"history": [], "pending_trade": None, "id": session_id,
+                       "request_lock": threading.Lock(), "active": 0,
+                       "principal": session_id.split(":", 1)[0] if ":" in session_id else session_id}
             _sessions[session_id] = session
+        session["last_used"] = now
         return session_id, session
+
+
+def _serialize_voice(func):
+    @functools.wraps(func)
+    async def wrapped(*args, **kwargs):
+        bound = inspect.signature(func).bind(*args, **kwargs)
+        sid, session = _get_session(bound.arguments.get("session_id"))
+        bound.arguments["session_id"] = sid
+        if _active_voice_session.get() == sid:
+            return await func(*bound.args, **bound.kwargs)
+        with _sessions_lock:
+            session["active"] += 1
+        acquired = False
+        token = None
+        try:
+            # Nonblocking acquisition works across loops; cancellation cannot leak a lock.
+            while not session["request_lock"].acquire(blocking=False):
+                await asyncio.sleep(0.01)
+            acquired = True
+            token = _active_voice_session.set(sid)
+            return await func(*bound.args, **bound.kwargs)
+        finally:
+            if token is not None:
+                _active_voice_session.reset(token)
+            if acquired:
+                session["request_lock"].release()
+            with _sessions_lock:
+                session["active"] -= 1
+                session["last_used"] = time.monotonic()
+    return wrapped
 
 
 def _append_turn(session: dict[str, Any], messages: list[dict]) -> None:
@@ -377,12 +426,13 @@ def _append_turn(session: dict[str, Any], messages: list[dict]) -> None:
     history = session["history"]
     history.extend(messages)
     max_len = settings.VOICE_SESSION_HISTORY_TURNS * 6
-    while len(history) > max_len:
+    while len(history) > max_len or len(json.dumps(history, ensure_ascii=False)) > 64000:
         idx = 1
         while idx < len(history) and history[idx].get("role") != "user":
             idx += 1
         if idx >= len(history):
-            break  # вся история — одна реплика, не трогаем её
+            history.clear()  # A single oversized tool round must also obey the cap.
+            break
         del history[:idx]
 
 
@@ -586,29 +636,13 @@ async def _handle_propose_trade(
             }
         payload = _trade_args_to_payload(args)
         result = await run_blocking(api_service.prepare_or_create_trade, db, {**payload, "confirmed": False})
-        session["pending_trade"] = {"payload": payload, "created_at": time.time()}
+        from app.trade_proposals import create_proposal
+        proposal_id = await run_blocking(create_proposal, db, payload, session.get("principal", "internal"))
+        session["pending_trade"] = {"payload": payload, "created_at": time.time(), "id": proposal_id}
         return result
 
-    # Подтверждение
-    pending = session.get("pending_trade")
-    if not pending:
-        return {
-            "status": "stale",
-            "message": "Отложенная сделка не найдена. Попросите пользователя назвать параметры заново.",
-        }
-    if time.time() - pending["created_at"] > settings.VOICE_PENDING_TRADE_TTL_SECONDS:
-        session["pending_trade"] = None
-        return {
-            "status": "stale",
-            "message": "Заявка на сделку устарела. Попросите пользователя повторить параметры.",
-        }
-
-    payload = pending["payload"]
-    session["pending_trade"] = None
-    result = await run_blocking(
-        api_service.prepare_or_create_trade, db, {**payload, "confirmed": True}
-    )
-    return result
+    # The model can propose, but only the separate user-consent endpoint can commit.
+    return {"status": "confirmation_required", "message": "Подтвердите предложение кнопкой в интерфейсе."}
 
 
 async def _execute_tool(
@@ -854,7 +888,7 @@ async def _run_tool_loop(
 
         t_llm = time.monotonic()
         try:
-            response = await run_blocking(client.chat.completions.create, **kwargs)
+            response = await run_blocking(limited_completion, client.chat.completions.create, **kwargs)
         except Exception as exc:
             # response_format с json_schema может не поддерживаться моделью —
             # повторяем без него (fallback на текстовый парсинг).
@@ -866,7 +900,7 @@ async def _run_tool_loop(
             try:
                 t_llm = time.monotonic()
                 response = await run_blocking(
-                    client.chat.completions.create, **kwargs
+                    limited_completion, client.chat.completions.create, **kwargs
                 )
             except Exception as exc2:
                 logger.warning(f"LLM tool-loop call failed: {exc2}")
@@ -903,7 +937,7 @@ async def _run_tool_loop(
                 ]
                 try:
                     reformat_resp = await run_blocking(
-                        client.chat.completions.create,
+                        limited_completion, client.chat.completions.create,
                         model=model,
                         messages=reformat_history,
                         max_tokens=1500,
@@ -1019,6 +1053,7 @@ def _is_meaningless_transcript(text: str) -> bool:
     return False
 
 
+@_serialize_voice
 async def handle_voice_audio(
     db: Session,
     audio_bytes: bytes | None,
@@ -1034,6 +1069,8 @@ async def handle_voice_audio(
         )
 
     transcript = str(transcript or "").strip()
+    if len(transcript) > 10000:
+        return {"error": "Реплика слишком длинная (максимум 10000 символов)."}
     logger.info("[stt] transcript: %r", transcript[:80])
     if not transcript:
         return {"error": "Не удалось распознать речь. Попробуйте ещё раз."}
@@ -1085,10 +1122,18 @@ def _parse_structured_response(content: str) -> tuple[str, str]:
     return content, content
 
 
+@_serialize_voice
 async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
     t0 = time.monotonic()
 
     session_id, session = _get_session(session_id)
+
+    pending = session.get("pending_trade")
+    if pending and pending.get("id"):
+        from app.trade_proposals import is_pending
+        # A button confirmation in another request must clear the old proposal.
+        if not await run_blocking(is_pending, db, pending["id"], session["principal"]):
+            session["pending_trade"] = None
 
     history = session["history"]
     history.append({"role": "user", "content": text})
@@ -1144,5 +1189,6 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         "similar_situations_images": similar_images,
         "chart_b64": chart_b64,
         "pending_confirmation": session.get("pending_trade") is not None,
+        "pending_proposal_id": (session.get("pending_trade") or {}).get("id"),
         "error": None,
     }

@@ -480,6 +480,17 @@ def _ai_summarize(data: dict, fallback: str) -> str:
 # Main entry point
 # ---------------------------------------------------------------------------
 
+def get_premium_discount_zone(high: float, low: float, price: float) -> dict:
+    """Classify the current impulse range; equilibrium is strictly within 45-55%."""
+    import math
+    if not all(math.isfinite(value) for value in (high, low, price)) or high <= low:
+        return {"zone": "equilibrium", "percent": None, "invalid_range": True}
+    percent = (price - low) / (high - low) * 100
+    # Extract the existing rule so boundaries and invalid ranges are testable.
+    zone = "equilibrium" if 45 < percent < 55 else "premium" if percent >= 55 else "discount"
+    return {"zone": zone, "percent": percent, "invalid_range": False}
+
+
 def build_market_analysis() -> dict:
     """Main entry point used by telegram_handlers.py."""
     asset = "XAUUSD"
@@ -545,13 +556,8 @@ def build_market_analysis() -> dict:
     high, low = _find_impulse_leg_range(
         h1 if not h1.empty else h4, current_price, lookback=100
     )
-    mid = (high + low) / 2
-    if abs(current_price - mid) < (high - low) * 0.05:
-        premium_discount = "Equilibrium"
-    elif current_price > mid:
-        premium_discount = "Premium Zone"
-    else:
-        premium_discount = "Discount Zone"
+    zone = get_premium_discount_zone(high, low, current_price)
+    premium_discount = {"equilibrium": "Equilibrium", "premium": "Premium Zone", "discount": "Discount Zone"}[zone["zone"]]
 
     # --- momentum + divergence (new) ---
     momentum_source = h1 if not h1.empty else h4

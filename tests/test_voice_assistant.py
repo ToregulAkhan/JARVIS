@@ -306,7 +306,8 @@ async def test_response_format_included_in_final_round(monkeypatch, clean_sessio
     with the expected json_schema."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
-    script = [_content_msg(json.dumps({
+    monkeypatch.setattr(va, "_execute_tool", AsyncMock(return_value={"total": 0}))
+    script = [_tool_msg("get_trade_stats", {}), _content_msg(json.dumps({
         "speech": "Short answer.",
         "detail": "Detailed answer.",
     }))]
@@ -484,8 +485,8 @@ async def test_propose_trade_without_confirmation(monkeypatch, clean_sessions, d
 
 
 @pytest.mark.asyncio
-async def test_confirm_trade_creates_it(monkeypatch, clean_sessions, db_session):
-    """Second call with confirmed=true -> trade created."""
+async def test_model_confirmation_cannot_create_trade(monkeypatch, clean_sessions, db_session):
+    """Even a later model call cannot bypass explicit server consent."""
     _monkeypatch_tts(monkeypatch, b"<mp3>")
 
     def fake_propose(db, payload):
@@ -535,8 +536,11 @@ async def test_confirm_trade_creates_it(monkeypatch, clean_sessions, db_session)
     r2 = await handle_voice_audio(
         db_session, audio_bytes=None, transcript="da podtverzhdayu", session_id="s5"
     )
-    assert r2["pending_confirmation"] is False
+    assert r2["pending_confirmation"] is True
     assert r2["error"] is None
+    from app.models import Trade
+    assert db_session.query(Trade).count() == 0
+    assert r2["tool_results"][0]["data"]["status"] == "confirmation_required"
 
 
 # ---------------------------------------------------------------------------

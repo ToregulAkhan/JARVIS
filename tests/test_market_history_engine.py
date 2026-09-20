@@ -187,6 +187,8 @@ def test_build_candidate_payload_includes_trade_context(db_session):
         "notes": trade.notes,
         "result_pct": trade.result_pct,
         "is_profit": trade.is_profit,
+        "result_amount": None,
+        "result_kind": "loss",
     }
 
 

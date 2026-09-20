@@ -6,6 +6,7 @@ Returns bars in reverse chronological order (newest first) → must reverse befo
 """
 
 import logging
+import re
 import time
 from typing import Optional
 
@@ -15,6 +16,15 @@ import requests
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _redact(value: object) -> str:
+    """Provider errors may echo the request URL or the supplied API key."""
+    text = str(value)
+    key = settings.TWELVEDATA_API_KEY
+    if key:
+        text = text.replace(key, "[REDACTED]")
+    return re.sub(r"(?i)(apikey[=:\s]+)[^&\s\"'<>]+", r"\1[REDACTED]", text)
 
 # Timeframe mapping: standard interval strings → Twelve Data API format
 TIMEFRAME_MAP = {
@@ -90,7 +100,7 @@ def get_twelvedata_ohlc(
         response.raise_for_status()
     except requests.RequestException as e:
         logger.warning(
-            f"Twelve Data HTTP error for {symbol}/{timeframe}: {type(e).__name__}: {e}"
+            f"Twelve Data HTTP error for {symbol}/{timeframe}: {type(e).__name__}: {_redact(e)}"
         )
         return None
 
@@ -98,7 +108,7 @@ def get_twelvedata_ohlc(
         data = response.json()
     except ValueError as e:
         logger.warning(
-            f"Twelve Data JSON parse error for {symbol}/{timeframe}: {e}"
+            f"Twelve Data JSON parse error for {symbol}/{timeframe}: {_redact(e)}"
         )
         return None
 
@@ -106,7 +116,7 @@ def get_twelvedata_ohlc(
     if data.get("status") == "error":
         message = data.get("message", "unknown error")
         logger.warning(
-            f"Twelve Data API error for {symbol}/{timeframe}: {message}"
+            f"Twelve Data API error for {symbol}/{timeframe}: {_redact(message)}"
         )
         return None
 
@@ -133,7 +143,7 @@ def get_twelvedata_ohlc(
                 }
             )
         except (KeyError, ValueError, TypeError) as e:
-            logger.debug(f"Twelve Data: failed to parse bar {bar}: {e}")
+            logger.debug("Twelve Data: failed to parse bar: %s", _redact(e))
             continue
 
     if not rows:

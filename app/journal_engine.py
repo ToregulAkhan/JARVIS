@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models import BalanceTransaction, Trade
+from app.trade_result import result_kind
 
 
 def _utc_now() -> datetime:
@@ -30,30 +31,25 @@ def log_trade(
     is_profit: Optional[bool] = None,
     status: str = "OPEN",
     lot_size: Optional[float] = None,
+    *, commit: bool = True,
 ) -> Trade:
     """Create a new trade and persist it.
     
-    If exit_price and result_amount/is_profit are provided, the trade will be
-    created with status="CLOSED" and all result fields populated.
+    Status is explicit. CLOSED accepts an exit quote or a cash result and always
+    records closed_at; OPEN does not infer closure from other fields.
     """
-    trade = Trade(
-        asset=asset,
-        direction=direction,
-        entry_price=entry_price,
-        exit_price=exit_price,
-        stop_loss=stop_loss,
-        take_profit=take_profit,
-        opened_at=_utc_now(),
-        strategy_tag=strategy_tag,
-        notes=notes,
-        reason=reason,
-        result_amount=result_amount,
-        is_profit=is_profit,
-        status=status,
-        lot_size=lot_size,
-    )
-    
-    # If closing the trade immediately, compute result_pct
+    from app.trade_validation import TradeInput
+    values = TradeInput(asset=asset, direction=direction, entry_price=entry_price,
+        exit_price=exit_price, stop_loss=stop_loss, take_profit=take_profit,
+        strategy_tag=strategy_tag, notes=notes, reason=reason, result_amount=result_amount,
+        is_profit=is_profit, status=status, lot_size=lot_size).model_dump()
+    trade = Trade(**values, opened_at=_utc_now())
+    entry_price, exit_price = trade.entry_price, trade.exit_price
+
+    # Cash-only closes still belong to a reporting date even without an exit quote.
+    if status == "CLOSED":
+        trade.closed_at = _utc_now()
+    # Price return is optional and must not gate the close timestamp.
     if status == "CLOSED" and exit_price is not None:
         if direction == "SELL":
             raw_pct = (entry_price - exit_price) / entry_price * 100.0
@@ -63,7 +59,7 @@ def log_trade(
         trade.closed_at = _utc_now()
     
     db.add(trade)
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(trade)
     return trade
 
@@ -85,26 +81,29 @@ def close_trade(
     - Stores user-provided result_amount and is_profit if provided.
     - Returns None if trade_id not found or already closed.
     """
+    from app.trade_validation import finite_number
+    exit_price = finite_number(exit_price, positive=True)
+    if result_amount is not None:
+        result_amount = finite_number(result_amount)
     trade: Optional[Trade] = db.query(Trade).filter(Trade.id == trade_id).first()
     if trade is None or trade.status == "CLOSED":
         return None
-
-    trade.exit_price = exit_price
-    trade.closed_at = _utc_now()
-    trade.status = "CLOSED"
 
     if trade.direction == "SELL":
         raw_pct = (trade.entry_price - exit_price) / trade.entry_price * 100.0
     else:
         raw_pct = (exit_price - trade.entry_price) / trade.entry_price * 100.0
-    trade.result_pct = round(raw_pct, 4)
-
-    if notes is not None:
-        trade.notes = notes
-    if result_amount is not None:
-        trade.result_amount = result_amount
-    if is_profit is not None:
-        trade.is_profit = is_profit
+    values = {"exit_price": exit_price, "closed_at": _utc_now(), "status": "CLOSED", "result_pct": round(raw_pct, 4)}
+    for name, value in (("notes", notes), ("result_amount", result_amount), ("is_profit", is_profit)):
+        if value is not None:
+            values[name] = value
+    # Only one closer can transition OPEN -> CLOSED, even after a stale read.
+    changed = db.query(Trade).filter(Trade.id == trade_id, Trade.status == "OPEN",
+                                   Trade.entry_price == trade.entry_price,
+                                   Trade.direction == trade.direction).update(values, synchronize_session=False)
+    if changed != 1:
+        db.rollback()
+        return None
 
     db.commit()
     db.refresh(trade)
@@ -163,9 +162,8 @@ def _closed_trades(db: Session, asset: Optional[str] = None) -> list[Trade]:
 def compute_trade_stats(db: Session, asset: Optional[str] = None) -> dict:
     """Compute journal statistics from existing trade history (no separate DB).
 
-    All profit/loss figures are expressed in result_pct (%) since it is the
-    one field guaranteed to be populated for every CLOSED trade regardless
-    of which logging flow was used. Average RR is computed only from trades
+    Wins/losses use the shared cash-first result classification.
+    Percentage metrics describe instrument price returns, which can be missing. Average RR is computed only from trades
     that recorded both stop_loss and take_profit (planned reward/risk).
     """
     closed = _closed_trades(db, asset)
@@ -195,15 +193,15 @@ def compute_trade_stats(db: Session, asset: Optional[str] = None) -> dict:
     rr_values = []
 
     for t in closed:
-        pct = t.result_pct if t.result_pct is not None else 0.0
-        pct_values.append(pct)
-        is_win = t.is_profit if t.is_profit is not None else (pct > 0)
-        if is_win:
-            wins += 1
-            total_profit_pct += pct
-        else:
-            losses += 1
-            total_loss_pct += pct  # negative or zero
+        # Missing price returns must not become fabricated zero-return trades.
+        pct = t.result_pct
+        if pct is not None:
+            pct_values.append(pct)
+            total_profit_pct += max(pct, 0)
+            total_loss_pct += min(pct, 0)
+        kind = result_kind(t)
+        wins += kind == "win"
+        losses += kind == "loss"
 
         if t.stop_loss is not None and t.take_profit is not None:
             risk = abs(t.entry_price - t.stop_loss)
@@ -213,9 +211,9 @@ def compute_trade_stats(db: Session, asset: Optional[str] = None) -> dict:
 
     win_rate_pct = round((wins / total_trades) * 100.0, 2)
     net_profit_pct = round(total_profit_pct + total_loss_pct, 2)
-    avg_trade_pct = round(sum(pct_values) / total_trades, 2)
-    best_trade_pct = round(max(pct_values), 2)
-    worst_trade_pct = round(min(pct_values), 2)
+    avg_trade_pct = round(sum(pct_values) / len(pct_values), 2) if pct_values else None
+    best_trade_pct = round(max(pct_values), 2) if pct_values else None
+    worst_trade_pct = round(min(pct_values), 2) if pct_values else None
     avg_rr = round(sum(rr_values) / len(rr_values), 2) if rr_values else None
 
     # Current streak: consecutive wins/losses starting from the most recent
@@ -223,8 +221,10 @@ def compute_trade_stats(db: Session, asset: Optional[str] = None) -> dict:
     streak_count = 0
     streak_is_win: Optional[bool] = None
     for t in closed:
+        if result_kind(t) not in {"win", "loss"}:
+            break
         pct = t.result_pct if t.result_pct is not None else 0.0
-        is_win = t.is_profit if t.is_profit is not None else (pct > 0)
+        is_win = result_kind(t) == "win"
         if streak_is_win is None:
             streak_is_win = is_win
             streak_count = 1
@@ -251,10 +251,7 @@ def compute_trade_stats(db: Session, asset: Optional[str] = None) -> dict:
 
 
 def _is_win(t: Trade) -> bool:
-    """Whether a CLOSED trade ended in profit. Falls back to result_pct > 0
-    when is_profit wasn't recorded explicitly (same rule as compute_trade_stats)."""
-    pct = t.result_pct if t.result_pct is not None else 0.0
-    return t.is_profit if t.is_profit is not None else (pct > 0)
+    return result_kind(t) == "win"
 
 
 def get_win_rate_by_strategy(db: Session, asset: Optional[str] = None) -> list[dict]:
@@ -264,21 +261,21 @@ def get_win_rate_by_strategy(db: Session, asset: Optional[str] = None) -> list[d
     descending (ties by tag name). Each row:
     {strategy_tag, trades, wins, losses, win_rate_pct}
     """
-    groups: dict[str, list[bool]] = {}
+    groups: dict[str, list[str]] = {}
     for t in _closed_trades(db, asset):
         if not t.strategy_tag:
             continue
-        groups.setdefault(t.strategy_tag, []).append(_is_win(t))
+        groups.setdefault(t.strategy_tag, []).append(result_kind(t))
 
     rows = []
     for tag, flags in groups.items():
-        wins = sum(1 for w in flags if w)
+        wins = flags.count("win")
         total = len(flags)
         rows.append({
             "strategy_tag": tag,
             "trades": total,
             "wins": wins,
-            "losses": total - wins,
+            "losses": flags.count("loss"),
             "win_rate_pct": round(wins / total * 100.0, 2),
         })
     rows.sort(key=lambda r: (-r["trades"], r["strategy_tag"]))
@@ -302,7 +299,7 @@ def get_avg_rr_by_strategy(db: Session, asset: Optional[str] = None) -> list[dic
         bucket = groups.setdefault(t.strategy_tag, {"profits": [], "losses": []})
         if _is_win(t):
             bucket["profits"].append(t.result_amount)
-        else:
+        elif result_kind(t) == "loss":
             bucket["losses"].append(abs(t.result_amount))
 
     rows = []
@@ -337,17 +334,17 @@ def get_win_rate_by_opened_time(db: Session, asset: Optional[str] = None) -> dic
     for t in _closed_trades(db, asset):
         if t.opened_at is None:
             continue
-        is_win = _is_win(t)
+        is_win = result_kind(t)
         weekday_buckets.setdefault(t.opened_at.weekday(), []).append(is_win)
         hour_buckets.setdefault(t.opened_at.hour, []).append(is_win)
 
     def _bucket_row(flags: list[bool]) -> dict:
-        wins = sum(1 for w in flags if w)
+        wins = flags.count("win")
         total = len(flags)
         return {
             "trades": total,
             "wins": wins,
-            "losses": total - wins,
+            "losses": flags.count("loss"),
             "win_rate_pct": round(wins / total * 100.0, 2),
         }
 
@@ -368,52 +365,6 @@ def get_max_drawdown_by_balance(
     asset: Optional[str] = None,
     days: Optional[int] = None,
 ) -> dict:
-    """Maximum peak-to-trough drawdown on the trading balance over a period.
-
-    The equity curve starts at the base capital — the sum of all DEPOSIT minus
-    all WITHDRAWAL transactions for the asset — and then steps through each
-    closed trade's result_amount in closing order. Trades without a recorded
-    amount contribute 0. ``days`` restricts the window of trades considered
-    (None = the whole history).
-
-    Returns absolute drawdown in money plus the drawdown relative to the
-    running peak, along with the start/end/peak balances.
-    """
-    cutoff = _utc_now() - timedelta(days=days) if days else None
-
-    base = 0.0
-    tx_query = db.query(BalanceTransaction)
-    if asset is not None:
-        tx_query = tx_query.filter(BalanceTransaction.asset == asset)
-    for tx in tx_query.all():
-        if tx.type == "DEPOSIT":
-            base += tx.amount or 0.0
-        elif tx.type == "WITHDRAWAL":
-            base -= tx.amount or 0.0
-
-    q = db.query(Trade).filter(Trade.status == "CLOSED")
-    if asset is not None:
-        q = q.filter(Trade.asset == asset)
-    if cutoff is not None:
-        q = q.filter(Trade.closed_at >= cutoff)
-    events = q.order_by(Trade.closed_at.asc()).all()
-
-    running = base
-    peak = base
-    max_dd = 0.0
-    for t in events:
-        running += t.result_amount if t.result_amount is not None else 0.0
-        if running > peak:
-            peak = running
-        dd = peak - running
-        if dd > max_dd:
-            max_dd = dd
-
-    return {
-        "start_balance": round(base, 2),
-        "end_balance": round(running, 2),
-        "peak_balance": round(peak, 2),
-        "max_drawdown_amount": round(max_dd, 2),
-        "max_drawdown_pct": round(max_dd / peak * 100.0, 2) if peak > 0 else None,
-        "trades": len(events),
-    }
+    """Cash-flow-adjusted realised equity; unknown cash P&L is explicitly incomplete."""
+    from app.equity import balance_drawdown
+    return balance_drawdown(db, asset, days)

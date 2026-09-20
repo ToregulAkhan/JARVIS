@@ -26,12 +26,35 @@ menuRun (спиннер -> запрос -> рендер/ошибка).
 
   // FastAPI detail), но на случай пустого тела не роняемся.
 
+  // Keep the credential out of URLs and ask only when a mutation needs it.
+  function authFetch(url, options) {
+    var opts = Object.assign({}, options || {});
+    if (["POST", "PUT", "PATCH", "DELETE"].includes((opts.method || "GET").toUpperCase())) {
+      var key = sessionStorage.getItem("jarvis-api-key") || window.prompt("Введите локальный API-ключ Jarvis (data/local-api-key):");
+      if (!key) return Promise.reject(new Error("Требуется API-ключ"));
+      sessionStorage.setItem("jarvis-api-key", key);
+      opts.headers = Object.assign({}, opts.headers || {}, { "X-API-Key": key });
+    }
+    if ((opts.method || "GET").toUpperCase() === "POST" && /\/api\/(trades|portfolio\/balance)$/.test(url)) {
+      // Reuse the options object on retries to retain the same operation identity.
+      if (options) {
+        options.headers = Object.assign({}, options.headers || {});
+        options.headers["Idempotency-Key"] = options.headers["Idempotency-Key"] || crypto.randomUUID();
+        opts.headers["Idempotency-Key"] = options.headers["Idempotency-Key"];
+      }
+    }
+    return fetch(url, opts).then(function (response) {
+      if (response.status === 401) sessionStorage.removeItem("jarvis-api-key");
+      return response;
+    });
+  }
+
   function menuRequest(url, options) {
     var opts = options || {};
     // Без кэша: Portfolio/журнал всегда отдают свежие цифры (на случай любого
     // промежуточного кэша). Для POST/DELETE это не влияет, для GET — страховка.
     opts.cache = "no-store";
-    return fetch(url, opts).then(function (r) {
+    return authFetch(url, opts).then(function (r) {
       return r.json().then(function (d) {
         return { ok: r.ok, status: r.status, data: d };
       }).catch(function () {
@@ -65,6 +88,7 @@ menuRun (спиннер -> запрос -> рендер/ошибка).
 
   /* --- экспорты для других модулей --- */
   Object.assign(J, {
+    authFetch: authFetch,
     menuRequest: menuRequest,
     menuRun: menuRun,
   });

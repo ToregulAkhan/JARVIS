@@ -33,6 +33,8 @@ def save_screenshot_file(image_bytes: bytes, mime_type: str = "image/jpeg") -> s
         "image/jpeg": "jpg",
         "image/jpg": "jpg",
         "image/png": "png",
+        "image/gif": "gif",
+        "image/webp": "webp",
     }.get(mime_type.lower(), "jpg")
 
     filename = f"{int(time.time())}_{uuid.uuid4().hex[:8]}.{extension}"

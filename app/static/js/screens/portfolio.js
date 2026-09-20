@@ -79,7 +79,7 @@
     var best = 0, cur = 0;
     for (var i = 0; i < closedSorted.length; i++) {
       var t = closedSorted[i];
-      var win = t.is_profit === true || (t.result_amount !== null && t.result_amount !== undefined && Number(t.result_amount) > 0);
+      var win = t.result_kind === "win";
       if (win) { cur++; if (cur > best) best = cur; } else { cur = 0; }
     }
     return best;
@@ -150,22 +150,17 @@
       startBalance = apiCurrentBalance - totalPnl;
     }
 
-    // Текущий капитал = начальный капитал + результат всех закрытых сделок
+    // Текущий капитал приходит с сервера с учётом всех денежных событий
     var currentBalance = null;
 
-    if (startBalance !== null) {
-      currentBalance = startBalance + totalPnl;
-    } else if (apiCurrentBalance !== null) {
-      currentBalance = apiCurrentBalance;
-    }
+    // Cash flows must not be reconstructed from the trade list.
+    currentBalance = apiCurrentBalance;
 
-    var overallPct =
-      (startBalance !== null && startBalance !== 0 && currentBalance !== null)
-        ? ((currentBalance - startBalance) / startBalance * 100)
-        : null;
+    // Account return is computed by the server with neutral external cash flows.
+    var overallPct = dd.return_pct == null ? null : Number(dd.return_pct);
 
-    var wins = closed.filter(function (t) { return t.is_profit === true || (t.result_amount > 0); }).length;
-    var losses = closed.length - wins;
+    var wins = closed.filter(function (t) { return t.result_kind === "win"; }).length;
+    var losses = closed.filter(function (t) { return t.result_kind === "loss"; }).length;
     var winRate = closed.length ? (wins / closed.length * 100) : (p.win_rate_pct || 0);
 
     // ── Стат-карточки ──
@@ -185,7 +180,7 @@
 
     // ── График капитала ──
     var cumEl = document.getElementById("pf-cumulative");
-    if (cumEl) pfRenderCumulative(cumEl, closed, startBalance || 0);
+    if (cumEl) pfRenderCumulative(cumEl, dd.equity_curve || [], dd.start_balance || 0);
 
     // ── Донат «Распределение сделок» ──
     var d1 = document.getElementById("pf-donut-trades");
@@ -234,12 +229,9 @@
         "Нужно минимум 2 закрытые сделки с суммой результата в $."));
       return;
     }
-    var series = [startBalance], run = startBalance;
-    for (var i = 0; i < closed.length; i++) {
-      run += Number(closed[i].result_amount || 0);
-      series.push(run);
-    }
-    var dates = [null].concat(closed.map(function (t) { return t.closed_at; }));
+    // The server owns the cash-flow timeline; clients only draw its balances.
+    var series = [startBalance].concat(closed.map(function (e) { return e.balance; }));
+    var dates = [null].concat(closed.map(function (e) { return e.timestamp; }));
 
     var min = Math.min.apply(null, series), max = Math.max.apply(null, series);
     if (min === max) { min -= 1; max += 1; }
@@ -296,7 +288,7 @@
     var mainCol = mkEl("div", "pf-chart-main");
     mainCol.appendChild(svg);
     var xaxis = mkEl("div", "pf-chart-xaxis");
-    var firstDate = closed[0].closed_at, lastDate = closed[closed.length - 1].closed_at;
+    var firstDate = closed[0].timestamp, lastDate = closed[closed.length - 1].timestamp;
     xaxis.appendChild(mkEl("span", null, _fmtDate(firstDate)));
     xaxis.appendChild(mkEl("span", null, _fmtDate(lastDate)));
     mainCol.appendChild(xaxis);
@@ -404,7 +396,7 @@
       var a = t.asset || "—";
       if (!byAsset[a]) byAsset[a] = { asset: a, trades: 0, wins: 0, pnl: 0, pcts: [] };
       byAsset[a].trades++;
-      if (t.is_profit === true || Number(t.result_amount) > 0) byAsset[a].wins++;
+      if (t.result_kind === "win") byAsset[a].wins++;
       if (t.result_amount !== null && t.result_amount !== undefined) byAsset[a].pnl += Number(t.result_amount);
       if (t.result_pct !== null && t.result_pct !== undefined) byAsset[a].pcts.push(Number(t.result_pct));
     });
@@ -433,12 +425,12 @@
 
   /* ===== Статистика торговли (2 колонки) ===== */
   function pfRenderStatsBlock(container, o, dd, closed, p) {
-    var profits = closed.filter(function (t) { return Number(t.result_pct) > 0; }).map(function (t) { return Number(t.result_pct); });
-    var lossesArr = closed.filter(function (t) { return Number(t.result_pct) < 0; }).map(function (t) { return Number(t.result_pct); });
+    var profits = closed.filter(function (t) { return t.result_kind === "win" && t.result_pct != null; }).map(function (t) { return Number(t.result_pct); });
+    var lossesArr = closed.filter(function (t) { return t.result_kind === "loss" && t.result_pct != null; }).map(function (t) { return Number(t.result_pct); });
     var avgProfit = profits.length ? (profits.reduce(function (s, v) { return s + v; }, 0) / profits.length) : null;
     var avgLoss = lossesArr.length ? (lossesArr.reduce(function (s, v) { return s + v; }, 0) / lossesArr.length) : null;
-    var bestTrade = closed.length ? Math.max.apply(null, closed.map(function (t) { return Number(t.result_pct) || -Infinity; })) : null;
-    var worstTrade = closed.length ? Math.min.apply(null, closed.map(function (t) { return Number(t.result_pct) || Infinity; })) : null;
+    var bestTrade = o.best_trade_pct == null ? null : Number(o.best_trade_pct);
+    var worstTrade = o.worst_trade_pct == null ? null : Number(o.worst_trade_pct);
 
     var grossProfit = closed.filter(function (t) { return Number(t.result_amount) > 0; })
       .reduce(function (s, t) { return s + Number(t.result_amount); }, 0);

@@ -110,11 +110,11 @@
     });
     if (!sorted.length) return "—";
     var last = sorted[sorted.length - 1];
-    var win = last.is_profit === true || (last.result_amount !== null && last.result_amount !== undefined && last.result_amount > 0);
+    var win = last.result_kind === "win";
     var count = 0;
     for (var i = sorted.length - 1; i >= 0; i--) {
       var t = sorted[i];
-      var w = t.is_profit === true || (t.result_amount !== null && t.result_amount !== undefined && t.result_amount > 0);
+      var w = t.result_kind === "win";
       if (w === win) count++; else break;
     }
     return count + (win ? "W" : "L");

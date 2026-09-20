@@ -25,6 +25,8 @@ def _utc_now():
 def _add_trade(db, *, direction="BUY", entry_price=100.0, exit_price=110.0,
                result_pct=10.0, result_amount=100.0, is_profit=True,
                strategy_tag=None, opened_at=None, closed_at=None, status="CLOSED"):
+    if result_amount == 100.0 and result_pct is not None and result_pct < 0:
+        result_amount = -100.0
     trade = Trade(
         asset="XAUUSD",
         direction=direction,
@@ -138,8 +140,8 @@ def test_avg_rr_by_strategy_skips_missing_amounts(db_session):
 
 def test_max_drawdown_peak_to_trough(db_session):
     # base capital: +1000 deposit, -200 withdrawal -> 800
-    db_session.add(BalanceTransaction(asset="XAUUSD", type="DEPOSIT", amount=1000.0))
-    db_session.add(BalanceTransaction(asset="XAUUSD", type="WITHDRAWAL", amount=200.0))
+    db_session.add(BalanceTransaction(asset="XAUUSD", type="DEPOSIT", amount=1000.0, created_at=_utc_now() - timedelta(days=30)))
+    db_session.add(BalanceTransaction(asset="XAUUSD", type="WITHDRAWAL", amount=200.0, created_at=_utc_now() - timedelta(days=29)))
     db_session.commit()
 
     now = _utc_now()
@@ -160,7 +162,7 @@ def test_max_drawdown_peak_to_trough(db_session):
 
 
 def test_max_drawdown_trades_without_amount_contribute_zero(db_session):
-    db_session.add(BalanceTransaction(asset="XAUUSD", type="DEPOSIT", amount=1000.0))
+    db_session.add(BalanceTransaction(asset="XAUUSD", type="DEPOSIT", amount=1000.0, created_at=_utc_now() - timedelta(days=30)))
     db_session.commit()
     now = _utc_now()
     _add_trade(db_session, result_amount=None,
@@ -171,12 +173,12 @@ def test_max_drawdown_trades_without_amount_contribute_zero(db_session):
     assert dd["start_balance"] == 1000.0
     assert dd["end_balance"] == 1000.0
     assert dd["max_drawdown_amount"] == 0.0
-    assert dd["max_drawdown_pct"] == 0.0
+    assert dd["max_drawdown_pct"] is None  # missing cash results are not zero P&L
     assert dd["trades"] == 2
 
 
 def test_max_drawdown_days_window_filters_old_trades(db_session):
-    db_session.add(BalanceTransaction(asset="XAUUSD", type="DEPOSIT", amount=1000.0))
+    db_session.add(BalanceTransaction(asset="XAUUSD", type="DEPOSIT", amount=1000.0, created_at=_utc_now() - timedelta(days=30)))
     db_session.commit()
     now = _utc_now()
     _add_trade(db_session, result_amount=-100.0, is_profit=False,
@@ -186,8 +188,8 @@ def test_max_drawdown_days_window_filters_old_trades(db_session):
     # days=5 -> the 10-day-old trade is outside the window.
     dd = get_max_drawdown_by_balance(db_session, days=5)
     assert dd["trades"] == 1
-    assert dd["start_balance"] == 1000.0
-    assert dd["end_balance"] == 1050.0
+    assert dd["start_balance"] == 900.0
+    assert dd["end_balance"] == 950.0
     assert dd["max_drawdown_amount"] == 0.0
 
     # days=None -> whole history, drawdown 100 on the base of 1000.

@@ -24,7 +24,7 @@ import html as html_module
 import logging
 import re
 
-import requests
+from app.safe_http import download_html
 
 from app.config import settings
 
@@ -137,26 +137,11 @@ def fetch_article_text(
     max_chars = max_chars or settings.NEWS_FULLTEXT_MAX_CHARS
 
     try:
-        response = requests.get(
-            link,
-            timeout=timeout,
-            allow_redirects=True,
-            headers={
-                "User-Agent": _USER_AGENT,
-                "Accept": "text/html,application/xhtml+xml",
-                "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
-            },
-        )
-        response.raise_for_status()
-
-        content_type = (response.headers.get("Content-Type") or "").lower()
-        if content_type and "html" not in content_type and "xml" not in content_type:
-            logger.info("full-text пропущен (не HTML: %s): %s", content_type, link)
-            return None
-
-        raw_html = response.content[:_MAX_HTML_BYTES].decode(
-            response.encoding or "utf-8", errors="replace"
-        )
+        # The downloader validates every redirect and stops before exceeding the cap.
+        raw_html = download_html(
+            link, timeout=timeout, max_bytes=_MAX_HTML_BYTES,
+            headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
+        ).decode("utf-8", errors="replace")
     except Exception as exc:
         # Защита сайта, таймаут, 403/404 - штатная ситуация, а не ошибка бота.
         logger.info("full-text недоступен для %s: %s", link, exc)

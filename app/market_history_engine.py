@@ -8,7 +8,8 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.models import Outcome, ScreenshotAnalysis, Trade
+from app.trade_result import result_kind
+from app.models import Outcome, ScreenshotAnalysis, Trade, Signal
 from app.ai_analyzer import _normalize_pattern_tags
 
 _TAG_CATEGORY_WEIGHT = {
@@ -190,6 +191,8 @@ def build_candidate_payload(candidates: list[ScreenshotAnalysis]) -> list[dict]:
                 "notes": candidate.trade.notes,
                 "result_pct": candidate.trade.result_pct,
                 "is_profit": candidate.trade.is_profit,
+                "result_amount": candidate.trade.result_amount,
+                "result_kind": result_kind(candidate.trade),
             }
 
         payload.append(
@@ -245,9 +248,9 @@ def get_trading_pattern_stats(db: Session, tags: list[str]) -> dict:
     wins = 0
     losses = 0
     for trade in trades:
-        if trade.is_profit is True or (trade.is_profit is None and trade.result_pct is not None and trade.result_pct > 0):
+        if result_kind(trade) == "win":
             wins += 1
-        elif trade.is_profit is False or (trade.is_profit is None and trade.result_pct is not None and trade.result_pct <= 0):
+        elif result_kind(trade) == "loss":
             losses += 1
 
     win_rate_pct = round((wins / total) * 100.0, 2)
@@ -259,14 +262,14 @@ def get_trading_pattern_stats(db: Session, tags: list[str]) -> dict:
     }
 
 
-def count_completed_situations(db: Session) -> int:
+def count_completed_situations(db: Session, asset: str | None = None) -> int:
     """Number of closed trades plus signals with a checked outcome.
 
     This is the dataset available for the "Similar situations" search — a
     situation is only useful if we know how it ended.
     """
-    closed_trades = db.query(Trade).filter(Trade.status == "CLOSED").count()
-    checked_outcomes = db.query(Outcome).filter(Outcome.was_correct.isnot(None)).count()
+    closed_trades = db.query(Trade).filter(Trade.status == "CLOSED", Trade.asset == asset if asset else True).count()
+    checked_outcomes = db.query(Outcome).filter(Outcome.was_correct.isnot(None), Outcome.signal.has(Signal.asset == asset) if asset else True).count()
     return closed_trades + checked_outcomes
 
 
@@ -285,7 +288,7 @@ def insufficient_history_message(count: int) -> str | None:
     )
 
 
-def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
+def build_history_candidates(db: Session, limit: int = 20, asset: str | None = None) -> list[dict]:
     """Build the candidate payload for rank_similar_market_situations() from
     the Trade/Signal/Outcome history.
 
@@ -299,11 +302,12 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
     из направления, результата и тегов, чтобы ранкеру было на что
     опереться при поиске сходства.
     """
+    # Filter before LIMIT so other instruments cannot displace matching history.
     candidates: list[dict] = []
 
     closed_trades = (
         db.query(Trade)
-        .filter(Trade.status == "CLOSED")
+        .filter(Trade.status == "CLOSED", Trade.asset == asset if asset else True)
         .order_by(Trade.closed_at.desc())
         .limit(limit)
         .all()
@@ -347,13 +351,15 @@ def build_history_candidates(db: Session, limit: int = 20) -> list[dict]:
                 "direction": trade.direction,
                 "result_pct": trade.result_pct,
                 "is_profit": trade.is_profit,
+                "result_amount": trade.result_amount,
+                "result_kind": result_kind(trade),
                 "notes": trade.notes,
             },
         })
 
     checked_outcomes = (
         db.query(Outcome)
-        .filter(Outcome.was_correct.isnot(None))
+        .filter(Outcome.was_correct.isnot(None), Outcome.signal.has(Signal.asset == asset) if asset else True)
         .order_by(Outcome.checked_at.desc())
         .limit(limit)
         .all()

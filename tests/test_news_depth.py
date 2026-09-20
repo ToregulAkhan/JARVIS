@@ -333,3 +333,16 @@ def test_period_report_single_message_still_works():
 
     assert len(parts) == 1
     assert parts[0] == legacy
+
+
+def test_rss_duplicate_does_not_discard_batch(db_session, monkeypatch):
+    feed = b"""<rss version="2.0"><channel><title>Test</title>
+    <item><title>Gold first</title><link>https://example.com/one</link></item>
+    <item><title>Gold first</title><link>https://example.com/duplicate-title</link></item>
+    <item><title>Gold second</title><link>https://example.com/two</link></item>
+    <item><title>Different title</title><link>https://example.com/two</link></item>
+    </channel></rss>"""
+    monkeypatch.setattr(async_helpers.settings, "RSS_FEEDS", ["https://example.com/feed"])
+    monkeypatch.setattr(async_helpers, "_fetch_feed_bytes", lambda url: feed)
+    assert len(asyncio.run(async_helpers.async_fetch_all_feeds(db_session))) == 2
+    assert {row.title for row in db_session.query(News)} == {"Gold first", "Gold second"}

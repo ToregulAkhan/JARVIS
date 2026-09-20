@@ -10,6 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import BalanceTransaction, Trade
+from app.trade_result import result_kind
 
 
 def get_portfolio_stats(
@@ -62,40 +63,17 @@ def get_portfolio_stats(
     total_trades = len(trades)
     result_pcts = [t.result_pct for t in trades if t.result_pct is not None]
 
-    if not result_pcts:
-        return {
-            "total_trades": total_trades,
-            "win_count": 0,
-            "loss_count": 0,
-            "win_rate_pct": 0,
-            "avg_result_pct": None,
-            "best_trade_pct": None,
-            "worst_trade_pct": None,
-            "max_drawdown_pct": None,
-            "best_strategy_tag": None,
-            "best_hour_utc": None,
-            "note": "insufficient_data",
-        }
-
-    win_count = sum(1 for p in result_pcts if p > 0)
-    loss_count = sum(1 for p in result_pcts if p < 0)
+    # Cash-only trades still count; missing price returns remain unknown.
+    win_count = sum(result_kind(t) == "win" for t in trades)
+    loss_count = sum(result_kind(t) == "loss" for t in trades)
     win_rate_pct = round(win_count / total_trades * 100, 2)
-    avg_result_pct = round(sum(result_pcts) / len(result_pcts), 4)
-    best_trade_pct = max(result_pcts)
-    worst_trade_pct = min(result_pcts)
+    avg_result_pct = round(sum(result_pcts) / len(result_pcts), 4) if result_pcts else None
+    best_trade_pct = max(result_pcts) if result_pcts else None
+    worst_trade_pct = min(result_pcts) if result_pcts else None
 
-    # --- max drawdown (peak-to-trough) ---
-    cumulative = 0.0
-    running_max = 0.0
-    max_dd = 0.0
-    for p in result_pcts:
-        cumulative += p
-        if cumulative > running_max:
-            running_max = cumulative
-        dd = running_max - cumulative
-        if dd > max_dd:
-            max_dd = dd
-    max_drawdown_pct = round(max_dd, 4)
+    # Account drawdown uses cash events, never summed instrument price returns.
+    from app.equity import balance_drawdown
+    max_drawdown_pct = balance_drawdown(db, asset, days)["max_drawdown_pct"]
 
     # --- best_strategy_tag (min 3 trades) ---
     strategy_groups: dict[str, list[float]] = {}
@@ -153,6 +131,7 @@ def record_balance_transaction(
     tx_type: str,
     amount: float,
     note: str | None = None,
+    *, commit: bool = True,
 ) -> BalanceTransaction:
     """Create a manual deposit or withdrawal record.
 
@@ -175,8 +154,8 @@ def record_balance_transaction(
     """
     if tx_type not in ("DEPOSIT", "WITHDRAWAL"):
         raise ValueError(f"Invalid transaction type: {tx_type!r}. Use 'DEPOSIT' or 'WITHDRAWAL'.")
-    if amount <= 0:
-        raise ValueError(f"Amount must be positive, got {amount}")
+    from app.trade_validation import finite_number
+    amount = finite_number(amount, positive=True)
 
     tx = BalanceTransaction(
         asset=asset,
@@ -185,7 +164,7 @@ def record_balance_transaction(
         note=note,
     )
     db.add(tx)
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(tx)
     return tx
 

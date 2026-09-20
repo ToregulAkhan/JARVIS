@@ -85,12 +85,12 @@ def test_original_bug_reproduction():
     try:
         _ = cached.severity
         print("FAIL: Expected DetachedInstanceError but no exception was raised!")
-        return False
+        raise AssertionError("Snapshot regression")
     except DetachedInstanceError as e:
         print(f"SUCCESS: DetachedInstanceError was raised as expected")
         print(f"          Message: {e}")
 
-    return True
+    return None
 
 
 def test_snapshot_fix():
@@ -126,9 +126,9 @@ def test_snapshot_fix():
         print(f"          snapshot.translated_title = {snapshot.translated_title}")
     except Exception as e:
         print(f"FAIL: Unexpected error reading snapshot: {e}")
-        return False
+        raise AssertionError("Snapshot regression")
 
-    return True
+    return None
 
 
 def test_mixed_scenario():
@@ -155,7 +155,7 @@ def test_mixed_scenario():
     try:
         _ = old_style_items[0][1].severity  # This should fail
         print("FAIL: Expected DetachedInstanceError with old approach!")
-        return False
+        raise AssertionError("Snapshot regression")
     except DetachedInstanceError:
         print("SUCCESS: Old approach correctly raises DetachedInstanceError")
 
@@ -180,39 +180,6 @@ def test_mixed_scenario():
         print(f"          new_style_items[0][1].severity = {new_style_items[0][1].severity}")
     except DetachedInstanceError:
         print("FAIL: Snapshot unexpectedly raised DetachedInstanceError!")
-        return False
+        raise AssertionError("Snapshot regression")
 
-    return True
-
-
-def main():
-    print("\n" + "=" * 60)
-    print("DetachedInstanceError Fix Verification Test")
-    print("=" * 60 + "\n")
-
-    results = []
-    results.append(("Bug reproduction", test_original_bug_reproduction()))
-    results.append(("Snapshot fix", test_snapshot_fix()))
-    results.append(("Mixed scenario", test_mixed_scenario()))
-
-    print("\n" + "=" * 60)
-    print("Test Summary")
-    print("=" * 60)
-    all_passed = True
-    for name, passed in results:
-        status = "PASSED" if passed else "FAILED"
-        print(f"  {name}: {status}")
-        all_passed = all_passed and passed
-
-    if all_passed:
-        print("\nAll tests PASSED! The snapshot fix correctly prevents DetachedInstanceError.")
-    else:
-        print("\nSome tests FAILED!")
-
-    return all_passed
-
-
-if __name__ == "__main__":
-    import sys
-    success = main()
-    sys.exit(0 if success else 1)
+    return None

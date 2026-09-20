@@ -1,7 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any
+import logging
+import math
+import json
+
+logger = logging.getLogger(__name__)
 
 from sqlalchemy.orm import Session
 
@@ -43,14 +48,8 @@ def evaluate_outcome(
             "outcome_direction": "NEUTRAL",
         }
 
-    if price_after_1h is not None:
-        reference_price = price_after_1h
-    elif price_after_4h is not None:
-        reference_price = price_after_4h
-    elif price_after_24h is not None:
-        reference_price = price_after_24h
-    else:
-        reference_price = price_at_signal
+    # Evaluate the longest available horizon, not an earlier contradictory move.
+    reference_price = price_now
 
     if normalized_direction == "UP":
         was_correct = reference_price >= price_at_signal
@@ -89,14 +88,8 @@ def create_outcome_for_signal(db: Session, signal: Signal) -> Outcome | None:
     if existing:
         return existing
 
-    try:
-        from app.technical_analysis import _download_close
-
-        ticker = normalize_ticker(signal.asset)
-        close = _download_close(ticker, period="2d", interval="1h")
-        price_at_signal = float(close.iloc[-1]) if close is not None and not close.empty else None
-    except Exception:
-        price_at_signal = None
+    # Creating a signal is DB-only; historical prices are fetched by the worker.
+    price_at_signal = None
 
     outcome = Outcome(
         signal_id=signal.id,
@@ -112,76 +105,71 @@ def create_outcome_for_signal(db: Session, signal: Signal) -> Outcome | None:
     return outcome
 
 
+def historical_closes(asset: str, start: datetime, end: datetime):
+    import pandas as pd
+    import yfinance as yf
+    from app.assets import get_asset
+    frame = yf.download(get_asset(asset)["yfinance"], start=start.replace(tzinfo=timezone.utc),
+                        end=end.replace(tzinfo=timezone.utc), interval="1h", progress=False, auto_adjust=True)
+    if frame.empty:
+        return pd.Series(dtype=float)
+    values = frame["Close"]
+    if isinstance(values, pd.DataFrame):
+        values = values.squeeze(axis=1)
+    # Yahoo labels the start of each bar; its close is only known one hour later.
+    values.index = pd.to_datetime(values.index, utc=True) + pd.Timedelta(hours=1)
+    return values.sort_index()
+
+
+def price_at_or_before(closes, target):
+    import pandas as pd
+    if closes is None or closes.empty:
+        return None, None
+    target = pd.Timestamp(target, tz="UTC") if target.tzinfo is None else pd.Timestamp(target).tz_convert("UTC")
+    candidates = closes.loc[(closes.index <= target) & (closes.index > target - pd.Timedelta(hours=1))].dropna()
+    if candidates.empty:
+        return None, None
+    value = float(candidates.iloc[-1])
+    return (value, candidates.index[-1].isoformat()) if math.isfinite(value) and value > 0 else (None, None)
+
+
 def update_outcome_prices(db: Session) -> int:
-    """
-    Update outcome records with future price data.
-    
-    Finds outcomes where was_correct AND checked_at are NULL (not yet fully processed)
-    and fills in price_after_1h, price_after_4h, price_after_24h based on elapsed time.
-    Returns the count of updated records.
-    """
-    from datetime import datetime, timezone
-
-    # Filter by both was_correct and checked_at to avoid reprocessing NEUTRAL outcomes
-    pending_outcomes = db.query(Outcome).filter(
-        Outcome.was_correct.is_(None),
-        Outcome.checked_at.is_(None)
-    ).all()
-    updated_count = 0
-
-    for outcome in pending_outcomes:
-        try:
-            # Get the associated signal to check created_at and direction
-            signal = db.query(Signal).filter(Signal.id == outcome.signal_id).first()
-            if not signal:
-                continue
-
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
-            elapsed_hours = (now - signal.created_at).total_seconds() / 3600
-
-            # Download current price
-            try:
-                from app.technical_analysis import _download_close
-                ticker = normalize_ticker(signal.asset)
-                close = _download_close(ticker, period="2d", interval="1h")
-                current_price = float(close.iloc[-1]) if close is not None and not close.empty else None
-            except Exception:
-                current_price = None
-
-            # Fill price_after_1h if enough time has passed
-            if elapsed_hours >= 1 and outcome.price_after_1h is None and current_price is not None:
-                outcome.price_after_1h = current_price
-
-            # Fill price_after_4h if enough time has passed
-            if elapsed_hours >= 4 and outcome.price_after_4h is None and current_price is not None:
-                outcome.price_after_4h = current_price
-
-            # Fill price_after_24h and evaluate if enough time has passed
-            if elapsed_hours >= 24 and outcome.price_after_24h is None:
-                if current_price is not None:
-                    outcome.price_after_24h = current_price
-
-                # Evaluate the outcome with available prices
-                result = evaluate_outcome(
-                    price_at_signal=outcome.price_at_signal,
-                    price_after_1h=outcome.price_after_1h,
-                    price_after_4h=outcome.price_after_4h,
-                    price_after_24h=outcome.price_after_24h,
-                    direction=signal.direction,
-                )
-                outcome.was_correct = result["was_correct"]
-                outcome.checked_at = _utc_now()
-                updated_count += 1
-        except Exception:
-            # Continue processing other outcomes even if one fails
+    """Use completed historical hourly bars; unavailable horizons remain retryable."""
+    pending = db.query(Outcome).filter(Outcome.checked_at.is_(None)).all()
+    updated = 0
+    for outcome in pending:
+        signal = db.get(Signal, outcome.signal_id)
+        if signal is None:
             continue
-
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-
-    return updated_count
+        now = _utc_now()
+        try:
+            closes = historical_closes(normalize_ticker(signal.asset), signal.created_at - timedelta(hours=2),
+                                       min(now, signal.created_at + timedelta(hours=26)))
+            observations = {}
+            for field, hours in (("price_at_signal", 0), ("price_after_1h", 1),
+                                 ("price_after_4h", 4), ("price_after_24h", 24)):
+                target = signal.created_at + timedelta(hours=hours)
+                if target > now:
+                    continue
+                price, timestamp = price_at_or_before(closes, target)
+                if price is not None:
+                    setattr(outcome, field, price)
+                    observations[field] = {"timestamp": timestamp, "source": "yfinance", "resolution": "1h"}
+            outcome.price_observations = json.dumps(observations)
+            outcome.evaluation_status = "insufficient_data"
+            if outcome.price_at_signal is not None and outcome.price_after_24h is not None:
+                result = evaluate_outcome(price_at_signal=outcome.price_at_signal,
+                    price_after_1h=outcome.price_after_1h, price_after_4h=outcome.price_after_4h,
+                    price_after_24h=outcome.price_after_24h, direction=signal.direction)
+                outcome.was_correct = result["was_correct"]
+                outcome.checked_at = now
+                outcome.evaluation_status = "evaluated"
+            updated += 1
+        except Exception:
+            outcome.evaluation_status = "insufficient_data"
+            logger.warning("Historical outcome data unavailable for signal %s", signal.id)
+    db.commit()
+    return updated
 
 
 def get_outcome_stats(db: Session) -> dict[str, Any]:

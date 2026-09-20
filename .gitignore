@@ -1,4 +1,6 @@
 .env
+data/local-api-key
+data/admin-api-key
 *.db
 *.db-wal
 *.db-shm
@@ -10,9 +12,15 @@ logs/
 tmp/
 *.log
 data/screenshots/
-et --hard 9768250
 test_*.json
 test_*.jsonl
 test_*.wav
 test_*.mp3
 _c.js
+
+# Local artifacts must never enter releases.
+data/worker.lock
+app/static/*.bak-*
+diag_response.json
+_diag_*.py
+node_modules/

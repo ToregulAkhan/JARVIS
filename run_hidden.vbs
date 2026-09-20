@@ -1,5 +1,4 @@
 Set objShell = CreateObject("WScript.Shell")
-
-objShell.CurrentDirectory = "C:\Users\Zenbook\Desktop\jarvis"
-
-objShell.Run """C:\Users\Zenbook\Desktop\jarvis\start_bot.bat""", 0, False
+Set fso = CreateObject("Scripting.FileSystemObject")
+objShell.CurrentDirectory = fso.GetParentFolderName(WScript.ScriptFullName)
+objShell.Run """" & fso.BuildPath(objShell.CurrentDirectory, "start_bot.bat") & """", 0, False

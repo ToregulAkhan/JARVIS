@@ -26,6 +26,15 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+class IdempotentOperation(Base):
+    # Claim and response are committed together with the financial mutation.
+    __tablename__ = "idempotent_operations"
+    id = Column(String(64), primary_key=True)
+    request_hash = Column(String(64), nullable=False)
+    response_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+
 class COTReport(Base):
     """COMEX Gold, Legacy futures only. report_date is the Tuesday as-of date."""
     __tablename__ = "cot_reports"
@@ -73,6 +82,9 @@ class News(Base):
     # True = попытка была и провалилась (paywall/JS/403) - больше не долбим
     # этот адрес на каждом отчёте.
     full_text_failed = Column(Boolean, nullable=True, default=False)
+
+    # Retain the small context row while expiring raw article text.
+    archived_at = Column(DateTime, nullable=True)
 
     signals = relationship("Signal", back_populates="news")
     asset_processing = relationship("NewsAssetProcessing", back_populates="news")
@@ -153,6 +165,8 @@ class Outcome(Base):
     __tablename__ = "outcomes"
 
     id = Column(Integer, primary_key=True, index=True)
+    evaluation_status = Column(String(32), default="pending", nullable=True)
+    price_observations = Column(Text, nullable=True)
     signal_id = Column(Integer, ForeignKey("signals.id", ondelete="CASCADE"))
 
     price_at_signal = Column(Float, nullable=True)
@@ -190,6 +204,11 @@ class Trade(Base):
     status = Column(String(10), default="OPEN")       # "OPEN" or "CLOSED"
     broker_ticket_id = Column(Integer, nullable=True, unique=True, index=True)
     source = Column(String(20), server_default="'manual'", default="manual", nullable=False)
+
+    @property
+    def result_kind(self):
+        from app.trade_result import result_kind
+        return result_kind(self)
 
     screenshot_analysis = relationship(
         "ScreenshotAnalysis", back_populates="trade", uselist=False
@@ -229,6 +248,17 @@ class BalanceTransaction(Base):
     created_at = Column(DateTime, default=_utc_now)
 
 
+class VoiceProposal(Base):
+    """Durable, single-use confirmation outside the model's tool interface."""
+    __tablename__ = "voice_proposals"
+    id = Column(String(64), primary_key=True)
+    principal = Column(String(128), nullable=False)
+    payload = Column(Text, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    token_hash = Column(String(64), nullable=True)
+    consumed = Column(Boolean, default=False, nullable=False)
+
+
 class BrokerConnectionStatus(Base):
     """Single shared MT5 heartbeat, written by the synchronising process."""
     __tablename__ = "broker_connection_status"
@@ -261,89 +291,9 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db():
-    """Создаёт все таблицы, если их ещё нет."""
-    Base.metadata.create_all(bind=engine)
-
-    with engine.begin() as conn:
-        inspector = inspect(conn)
-        screenshot_columns = {c["name"] for c in inspector.get_columns("screenshot_analyses")}
-        if "image_hash" not in screenshot_columns:
-            conn.execute(text("ALTER TABLE screenshot_analyses ADD COLUMN image_hash VARCHAR(64)"))
-        if "pattern_direction" not in screenshot_columns:
-            conn.execute(text("ALTER TABLE screenshot_analyses ADD COLUMN pattern_direction VARCHAR(4)"))
-        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_screenshot_analyses_image_hash ON screenshot_analyses (image_hash)"))
-        news_columns = {c["name"] for c in inspector.get_columns("news")}
-        if "normalized_title_hash" not in news_columns:
-            conn.execute(
-                text("ALTER TABLE news ADD COLUMN normalized_title_hash VARCHAR(64)")
-            )
-
-        # summary / full_text появились позже. Alembic в проекте нет, а
-        # Base.metadata.create_all() НЕ добавляет колонки в существующую
-        # таблицу - без этого ALTER старая trading_ai.db упала бы на INSERT.
-        for column_name, column_ddl in (
-            ("summary", "ALTER TABLE news ADD COLUMN summary TEXT"),
-            ("full_text", "ALTER TABLE news ADD COLUMN full_text TEXT"),
-            (
-                "full_text_fetched_at",
-                "ALTER TABLE news ADD COLUMN full_text_fetched_at DATETIME",
-            ),
-            (
-                "full_text_failed",
-                "ALTER TABLE news ADD COLUMN full_text_failed BOOLEAN",
-            ),
-        ):
-            if column_name not in news_columns:
-                conn.execute(text(column_ddl))
-
-        gold_news_cache_columns = {c["name"] for c in inspector.get_columns("gold_news_cache")}
-        if "severity" not in gold_news_cache_columns:
-            conn.execute(
-                text("ALTER TABLE gold_news_cache ADD COLUMN severity VARCHAR(10)")
-            )
-
-        trades_columns = {c["name"] for c in inspector.get_columns("trades")}
-        if "result_amount" not in trades_columns:
-            conn.execute(
-                text("ALTER TABLE trades ADD COLUMN result_amount FLOAT")
-            )
-        if "is_profit" not in trades_columns:
-            conn.execute(
-                text("ALTER TABLE trades ADD COLUMN is_profit BOOLEAN")
-            )
-        if "reason" not in trades_columns:
-            conn.execute(
-                text("ALTER TABLE trades ADD COLUMN reason TEXT")
-            )
-        if "lot_size" not in trades_columns:
-            conn.execute(
-                text("ALTER TABLE trades ADD COLUMN lot_size FLOAT")
-            )
-        if "broker_ticket_id" not in trades_columns:
-            conn.execute(
-                text("ALTER TABLE trades ADD COLUMN broker_ticket_id INTEGER")
-            )
-        if "source" not in trades_columns:
-            conn.execute(
-                text("ALTER TABLE trades ADD COLUMN source VARCHAR(20) DEFAULT 'manual'")
-            )
-        conn.execute(text(
-            "CREATE UNIQUE INDEX IF NOT EXISTS ix_trades_broker_ticket_id "
-            "ON trades (broker_ticket_id)"
-        ))
-
-        # One-time cleanup of poisoned cache rows from earlier AI failures:
-        # rows with translated_title IS NULL were created by technical failures
-        # and should be removed so those news items can be retried.
-        result = conn.execute(
-            text("DELETE FROM gold_news_cache WHERE translated_title IS NULL")
-        )
-        deleted = result.rowcount
-        if deleted:
-            import logging
-            logging.getLogger(__name__).info(
-                f"Cleaned up {deleted} poisoned gold_news_cache row(s) (translated_title IS NULL)"
-            )
+    """Check the versioned schema; upgrades are an explicit deployment step."""
+    from app.migrate import check_database
+    check_database(engine)
 
 
 def get_db():

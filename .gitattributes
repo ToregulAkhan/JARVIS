@@ -1,0 +1,20 @@
+# Defense in depth for git archive releases, including accidentally tracked artifacts.
+.env export-ignore
+.env.* export-ignore
+.env.example -export-ignore
+tmp export-ignore
+tmp/** export-ignore
+.claude export-ignore
+.claude/** export-ignore
+.venv export-ignore
+.venv/** export-ignore
+logs export-ignore
+logs/** export-ignore
+*.db export-ignore
+*.db-* export-ignore
+app/static/*.bak-* export-ignore
+data/local-api-key export-ignore
+data/admin-api-key export-ignore
+data/worker.lock export-ignore
+node_modules export-ignore
+node_modules/** export-ignore

@@ -78,6 +78,10 @@ async def show_market_analysis_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE, asset: str
 ) -> None:
     """Build and send the deep-dive Market Analysis for XAUUSD."""
+    from app.assets import normalize_ticker
+    if normalize_ticker(asset) != "XAUUSD":
+        await update.message.reply_text("Глубокий Market Analysis поддерживает только XAUUSD (золото).")
+        return
     status_msg = await update.message.reply_text("⏳ Провожу глубокий анализ рынка...")
 
     try:

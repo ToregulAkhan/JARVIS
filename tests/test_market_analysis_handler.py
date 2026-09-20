@@ -46,10 +46,10 @@ async def test_show_market_analysis_handler_sends_photo():
     # Mock chart bytes (minimal valid PNG header)
     mock_chart_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 
-    with patch("app.market_analysis.build_market_analysis", return_value=mock_analysis), \
-         patch("app.market_analysis.format_market_analysis", return_value="Analysis text"), \
-         patch("app.market_overview.generate_overview_chart", return_value=mock_chart_bytes), \
-         patch("app.async_helpers.run_blocking", side_effect=lambda f, *args: f(*args) if not args else f()):
+    with patch("app.bot.handlers.market.build_market_analysis", return_value=mock_analysis), \
+         patch("app.bot.handlers.market.format_market_analysis", return_value="Analysis text"), \
+         patch("app.bot.handlers.market.generate_overview_chart", return_value=mock_chart_bytes), \
+         patch("app.bot.handlers.market.run_blocking", side_effect=lambda f, *args: f(*args)):
 
         await show_market_analysis_handler(update, context, asset="XAUUSD")
 
@@ -78,7 +78,7 @@ async def test_show_market_analysis_handler_sends_photo():
 
 
 @pytest.mark.asyncio
-async def test_show_market_analysis_handler_uses_asset_parameter():
+async def test_show_market_analysis_rejects_non_gold():
     """Handler should pass the asset parameter to generate_overview_chart."""
     update = _make_update()
     context = _make_context()
@@ -104,14 +104,16 @@ async def test_show_market_analysis_handler_uses_asset_parameter():
             return func(*args)
         return func()
 
-    with patch("app.market_analysis.build_market_analysis", return_value=mock_analysis), \
-         patch("app.market_analysis.format_market_analysis", return_value="Analysis"), \
-         patch("app.market_overview.generate_overview_chart", side_effect=mock_generate_chart), \
-         patch("app.async_helpers.run_blocking", side_effect=mock_run_blocking):
+    with patch("app.bot.handlers.market.build_market_analysis", return_value=mock_analysis), \
+         patch("app.bot.handlers.market.format_market_analysis", return_value="Analysis"), \
+         patch("app.bot.handlers.market.generate_overview_chart", side_effect=mock_generate_chart), \
+         patch("app.bot.handlers.market.run_blocking", side_effect=mock_run_blocking):
 
         await show_market_analysis_handler(update, context, asset="EURUSD")
 
-    assert captured_assets == ["EURUSD"]
+    assert captured_assets == []
+    update.message.reply_photo.assert_not_called()
+    assert "XAUUSD" in update.message.reply_text.call_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -127,13 +129,13 @@ async def test_show_market_analysis_handler_handles_chart_error_gracefully():
         "price": 50000.0,
     }
 
-    with patch("app.market_analysis.build_market_analysis", return_value=mock_analysis), \
-         patch("app.market_analysis.format_market_analysis", return_value="Analysis text"), \
-         patch("app.market_overview.generate_overview_chart", side_effect=Exception("Chart error")), \
-         patch("app.async_helpers.run_blocking", side_effect=lambda f, *args: f(*args) if not args else f()):
+    with patch("app.bot.handlers.market.build_market_analysis", return_value=mock_analysis), \
+         patch("app.bot.handlers.market.format_market_analysis", return_value="Analysis text"), \
+         patch("app.bot.handlers.market.generate_overview_chart", side_effect=Exception("Chart error")), \
+         patch("app.bot.handlers.market.run_blocking", side_effect=lambda f, *args: f(*args)):
 
         # Should not raise - error is handled internally
-        await show_market_analysis_handler(update, context, asset="BTCUSD")
+        await show_market_analysis_handler(update, context, asset="XAUUSD")
 
     # Text message should still be sent
     update.message.reply_text.assert_called_once()
