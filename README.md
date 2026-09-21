@@ -199,9 +199,17 @@ python -m app.worker
 ```
 
 The worker holds an OS file lock; a second worker on the same installation is
-rejected. HTTP workers never start polling or schedulers. On shutdown the worker
+rejected. Ordinary HTTP workers do not start polling or schedulers. On shutdown the worker
 stops cleanup and waits for running jobs. Multiple hosts require deployment-level
 singleton coordination; the local file lock is not a distributed lease.
+
+For the existing Windows Task Scheduler setup, use `run_hidden.vbs` in this
+installation. It runs `start_bot.bat`: the local SQLite database is backed up to
+`backups/` before any required migration, then both HTTP servers start. In this
+launcher only, `JARVIS_EMBED_WORKER=1` restores Telegram and background jobs inside
+the single `app.main` process; do not also start `app.worker` or use multiple
+main workers in this mode. Startup errors are recorded in `logs/startup.log`,
+`logs/main-startup.log`, and `logs/web-startup.log`.
 
 ## 🔐 Environment Variables
 

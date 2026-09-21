@@ -5,6 +5,7 @@ Public access requires an authenticating reverse proxy and TLS.
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, Header
 from fastapi.responses import FileResponse
@@ -31,8 +32,15 @@ async def lifespan(app: FastAPI):
     from app.api.auth import warn_auth_configuration
     warn_auth_configuration()
     init_db()
-    # Polling and scheduled jobs belong exclusively to python -m app.worker.
-    yield
+    # The Windows single-worker launcher retains the original all-in-one startup.
+    if os.environ.get("JARVIS_EMBED_WORKER") == "1":
+        from app.worker import background_lifespan
+        from app.worker_lock import single_worker
+        with single_worker():
+            async with background_lifespan():
+                yield
+    else:
+        yield
 
 
 # ============================================================

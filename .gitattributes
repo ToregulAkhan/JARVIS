@@ -18,3 +18,4 @@ data/admin-api-key export-ignore
 data/worker.lock export-ignore
 node_modules export-ignore
 node_modules/** export-ignore
+backups/** export-ignore

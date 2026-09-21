@@ -24,3 +24,4 @@ app/static/*.bak-*
 diag_response.json
 _diag_*.py
 node_modules/
+backups/

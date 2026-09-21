@@ -1,4 +1,4 @@
-"""Single background process: python -m app.worker. Never run inside web workers."""
+"""Singleton background jobs, standalone or embedded by the Windows launcher."""
 import asyncio
 import logging
 import threading
