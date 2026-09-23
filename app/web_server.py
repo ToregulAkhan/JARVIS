@@ -1,7 +1,7 @@
 """Local dashboard and REST API on 127.0.0.1:8010.
 
 Background tasks run separately in app.worker. Network access requires an
- authenticating reverse proxy; writes also require the local X-API-Key.
+ authenticating reverse proxy; production writes also require X-API-Key.
 """
 from __future__ import annotations
 

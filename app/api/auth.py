@@ -43,11 +43,13 @@ def check_key(supplied: str | None, *, admin: bool = False) -> str:
 
 async def require_write_key(request: Request) -> None:
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        if settings.APP_ENV == "local":
+            request.state.principal = "local-user"
+            return
         request.state.principal = check_key(request.headers.get("X-API-Key"))
 
 
 def warn_auth_configuration() -> None:
-    if not settings.JARVIS_API_KEY:
-        logger.warning("JARVIS_API_KEY is unset: production writes are disabled; local clients require the generated key.")
-    configured_key()
+    if settings.APP_ENV != "local" and not settings.JARVIS_API_KEY:
+        logger.warning("JARVIS_API_KEY is unset: production writes are disabled.")
     configured_key(admin=True)

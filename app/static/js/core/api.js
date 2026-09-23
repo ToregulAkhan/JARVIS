@@ -26,14 +26,13 @@ menuRun (спиннер -> запрос -> рендер/ошибка).
 
   // FastAPI detail), но на случай пустого тела не роняемся.
 
-  // Keep the credential out of URLs and ask only when a mutation needs it.
+  // Local requests do not require a key. Retain optional production credentials.
   function authFetch(url, options) {
     var opts = Object.assign({}, options || {});
     if (["POST", "PUT", "PATCH", "DELETE"].includes((opts.method || "GET").toUpperCase())) {
-      var key = sessionStorage.getItem("jarvis-api-key") || window.prompt("Введите локальный API-ключ Jarvis (data/local-api-key):");
-      if (!key) return Promise.reject(new Error("Требуется API-ключ"));
-      sessionStorage.setItem("jarvis-api-key", key);
-      opts.headers = Object.assign({}, opts.headers || {}, { "X-API-Key": key });
+      var key = sessionStorage.getItem("jarvis-api-key");
+      opts.headers = Object.assign({}, opts.headers || {});
+      if (key) opts.headers["X-API-Key"] = key;
     }
     if ((opts.method || "GET").toUpperCase() === "POST" && /\/api\/(trades|portfolio\/balance)$/.test(url)) {
       // Reuse the options object on retries to retain the same operation identity.

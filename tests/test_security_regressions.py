@@ -12,6 +12,9 @@ def test_write_auth_fails_closed(monkeypatch):
     def write():
         return {"ok": True}
     client = TestClient(app)
+    monkeypatch.setattr(settings, "APP_ENV", "local")
+    assert client.post("/write").status_code == 200
+    monkeypatch.setattr(settings, "APP_ENV", "production")
     assert client.post("/write").status_code == 401
     assert client.post("/write", headers={"X-API-Key": "test-local-key"}).status_code == 200
     monkeypatch.setattr(settings, "APP_ENV", "production")

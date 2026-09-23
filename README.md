@@ -223,7 +223,7 @@ and do not use local provider credentials.
 | `TELEGRAM_BOT_TOKEN` | Yes | Telegram bot token from BotFather. |
 | `TELEGRAM_CHAT_ID` | Yes | Authorized Telegram chat ID that can access the bot. |
 | `ADMIN_API_KEY` | Recommended | Always protects `POST /run-now`; generated locally when absent. |
-| `JARVIS_API_KEY` | Production: yes | Required for all API writes. |
+| `JARVIS_API_KEY` | Production: yes | Required for API writes outside local mode. |
 | `APP_ENV` | No | `local` by default; `production` fails closed without a write key. |
 | `DATABASE_URL` | No | Database connection string. Defaults to a local SQLite database. |
 
@@ -283,9 +283,9 @@ This project is licensed under the MIT License.
 ### Local API authentication
 
 Public/network access requires a reverse proxy with authentication and TLS.
-Run on `127.0.0.1` by default. All API writes require `X-API-Key` from
-`JARVIS_API_KEY`; in local mode an unset key is generated in `data/local-api-key`.
-The browser asks for this key on the first write and keeps it in session storage.
+Run on `127.0.0.1` by default. In `APP_ENV=local`, API writes need no key
+and the browser does not prompt for one. Outside local mode, writes require
+`X-API-Key` from `JARVIS_API_KEY`.
 In `APP_ENV=production`, an unset key disables writes. Read endpoints contain
 private financial data: protect the entire application at the reverse proxy.
 `POST /run-now` always requires `ADMIN_API_KEY` (or the generated
