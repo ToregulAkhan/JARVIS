@@ -8,6 +8,42 @@ from app.models import BalanceTransaction, Trade
 from app.portfolio_engine import get_balance_stats, record_balance_transaction
 
 
+def _freeze_now(monkeypatch, fixed: datetime) -> datetime:
+    """
+    Freeze the `now` that get_balance_stats() sees (it calls
+    datetime.now(timezone.utc) internally, not injectable otherwise).
+
+    `fixed` must be timezone-aware UTC. Returns the naive-UTC equivalent
+    (what get_balance_stats itself works with after its own
+    `.replace(tzinfo=None)`), so tests can build trade timestamps from the
+    exact same value.
+
+    Tests that hardcode "closed yesterday" / "closed +1 day" offsets around
+    the REAL wall-clock `datetime.now()` are date-dependent bugs waiting to
+    happen: get_balance_stats's week boundary is Monday 00:00 UTC, so
+    "yesterday" only stays within the current week when "today" isn't a
+    Monday, and "week_start + 1 day" only stays in the PAST/today when
+    "today" isn't a Monday either (on a Monday, week_start == today, so
+    +1 day lands tomorrow — which get_balance_stats's open-ended
+    `closed_at >= today_start` filter then wrongly counts as "today").
+    Freezing `now` to a fixed non-Monday weekday removes that dependency
+    entirely, regardless of which real calendar day the suite runs on.
+    """
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    import app.portfolio_engine as portfolio_engine_module
+    monkeypatch.setattr(portfolio_engine_module, "datetime", _FixedDatetime)
+    return fixed.replace(tzinfo=None)
+
+
+# Wednesday — picked so "yesterday" (Tuesday) and "+1 day" from this week's
+# Monday both land safely inside the SAME ISO week as "today", on every run.
+_FIXED_NOW_UTC = datetime(2026, 6, 17, 15, 0, 0, tzinfo=timezone.utc)
+
+
 # ---------------------------------------------------------------------------
 # Tests for record_balance_transaction
 # ---------------------------------------------------------------------------
@@ -84,8 +120,8 @@ class TestGetBalanceStats:
         # 5000 (deposit) + 500 (trade P&L) = 5500
         assert stats["current_balance"] == 5500.0
 
-    def test_today_pnl(self, db_session: Session):
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+    def test_today_pnl(self, db_session: Session, monkeypatch):
+        now = _freeze_now(monkeypatch, _FIXED_NOW_UTC)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
         # Trade closed today
@@ -121,8 +157,8 @@ class TestGetBalanceStats:
         assert stats["today_pnl"] == 300.0
         assert stats["week_pnl"] == 200.0  # 300 + (-100)
 
-    def test_week_pnl_from_monday(self, db_session: Session):
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+    def test_week_pnl_from_monday(self, db_session: Session, monkeypatch):
+        now = _freeze_now(monkeypatch, _FIXED_NOW_UTC)
         days_since_monday = now.weekday()
         week_start = (now - timedelta(days=days_since_monday)).replace(
             hour=0, minute=0, second=0, microsecond=0
