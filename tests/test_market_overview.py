@@ -82,24 +82,41 @@ def test_detect_trend_insufficient_data() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _zigzag_trend(start: float, step: float, n: int, swing_amplitude: float) -> np.ndarray:
+    """
+    Build a monotonically-trending-on-balance zigzag: each 10-candle leg
+    moves `step*10` in the trend direction net, but with a visible
+    retracement inside the leg — so real fractal swing highs/lows (HH/HL
+    or LH/LL) actually exist, unlike a perfectly straight line.
+    """
+    closes = [start]
+    for i in range(1, n):
+        leg_pos = i % 10
+        if leg_pos < 7:
+            closes.append(closes[-1] + step)
+        else:
+            closes.append(closes[-1] - step * 0.4)  # retraces against `step`'s direction
+    return np.array(closes)
+
+
 def test_detect_structure_bullish_trend() -> None:
-    """Strong uptrend with higher highs/lows should be Bullish Trend."""
+    """Zigzag uptrend (real HH/HL swings + EMA alignment) should be Bullish Trend."""
     n = 80
-    closes = np.linspace(100, 130, n)
-    opens = closes - 0.2
-    highs = closes + 0.5
-    lows = closes - 0.5
+    closes = _zigzag_trend(100, 0.6, n, swing_amplitude=0.6)
+    opens = closes - 0.1
+    highs = closes + 0.3
+    lows = closes - 0.3
     df = _make_df(opens.tolist(), highs.tolist(), lows.tolist(), closes.tolist())
     assert _detect_structure(df) == "Bullish Trend"
 
 
 def test_detect_structure_bearish_trend() -> None:
-    """Strong downtrend should be Bearish Trend."""
+    """Zigzag downtrend (real LH/LL swings + EMA alignment) should be Bearish Trend."""
     n = 80
-    closes = np.linspace(130, 100, n)
-    opens = closes + 0.2
-    highs = closes + 0.5
-    lows = closes - 0.5
+    closes = _zigzag_trend(130, -0.6, n, swing_amplitude=0.6)
+    opens = closes + 0.1
+    highs = closes + 0.3
+    lows = closes - 0.3
     df = _make_df(opens.tolist(), highs.tolist(), lows.tolist(), closes.tolist())
     assert _detect_structure(df) == "Bearish Trend"
 
@@ -122,15 +139,32 @@ def test_detect_structure_range() -> None:
 
 
 def test_find_swing_points_basic() -> None:
-    """Clear swing high and swing low with enough lookback."""
+    """Clear swing high and swing low with left=right=1."""
     closes = [100, 105, 103, 90, 95, 110, 108]
     opens = closes
     highs = [101, 106, 104, 91, 96, 111, 109]
     lows = [99, 104, 102, 89, 94, 109, 107]
     df = _make_df(opens, highs, lows, closes)
-    swing = _find_swing_points(df, lookback=3)
+    swing = _find_swing_points(df, left=1, right=1)
     # Should find swing points: index 1 (high 106), index 3 (low 89), index 5 (high 111)
     assert len(swing) >= 3
+    assert "is_swing_high" in swing.columns
+    assert "is_swing_low" in swing.columns
+
+
+def test_find_swing_points_last_candles_included() -> None:
+    """Regression: swings near the END of the data must still be detected
+    (the old ±window scan excluded the trailing `half` candles entirely)."""
+    closes = [100, 102, 101, 99, 97, 99, 103, 108, 104, 101]
+    opens = closes
+    highs = [c + 0.5 for c in closes]
+    lows = [c - 0.5 for c in closes]
+    df = _make_df(opens, highs, lows, closes)
+    swing = _find_swing_points(df, left=2, right=2)
+    # Index 7 (high=108.5) is only 2 candles from the end — a trailing
+    # ±half-window scan with half>=3 would never reach it.
+    assert swing["is_swing_high"].any()
+    assert (swing.loc[swing["is_swing_high"], "High"] == max(highs)).any()
 
 
 # ---------------------------------------------------------------------------

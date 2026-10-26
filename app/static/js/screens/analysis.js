@@ -31,6 +31,107 @@
     return "";
   }
 
+  // --- Zones & Scenarios helpers ---
+
+  function fmtPrice(v) {
+    return (typeof v === "number") ? v.toFixed(2) : (v === null || v === undefined ? "—" : String(v));
+  }
+
+  function zoneStrengthClass(strength) {
+    if (strength === "сильная") return "strong";
+    if (strength === "средняя") return "medium";
+    return "weak";
+  }
+
+  function buildZoneRow(z, variant) {
+    var cls = "zone-row";
+    if (z.type) cls += " " + z.type;
+    if (variant) cls += " " + variant;
+    var row = mkEl("div", cls);
+
+    var left = mkEl("div", "zone-left");
+    left.appendChild(mkEl("div", "zone-range", fmtPrice(z.low) + "–" + fmtPrice(z.high)));
+    var metaParts = [];
+    if (z.timeframe) metaParts.push(z.timeframe);
+    metaParts.push((z.touches || 0) + " touch");
+    if (z.retested) metaParts.push("пробой+ретест");
+    left.appendChild(mkEl("div", "zone-meta", metaParts.join(" · ")));
+    if (z.reason) left.appendChild(mkEl("div", "zone-reason", z.reason));
+    row.appendChild(left);
+
+    row.appendChild(mkEl("span", "zone-strength " + zoneStrengthClass(z.strength), z.strength || "—"));
+    return row;
+  }
+
+  function scenarioBiasClass(bias) {
+    if (bias === "bullish" || bias === "bearish" || bias === "reversal") return bias;
+    return "range";
+  }
+
+  function buildScenarioCard(s) {
+    var card = mkEl("div", "scenario-card " + scenarioBiasClass(s.bias));
+    var head = mkEl("div", "scenario-head");
+    head.appendChild(mkEl("span", "scenario-name", s.name || "—"));
+    head.appendChild(mkEl("span", "scenario-prob", (s.probability != null ? s.probability : "—") + "%"));
+    card.appendChild(head);
+    card.appendChild(mkEl("div", "scenario-row", "Триггер: " + (s.trigger || "—")));
+    card.appendChild(mkEl("div", "scenario-row", "Цель 1: " + fmtPrice(s.target1) + "   ·   Цель 2: " + fmtPrice(s.target2)));
+    card.appendChild(mkEl("div", "scenario-row", "Отмена сценария: " + fmtPrice(s.invalidation)));
+    return card;
+  }
+
+  // Полный блок «Zones & Scenarios» — зоны (с силой/уязвимостью/разворотом),
+  // сценарии (цели/отмена/вероятность) и AI-пояснение. Всё через
+  // mkEl/textContent (как остальные секции этого экрана), поэтому
+  // отдельный вызов sanitizeHtml не нужен — нет innerHTML-присваиваний.
+  function buildZonesScenariosSection(a) {
+    var zones = a.zones || [];
+    var vulnerable = a.vulnerable_zones || [];
+    var reversal = a.reversal_zones || [];
+    var scenarios = a.scenarios || [];
+    if (!zones.length && !scenarios.length) return null;
+
+    var card = panelCard();
+    card.appendChild(mkEl("div", "sb-title", "🗺 Zones & Scenarios"));
+
+    if (zones.length) {
+      card.appendChild(mkEl("div", "zs-subtitle", "📍 Key Zones"));
+      var zList = mkEl("div", "zones-list");
+      zones.forEach(function (z) { zList.appendChild(buildZoneRow(z)); });
+      card.appendChild(zList);
+    }
+
+    if (vulnerable.length) {
+      card.appendChild(mkEl("div", "zs-subtitle", "⚠️ Vulnerable Zones"));
+      var vList = mkEl("div", "zones-list");
+      vulnerable.forEach(function (z) { vList.appendChild(buildZoneRow(z, "vulnerable")); });
+      card.appendChild(vList);
+    }
+
+    if (reversal.length) {
+      card.appendChild(mkEl("div", "zs-subtitle", "🔄 Possible Trend-Reversal Zones"));
+      var rList = mkEl("div", "zones-list");
+      reversal.forEach(function (z) { rList.appendChild(buildZoneRow(z, "reversal")); });
+      card.appendChild(rList);
+    }
+
+    if (scenarios.length) {
+      card.appendChild(mkEl("div", "zs-subtitle", "🎭 Scenarios"));
+      var sList = mkEl("div", "scenarios-list");
+      scenarios.forEach(function (s) { sList.appendChild(buildScenarioCard(s)); });
+      card.appendChild(sList);
+    }
+
+    if (a.scenarios_ai_summary) {
+      var aiBlock = mkEl("div", "sb-text");
+      aiBlock.style.marginTop = "12px";
+      aiBlock.textContent = "🧠 " + a.scenarios_ai_summary;
+      card.appendChild(aiBlock);
+    }
+
+    return card;
+  }
+
 
 
   // --- 📈 Market Analysis (полный технический анализ как в Telegram-боте) ---
@@ -74,7 +175,7 @@
     wrap.appendChild(verdict);
 
     // 2. Market Structure — плитки по таймфреймам + alignment
-    var tfs = ["Daily", "4H", "1H", "15M"];
+    var tfs = ["Weekly", "Daily", "4H", "1H", "15M"];
     var tfCard = panelCard();
     tfCard.appendChild(mkEl("div", "sb-title", "📈 Market Structure"));
     var tfGrid = mkEl("div", "tf-grid");
@@ -109,6 +210,10 @@
     wrap.appendChild(sectionBlock("📈", "Momentum", momentumText));
     wrap.appendChild(sectionBlock("⚠", "News Risk", a.news_risk || "—"));
     wrap.appendChild(sectionBlock("🧠", "AI Technical Summary", a.ai_summary || "—"));
+
+    // 3b. Zones & Scenarios — новый блок (зоны/силa/уязвимость/разворот + сценарии)
+    var zsBlock = buildZonesScenariosSection(a);
+    if (zsBlock) wrap.appendChild(zsBlock);
 
     // 4. График — в рамке под секциями
     if (d.chart_b64) {

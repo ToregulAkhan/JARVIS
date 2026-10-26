@@ -27,7 +27,7 @@ from app.market_history_engine import (
 from app.market_overview import (
     build_market_overview, format_market_overview, generate_overview_chart,
 )
-from app.market_analysis import build_market_analysis, format_market_analysis
+from app.market_analysis import build_market_analysis, format_market_analysis, _TG_SPLIT_MARKER
 from app.calendar_engine import explain_gold_impact
 from app.bot.utils import _safe_delete_message
 
@@ -87,12 +87,16 @@ async def show_market_analysis_handler(
     try:
         analysis = await run_blocking(build_market_analysis)
         text = format_market_analysis(analysis)
+        text, _, extra_text = text.partition(_TG_SPLIT_MARKER)
 
         try:
             await status_msg.edit_text(text, parse_mode="HTML")
         except Exception:
             await _safe_delete_message(status_msg)
             await update.message.reply_text(text, parse_mode="HTML")
+
+        if extra_text:
+            await update.message.reply_text(extra_text, parse_mode="HTML")
 
         image_bytes = await run_blocking(generate_overview_chart, asset)
         caption = (

@@ -56,41 +56,116 @@ def _normalize_ohlc(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-# Drop-in helper so we don't need to import technical_analysis directly.
+# ---------------------------------------------------------------------------
+# OHLC cache (TTL scaled to timeframe) — avoids hammering Twelve Data's
+# 8 requests/minute free-tier quota and repeated yfinance downloads when
+# several callers (Market Overview, Market Analysis, API) ask for the same
+# timeframe within a short window.
+# ---------------------------------------------------------------------------
+
+_OHLC_CACHE_TTL_SECONDS = {
+    "15m": 300,
+    "1h": 300,
+    "4h": 1200,
+    "1d": 7200,
+    "1w": 7200,
+}
+_DEFAULT_OHLC_CACHE_TTL = 300
+
+_ohlc_cache: dict[tuple, dict] = {}
+_OHLC_CACHE_LOCK = threading.RLock()
+
+# yfinance interval strings for timeframes it supports directly. "4h" is
+# intentionally absent — yfinance does NOT support interval="4h" (valid
+# intervals are 1h, 1d, 1wk, ...); it must be built by resampling 1h bars.
+_YF_INTERVAL_MAP = {
+    "1w": "1wk",
+    "1d": "1d",
+    "1h": "1h",
+    "15m": "15m",
+    "5m": "5m",
+}
+
+
+def _resample_ohlc(df: pd.DataFrame, rule: str) -> pd.DataFrame:
+    """Resample OHLC(V) bars to a coarser timeframe (e.g. 1h -> 4h)."""
+    agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last"}
+    if "Volume" in df.columns:
+        agg["Volume"] = "sum"
+    resampled = df.resample(rule).agg(agg)
+    return resampled.dropna(subset=["Open", "High", "Low", "Close"])
+
+
 def _download_ohlc(
     asset: str,
     period: str = "60d",
     interval: str = "1h",
+    source: str = "auto",
 ) -> tuple[pd.DataFrame, str]:
-    """Download OHLCV via priority: Twelve Data → yfinance.
+    """Download OHLCV, cached with a per-timeframe TTL.
+
+    `source`:
+      - "auto" (default): Twelve Data first, yfinance fallback.
+      - "twelvedata": force Twelve Data only; raises if unavailable.
+      - "yfinance": force yfinance only (used to guarantee a single data
+        source across an entire multi-timeframe report — see
+        app/market_analysis.py — so spot XAU/USD and GC=F futures prices,
+        which can differ by $10-40, are never mixed within one analysis).
+
     Returns (DataFrame, source) where source is 'twelvedata' or 'yfinance'.
     """
     cfg = get_asset(asset)
     if not cfg:
         raise ValueError(f"Unknown asset: {asset}")
 
-    # Try Twelve Data first
-    if is_twelvedata_available():
+    cache_key = (asset, interval, source)
+    ttl = _OHLC_CACHE_TTL_SECONDS.get(interval, _DEFAULT_OHLC_CACHE_TTL)
+    now = time.time()
+    with _OHLC_CACHE_LOCK:
+        cached = _ohlc_cache.get(cache_key)
+        if cached is not None and now - cached["ts"] < ttl:
+            return cached["df"].copy(), cached["source"]
+
+    df_result: pd.DataFrame | None = None
+    source_result: str | None = None
+
+    if source in ("auto", "twelvedata") and is_twelvedata_available():
         df = get_twelvedata_ohlc(symbol=asset, timeframe=interval, count=300)
         if df is not None and not df.empty:
             logger.info(f"Using Twelve Data for {asset}/{interval}")
-            return _normalize_ohlc(df), "twelvedata"
+            df_result, source_result = _normalize_ohlc(df), "twelvedata"
+        elif source == "twelvedata":
+            raise RuntimeError(f"Twelve Data unavailable for {asset}/{interval}")
         else:
             logger.info(f"Twelve Data unavailable/exhausted for {asset}, falling back to yfinance")
 
-    # Fallback to yfinance
-    df = yf.download(
-        cfg["yfinance"],
-        period=period,
-        interval=interval,
-        progress=False,
-        auto_adjust=True,
-    )
-    if df is None or df.empty:
-        raise RuntimeError(
-            f"Could not fetch market data for {asset} ({cfg['yfinance']})."
-        )
-    return _normalize_ohlc(df), "yfinance"
+    if df_result is None:
+        if interval == "4h":
+            raw = yf.download(
+                cfg["yfinance"], period=period, interval="1h", progress=False, auto_adjust=True,
+            )
+            raw = _normalize_ohlc(raw)
+            if raw is None or raw.empty:
+                raise RuntimeError(
+                    f"Could not fetch market data for {asset} ({cfg['yfinance']})."
+                )
+            df = _resample_ohlc(raw, "4h")
+        else:
+            yf_interval = _YF_INTERVAL_MAP.get(interval, interval)
+            yf_period = "2y" if interval == "1w" else period
+            df = yf.download(
+                cfg["yfinance"], period=yf_period, interval=yf_interval, progress=False, auto_adjust=True,
+            )
+            df = _normalize_ohlc(df)
+        if df is None or df.empty:
+            raise RuntimeError(
+                f"Could not fetch market data for {asset} ({cfg['yfinance']})."
+            )
+        df_result, source_result = df, "yfinance"
+
+    with _OHLC_CACHE_LOCK:
+        _ohlc_cache[cache_key] = {"df": df_result, "source": source_result, "ts": now}
+    return df_result.copy(), source_result
 
 def _detect_trend(df: pd.DataFrame) -> str:
     """Heuristic trend detection using EMA50 vs close (🟢/🔴)."""
@@ -102,68 +177,171 @@ def _detect_trend(df: pd.DataFrame) -> str:
     return "🟢" if last_close > last_ema else "🔴"
 
 
-def _detect_structure(hourly: pd.DataFrame) -> str:
+def _find_swing_points(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.DataFrame:
     """
-    Heuristic market structure classification for XAUUSD:
-    Bullish Trend / Bearish Trend / Bullish Pullback / Bearish Pullback / Range.
+    Fractal swing-point detector on the HIGH / LOW series: a candle is a
+    swing high if its High is the max of the `left` candles before it, the
+    `right` candles after it, and itself; symmetrically for swing low. A
+    candle CAN be both (e.g. a long-wick reversal candle).
 
-    Senior TF (4H/1H) gives primary trend, junior TF (1H/15M) gives micro.
+    Unlike a trailing ±window scan, this only requires `right` candles of
+    confirmation — so swings near the END of `df` (the most recent price
+    action) are still detected, instead of being excluded by a window that
+    reaches past the end of the data.
+
+    Returns the subset of `df` with two added boolean columns:
+    `is_swing_high` and `is_swing_low`.
     """
-    if len(hourly) < 30:
-        return "Range"
-
-    ema20 = hourly["Close"].ewm(span=20, adjust=False).mean()
-    ema50 = hourly["Close"].ewm(span=50, adjust=False).mean()
-
-    senior = hourly.iloc[-50:] if len(hourly) >= 50 else hourly
-    senior_ema = senior["Close"].ewm(span=20, adjust=False).mean()
-
-    last = float(hourly["Close"].iloc[-1])
-    last_ema20 = float(ema20.iloc[-1])
-    last_ema50 = float(ema50.iloc[-1])
-    last_senior = float(senior_ema.iloc[-1])
-
-    bull_senior = last_senior > float(
-        senior["Close"].ewm(span=50, adjust=False).mean().iloc[-1]
-    )
-    bull_junior = last > last_ema20 > last_ema50
-    bear_junior = last < last_ema20 < last_ema50
-
-    if bull_senior and bull_junior:
-        return "Bullish Trend"
-    if (not bull_senior) and bear_junior:
-        return "Bearish Trend"
-    if bull_senior and not bull_junior:
-        return "Bullish Pullback"
-    if (not bull_senior) and not bear_junior:
-        return "Bearish Pullback"
-    return "Range"
-
-
-def _find_swing_points(df: pd.DataFrame, lookback: int = 100) -> pd.DataFrame:
-    """
-    Very simple swing-point detector on the HIGH / LOW series.
-    Returns the subset of `df` where each row is either a swing high or swing low.
-    """
-    if len(df) < 5:
-        return df.iloc[:0]
+    n = len(df)
+    if n < left + right + 1:
+        return df.iloc[:0].copy()
 
     highs = df["High"].values
     lows = df["Low"].values
+
+    is_high = np.zeros(n, dtype=bool)
+    is_low = np.zeros(n, dtype=bool)
+
+    for i in range(left, n - right):
+        window_high = highs[i - left : i + right + 1]
+        window_low = lows[i - left : i + right + 1]
+        if highs[i] == window_high.max():
+            is_high[i] = True
+        if lows[i] == window_low.min():
+            is_low[i] = True
+
+    mask = is_high | is_low
+    result = df[mask].copy()
+    result["is_swing_high"] = is_high[mask]
+    result["is_swing_low"] = is_low[mask]
+    return result
+
+
+def _ema_trend_filter(df: pd.DataFrame) -> str:
+    """Secondary EMA20/EMA50 filter: 'bullish' / 'bearish' / 'neutral',
+    based on the last closed candle's close vs EMA alignment. Used only to
+    decide Trend-vs-Pullback wording once the swing-based bias is known —
+    it is NOT the structure classifier itself."""
+    if len(df) < 51:
+        return "neutral"
+    ema20 = df["Close"].ewm(span=20, adjust=False).mean()
+    ema50 = df["Close"].ewm(span=50, adjust=False).mean()
+    last_close = float(df["Close"].iloc[-1])
+    last_ema20 = float(ema20.iloc[-1])
+    last_ema50 = float(ema50.iloc[-1])
+    if last_close > last_ema20 > last_ema50:
+        return "bullish"
+    if last_close < last_ema20 < last_ema50:
+        return "bearish"
+    return "neutral"
+
+
+def _detect_bos_choch(
+    data: pd.DataFrame, swing_highs: pd.DataFrame, swing_lows: pd.DataFrame, bias: str
+) -> tuple[str | None, int | None]:
+    """
+    Find the most recent candle (positional index within `data`, which must
+    have a plain RangeIndex) whose CLOSE broke the most recent swing high
+    (upside break) or swing low (downside break).
+
+    An upside break is a BOS (continuation) when `bias == "bullish"`, a
+    CHoCH (reversal) when `bias == "bearish"`, and a (directionless) BOS
+    when `bias == "range"` — there's no established trend to reverse.
+    Mirrored for downside breaks.
+    """
+    closes = data["Close"].values
+    n = len(data)
+
+    def _first_close_break(level: float, after_pos: int, direction: str) -> int | None:
+        for i in range(after_pos + 1, n):
+            c = closes[i]
+            if direction == "above" and c > level:
+                return i
+            if direction == "below" and c < level:
+                return i
+        return None
+
+    candidates: list[tuple[int, str]] = []
+
+    if len(swing_highs) >= 1:
+        last_pos = int(swing_highs.index[-1])
+        last_price = float(swing_highs["High"].iloc[-1])
+        idx = _first_close_break(last_price, last_pos, "above")
+        if idx is not None:
+            aligns = bias == "bullish"
+            event = "BOS" if (aligns or bias == "range") else "CHoCH"
+            candidates.append((idx, event))
+
+    if len(swing_lows) >= 1:
+        last_pos = int(swing_lows.index[-1])
+        last_price = float(swing_lows["Low"].iloc[-1])
+        idx = _first_close_break(last_price, last_pos, "below")
+        if idx is not None:
+            aligns = bias == "bearish"
+            event = "BOS" if (aligns or bias == "range") else "CHoCH"
+            candidates.append((idx, event))
+
+    if not candidates:
+        return None, None
+    candidates.sort(key=lambda t: t[0])
+    return candidates[-1][1], candidates[-1][0]
+
+
+def _structure_components(df: pd.DataFrame, left: int = 3, right: int = 3) -> dict:
+    """
+    Real market-structure classifier on CLOSED candles:
+      - bias from the last two swing highs / swing lows: HH+HL -> bullish,
+        LH+LL -> bearish, anything else -> range
+      - BOS (continuation break) / CHoCH (reversal break) of the last swing,
+        by candle CLOSE (not wick)
+      - EMA20/50 as a secondary filter deciding Trend vs Pullback wording
+
+    Returns {"label", "bias", "event", "event_index"} — `event_index` is the
+    positional index (0-based within `df`) of the candle whose close
+    triggered the last BOS/CHoCH, or None if none was found.
+    """
     n = len(df)
+    if n < left + right + 5:
+        return {"label": "Range", "bias": "range", "event": None, "event_index": None}
 
-    is_swing = np.zeros(n, dtype=bool)
-    half = lookback // 2 if lookback else 25
+    data = df.reset_index(drop=True)
+    swing = _find_swing_points(data, left=left, right=right)
+    swing_highs = swing[swing["is_swing_high"]]
+    swing_lows = swing[swing["is_swing_low"]]
 
-    for i in range(half, n - half):
-        # swing high
-        if highs[i] == max(highs[i - half : i + half + 1]):
-            is_swing[i] = True
-        # swing low
-        elif lows[i] == min(lows[i - half : i + half + 1]):
-            is_swing[i] = True
+    if len(swing_highs) < 2 or len(swing_lows) < 2:
+        bias = "range"
+    else:
+        last_high, prev_high = float(swing_highs["High"].iloc[-1]), float(swing_highs["High"].iloc[-2])
+        last_low, prev_low = float(swing_lows["Low"].iloc[-1]), float(swing_lows["Low"].iloc[-2])
+        if last_high > prev_high and last_low > prev_low:
+            bias = "bullish"
+        elif last_high < prev_high and last_low < prev_low:
+            bias = "bearish"
+        else:
+            bias = "range"
 
-    return df[is_swing].copy()
+    event, event_index = _detect_bos_choch(data, swing_highs, swing_lows, bias)
+
+    if bias == "bullish":
+        label = "Bullish Trend" if _ema_trend_filter(df) == "bullish" else "Bullish Pullback"
+    elif bias == "bearish":
+        label = "Bearish Trend" if _ema_trend_filter(df) == "bearish" else "Bearish Pullback"
+    else:
+        label = "Range"
+
+    return {"label": label, "bias": bias, "event": event, "event_index": event_index}
+
+
+def _detect_structure(hourly: pd.DataFrame) -> str:
+    """
+    Market structure classification for XAUUSD:
+    Bullish Trend / Bearish Trend / Bullish Pullback / Bearish Pullback / Range.
+
+    Thin wrapper around `_structure_components` for callers that only need
+    the label (see `_structure_components` for BOS/CHoCH + recency details).
+    """
+    return _structure_components(hourly)["label"]
 
 
 def _levels_near_price(
@@ -175,15 +353,29 @@ def _levels_near_price(
     """
     Return up to `n` swing points above (resistance) or below (support)
     the current price, sorted by proximity.
+
+    If `swing` carries `is_swing_high`/`is_swing_low` columns (as produced
+    by `_find_swing_points`), only the matching swing type is used for each
+    direction — a candle's High is only a resistance candidate if it was
+    actually detected as a swing high (and symmetrically for Low/support).
+    Callers that pass a plain High/Low frame without those columns (e.g.
+    hand-built test fixtures) get the old behaviour of using every row.
     """
     if swing.empty or n <= 0:
         return []
 
-    prices = swing["High"].values if direction == "resistance" else swing["Low"].values
     if direction == "resistance":
-        candidates = sorted({float(p) for p in prices if p > current_price})
+        if "is_swing_high" in swing.columns:
+            rows = swing[swing["is_swing_high"]]
+        else:
+            rows = swing
+        candidates = sorted({float(p) for p in rows["High"].values if p > current_price})
     else:
-        candidates = sorted({float(p) for p in prices if p < current_price}, reverse=True)
+        if "is_swing_low" in swing.columns:
+            rows = swing[swing["is_swing_low"]]
+        else:
+            rows = swing
+        candidates = sorted({float(p) for p in rows["Low"].values if p < current_price}, reverse=True)
 
     return candidates[:n]
 
@@ -204,43 +396,127 @@ def _find_liquidity(
     return buy, sell
 
 
-def _find_order_blocks(df: pd.DataFrame) -> tuple[str | None, str | None]:
+def _ob_mitigated(ob: tuple[float, float, int, int], data: pd.DataFrame, kind: str) -> bool:
     """
-    Heuristic order block detection on the last ~60 candles:
-      Bullish OB = last down candle before a 3-candle up impulse breakout.
-      Bearish OB = last up candle before a 3-candle down impulse breakdown.
-    Returns first active (untaken) OB of each type in "HHH:LLL" string format.
+    An OB is mitigated once price trades back INTO its range AFTER the
+    impulse that created it has finished breaking out (checked from
+    `breakout_idx + 1`, not `ob_idx + 1` — the breakout candle itself
+    commonly still wicks through the zone on its way out).
     """
-    if len(df) < 30:
+    _lo, hi, _idx, breakout_idx = ob
+    if kind == "bullish":
+        later_lows = data["Low"].values[breakout_idx + 1 :]
+        return bool((later_lows <= hi).any()) if len(later_lows) else False
+    lo = ob[0]
+    later_highs = data["High"].values[breakout_idx + 1 :]
+    return bool((later_highs >= lo).any()) if len(later_highs) else False
+
+
+def _collect_order_block_candidates(
+    data: pd.DataFrame, swing_positions: list[int], ref_values: pd.Series, kind: str, impulse_window: int,
+) -> list[tuple[float, float, int, int]]:
+    """
+    Scan for OB-forming candles of one type:
+      kind="bullish": last BEARISH candle before an impulse whose CLOSE
+        breaks above the most recent prior swing HIGH (a bullish BOS).
+      kind="bearish": last BULLISH candle before an impulse whose CLOSE
+        breaks below the most recent prior swing LOW (a bearish BOS).
+    """
+    opens = data["Open"].values
+    highs = data["High"].values
+    lows = data["Low"].values
+    closes = data["Close"].values
+    n = len(data)
+
+    is_candidate_color = (closes < opens) if kind == "bullish" else (closes > opens)
+
+    # (ob_low, ob_high, ob_idx, breakout_idx) — breakout_idx is tracked so
+    # mitigation checking can start AFTER the impulse candle, not from
+    # ob_idx+1: the impulse candle itself commonly still wicks back into
+    # the OB zone on its way out (it's leaving, not retesting).
+    raw: list[tuple[float, float, int, int]] = []
+    for idx in range(n - 1):
+        if not is_candidate_color[idx]:
+            continue
+        prior = [p for p in swing_positions if p < idx]
+        if not prior:
+            continue
+        ref_level = float(ref_values.loc[prior[-1]])
+
+        end = min(n, idx + 1 + impulse_window)
+        break_idx = None
+        for j in range(idx + 1, end):
+            if kind == "bullish" and closes[j] > ref_level:
+                break_idx = j
+                break
+            if kind == "bearish" and closes[j] < ref_level:
+                break_idx = j
+                break
+        if break_idx is None:
+            continue
+        raw.append((float(lows[idx]), float(highs[idx]), idx, break_idx))
+
+    # Keep only the LAST candle of each run of consecutive same-colour
+    # candles sharing the same reference level — that's the actual
+    # "last opposite candle before the impulse", not every candle in the
+    # preceding flush/rally.
+    filtered: list[tuple[float, float, int, int]] = []
+    for ob in raw:
+        if filtered and ob[2] == filtered[-1][2] + 1:
+            filtered[-1] = ob
+        else:
+            filtered.append(ob)
+    return filtered
+
+
+def _find_order_blocks(
+    df: pd.DataFrame, left: int = 3, right: int = 3, impulse_window: int = 10,
+) -> tuple[str | None, str | None]:
+    """
+    Order block detection, SMC-style:
+      Bullish OB = last BEARISH candle before an impulse that breaks
+        structure upward (closes above the prior swing high).
+      Bearish OB = last BULLISH candle before an impulse that breaks
+        structure downward (closes below the prior swing low).
+    Mitigated OBs (price has already traded back into the zone) are
+    excluded. Returns the OB nearest to the current price in the
+    structurally-correct direction: bullish below price, bearish above.
+    """
+    if len(df) < left + right + 5:
         return None, None
 
-    data = df.tail(60).copy()
-    data["body"] = (data["Close"] - data["Open"]).abs()
+    data = df.reset_index(drop=True)
+    current_price = float(data["Close"].iloc[-1])
 
-    bullish_ob: str | None = None
-    bearish_ob: str | None = None
+    swing = _find_swing_points(data, left=left, right=right)
+    swing_highs = swing[swing["is_swing_high"]]
+    swing_lows = swing[swing["is_swing_low"]]
 
-    # Start from 1 so we can catch OB at index 0 too
-    for i in range(1, len(data) - 3):
-        # Bullish impulse
-        if (
-            data["Close"].iloc[i + 1] > data["High"].iloc[i]
-            and data["Close"].iloc[i + 2] > data["Close"].iloc[i + 1]
-            and data["Close"].iloc[i + 3] > data["Close"].iloc[i + 2]
-        ):
-            ob_low = float(data["Low"].iloc[i])
-            ob_high = float(data["High"].iloc[i])
-            bullish_ob = f"{ob_low:.2f}-{ob_high:.2f}"
+    bullish_candidates = _collect_order_block_candidates(
+        data, swing_highs.index.tolist(), swing_highs["High"], "bullish", impulse_window,
+    )
+    bearish_candidates = _collect_order_block_candidates(
+        data, swing_lows.index.tolist(), swing_lows["Low"], "bearish", impulse_window,
+    )
 
-        # Bearish impulse
-        if (
-            data["Close"].iloc[i + 1] < data["Low"].iloc[i]
-            and data["Close"].iloc[i + 2] < data["Close"].iloc[i + 1]
-            and data["Close"].iloc[i + 3] < data["Close"].iloc[i + 2]
-        ):
-            ob_low = float(data["Low"].iloc[i])
-            ob_high = float(data["High"].iloc[i])
-            bearish_ob = f"{ob_low:.2f}-{ob_high:.2f}"
+    bullish_active = [
+        ob for ob in bullish_candidates
+        if not _ob_mitigated(ob, data, "bullish") and ob[1] < current_price
+    ]
+    bearish_active = [
+        ob for ob in bearish_candidates
+        if not _ob_mitigated(ob, data, "bearish") and ob[0] > current_price
+    ]
+
+    bullish_ob = None
+    if bullish_active:
+        best = max(bullish_active, key=lambda ob: ob[1])
+        bullish_ob = f"{best[0]:.2f}-{best[1]:.2f}"
+
+    bearish_ob = None
+    if bearish_active:
+        best = min(bearish_active, key=lambda ob: ob[0])
+        bearish_ob = f"{best[0]:.2f}-{best[1]:.2f}"
 
     return bullish_ob, bearish_ob
 

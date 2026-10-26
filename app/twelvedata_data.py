@@ -7,6 +7,7 @@ Returns bars in reverse chronological order (newest first) → must reverse befo
 
 import logging
 import re
+import threading
 import time
 from typing import Optional
 
@@ -28,6 +29,7 @@ def _redact(value: object) -> str:
 
 # Timeframe mapping: standard interval strings → Twelve Data API format
 TIMEFRAME_MAP = {
+    "1w": "1week",
     "1d": "1day",
     "4h": "4h",
     "1h": "1h",
@@ -43,6 +45,30 @@ TWELVEDATA_SYMBOL_MAP = {
 
 # Rate limiting: track last request time per symbol (1 req/sec per symbol)
 _last_request_time = {}
+
+# Free-tier quota: 8 requests/minute account-wide (not per-symbol). Tracked as
+# a sliding window of request timestamps. When the quota is exhausted we must
+# NOT sleep until a slot frees up (that could block a bot handler for tens of
+# seconds) — instead we fail fast so the caller falls back to yfinance.
+_REQUEST_WINDOW_SECONDS = 60.0
+_MAX_REQUESTS_PER_WINDOW = 8
+_request_timestamps: list[float] = []
+_rate_lock = threading.Lock()
+
+
+def _quota_available() -> bool:
+    """Non-blocking check: True if a request can be made right now without
+    exceeding the 8 requests/minute free-tier quota."""
+    now = time.time()
+    with _rate_lock:
+        while _request_timestamps and now - _request_timestamps[0] > _REQUEST_WINDOW_SECONDS:
+            _request_timestamps.pop(0)
+        return len(_request_timestamps) < _MAX_REQUESTS_PER_WINDOW
+
+
+def _record_request() -> None:
+    with _rate_lock:
+        _request_timestamps.append(time.time())
 
 
 def get_twelvedata_ohlc(
@@ -78,13 +104,24 @@ def get_twelvedata_ohlc(
         )
         return None
 
-    # Rate limiting: ensure 1+ second between requests for same symbol
+    # Account-wide quota (8 req/min free tier): fail fast, never sleep for a
+    # free slot — a blocked bot handler is worse than an immediate yfinance
+    # fallback.
+    if not _quota_available():
+        logger.info(
+            f"Twelve Data: 8 req/min quota exhausted, skipping {symbol}/{timeframe}"
+        )
+        return None
+
+    # Per-symbol pacing: ensure 1+ second between requests for the same
+    # symbol (short, bounded sleep — not a quota wait).
     now = time.time()
     if symbol in _last_request_time:
         elapsed = now - _last_request_time[symbol]
         if elapsed < 1.0:
             time.sleep(1.0 - elapsed)
     _last_request_time[symbol] = time.time()
+    _record_request()
 
     url = "https://api.twelvedata.com/time_series"
     params = {
@@ -92,6 +129,7 @@ def get_twelvedata_ohlc(
         "interval": td_interval,
         "outputsize": count,
         "format": "JSON",
+        "timezone": "UTC",
         "apikey": settings.TWELVEDATA_API_KEY,
     }
 
