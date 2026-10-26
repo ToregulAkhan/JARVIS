@@ -5,10 +5,12 @@ No AI/API calls, no telegram logic — only SQLAlchemy queries.
 """
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import BalanceTransaction, Trade
 from app.trade_result import result_kind
 
@@ -176,12 +178,17 @@ def get_balance_stats(db: Session, asset: str = "XAUUSD") -> dict:
     ``result_amount`` over ALL closed trades for this asset.
 
     ``today_pnl`` / ``week_pnl`` = sum of ``result_amount`` for closed trades
-    whose ``closed_at`` falls into the current day / current week (Mon 00:00 UTC).
+    whose ``closed_at`` falls into the current day / current week (Mon 00:00),
+    with day/week boundaries computed in ``settings.PORTFOLIO_TIMEZONE`` —
+    not UTC. Trade.closed_at is still stored as naive UTC in the DB; the
+    local-time boundaries are converted back to UTC before filtering, so no
+    stored timestamp needs to change.
 
     Missing data is treated as ``0.0`` rather than ``None`` because these are
     real-money figures.
     """
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now_utc = datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(ZoneInfo(settings.PORTFOLIO_TIMEZONE))
 
     # --- balance transactions ---
     deposit_sum = float(
@@ -215,8 +222,9 @@ def get_balance_stats(db: Session, asset: str = "XAUUSD") -> dict:
 
     current_balance = deposit_sum - withdrawal_sum + trade_pnl_sum
 
-    # --- today P&L ---
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    # --- today P&L (local-midnight boundary, converted to naive UTC) ---
+    today_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = today_start_local.astimezone(timezone.utc).replace(tzinfo=None)
     today_pnl_sum = float(
         db.query(func.sum(Trade.result_amount))
         .filter(
@@ -228,11 +236,12 @@ def get_balance_stats(db: Session, asset: str = "XAUUSD") -> dict:
         .scalar() or 0.0
     )
 
-    # --- week P&L (Monday 00:00 UTC) ---
-    days_since_monday = now.weekday()  # 0 = Monday
-    week_start = (now - timedelta(days=days_since_monday)).replace(
+    # --- week P&L (Monday 00:00 local time, converted to naive UTC) ---
+    days_since_monday = now_local.weekday()  # 0 = Monday
+    week_start_local = (now_local - timedelta(days=days_since_monday)).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
+    week_start = week_start_local.astimezone(timezone.utc).replace(tzinfo=None)
     week_pnl_sum = float(
         db.query(func.sum(Trade.result_amount))
         .filter(

@@ -275,6 +275,12 @@ class Settings:
 
     USER_TIMEZONE_OFFSET_HOURS: int = int(os.getenv("USER_TIMEZONE_OFFSET_HOURS", "5"))
 
+    # IANA timezone name used by portfolio_engine.get_balance_stats to
+    # compute "today"/"this week" day/week boundaries (zoneinfo). Trade
+    # timestamps are still stored in the DB as naive UTC — only the
+    # boundary computation happens in this timezone.
+    PORTFOLIO_TIMEZONE: str = os.getenv("PORTFOLIO_TIMEZONE", "Asia/Qyzylorda")
+
     # ---------------- Доступ ----------------
 
     @property
