@@ -35,18 +35,28 @@ import json
 import logging
 import re
 from datetime import timedelta
+from io import BytesIO
 
+import matplotlib
+
+matplotlib.use("Agg")
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
 import pandas as pd
 
 from app.assets import get_asset
 from app.config import settings
 from app.market_overview import (
+    _collect_order_block_candidates,
     _download_ohlc,
     _find_liquidity,
     _find_order_blocks,
     _find_swing_points,
     _levels_near_price,
     _news_risk_block,
+    _ob_mitigated,
     _structure_components,
     _truncate,
 )
@@ -1272,6 +1282,15 @@ def build_market_analysis() -> dict:
         "reversal_zones": zones_data["reversal_zones"],
         "scenarios": scenarios,
         "scenarios_ai_summary": scenarios_ai_summary,
+        # --- internal only: raw OHLC for chart rendering, reused by
+        # generate_market_analysis_chart() so it never re-downloads data.
+        # MUST be stripped before the dict is serialized to JSON (see
+        # app/api/service.py:get_market_analysis_service).
+        "_charts_data": {
+            "4h_df": h4 if not h4.empty else h1,
+            "4h_label": "4H" if not h4.empty else "1H",
+            "daily_df": daily,
+        },
     }
 
 
@@ -1408,3 +1427,296 @@ def format_market_analysis(ma: dict) -> str:
         return combined
 
     return _truncate(core, _TG_MESSAGE_LIMIT) + _TG_SPLIT_MARKER + _truncate(zones_block, _TG_MESSAGE_LIMIT)
+
+
+# ---------------------------------------------------------------------------
+# Chart rendering (4H/1H-fallback + Daily), reusing the OHLC already
+# fetched by build_market_analysis() — never re-downloads data. Drawn with
+# plain matplotlib (not mplfinance) so zones/OB/FVG rectangles and
+# right-edge labels can be placed precisely; colors are chosen to stay
+# legible against both light and dark Telegram/web themes (white chart
+# background, saturated candle/zone colors, dark-grey text/axes).
+# ---------------------------------------------------------------------------
+
+_CHART_BULL_COLOR = "#16a34a"
+_CHART_BEAR_COLOR = "#dc2626"
+_CHART_ZONE_COLORS = {"resistance": "#dc2626", "support": "#16a34a", "mixed": "#d97706"}
+_CHART_REVERSAL_COLOR = "#7c3aed"
+_CHART_ZONE_ALPHA = {"сильная": 0.24, "средняя": 0.14, "слабая": 0.07}
+_CHART_OB_BULL_COLOR = "#2563eb"
+_CHART_OB_BEAR_COLOR = "#be123c"
+_CHART_FVG_BULL_COLOR = "#ca8a04"
+_CHART_FVG_BEAR_COLOR = "#9333ea"
+_CHART_EMA_SPANS = (
+    (50, "#2563eb", "EMA50"),
+    (200, "#9333ea", "EMA200"),
+)
+_CHART_SOURCE_LABELS = {"twelvedata": "Twelve Data", "yfinance": "Yahoo Finance (GC=F)"}
+
+
+def _chart_order_blocks(df: pd.DataFrame, left: int = 3, right: int = 3, impulse_window: int = 10) -> list[dict]:
+    """Every UNMITIGATED order block visible in `df`, with the candle
+    INDEX it formed at (so it can be drawn from that candle to the right
+    edge) — unlike `_find_order_blocks`, which only returns price-range
+    strings for the single nearest-to-price OB of each kind."""
+    if df is None or len(df) < left + right + 5:
+        return []
+    data = df.reset_index(drop=True)
+    swing = _find_swing_points(data, left=left, right=right)
+    swing_highs = swing[swing["is_swing_high"]]
+    swing_lows = swing[swing["is_swing_low"]]
+
+    boxes: list[dict] = []
+    for kind, swing_rows, col in (("bullish", swing_highs, "High"), ("bearish", swing_lows, "Low")):
+        candidates = _collect_order_block_candidates(
+            data, swing_rows.index.tolist(), swing_rows[col], kind, impulse_window,
+        )
+        for ob in candidates:
+            if not _ob_mitigated(ob, data, kind):
+                lo, hi, idx, _break_idx = ob
+                boxes.append({"low": lo, "high": hi, "idx": idx, "kind": kind})
+    return boxes
+
+
+def _chart_fvg(df: pd.DataFrame) -> list[dict]:
+    """Every UNFILLED FVG visible in `df`, with the candle INDEX it formed
+    at (the middle/impulse candle of the 3-candle pattern)."""
+    if df is None or len(df) < 10:
+        return []
+    data = df.reset_index(drop=True)
+    n = len(data)
+    boxes: list[dict] = []
+    for i in range(1, n - 1):
+        prev_high = float(data["High"].iloc[i - 1])
+        prev_low = float(data["Low"].iloc[i - 1])
+        next_high = float(data["High"].iloc[i + 1])
+        next_low = float(data["Low"].iloc[i + 1])
+
+        if prev_high < next_low:
+            gap_low, gap_high = prev_high, next_low
+            later = data.iloc[i + 2 :]
+            if not (later["Low"] <= gap_high).any():
+                boxes.append({"low": gap_low, "high": gap_high, "idx": i, "kind": "bullish"})
+
+        if prev_low > next_high:
+            gap_low, gap_high = next_high, prev_low
+            later = data.iloc[i + 2 :]
+            if not (later["High"] >= gap_low).any():
+                boxes.append({"low": gap_low, "high": gap_high, "idx": i, "kind": "bearish"})
+    return boxes
+
+
+def _cap_boxes_near_price(boxes: list[dict], current_price: float, max_per_kind: int = 2) -> list[dict]:
+    """
+    Keep only the `max_per_kind` OB/FVG boxes of each kind NEAREST to the
+    current price. Without this, a long one-directional trend leaves dozens
+    of never-mitigated boxes (every minor pullback candle qualifies) that
+    each span candle-to-chart-end — the chart becomes an unreadable wall of
+    overlapping stripes.
+    """
+    by_kind: dict[str, list[dict]] = {}
+    for b in boxes:
+        by_kind.setdefault(b["kind"], []).append(b)
+    capped: list[dict] = []
+    for items in by_kind.values():
+        items.sort(key=lambda b: abs((b["low"] + b["high"]) / 2 - current_price))
+        capped.extend(items[:max_per_kind])
+    return capped
+
+
+def _draw_candles(ax, df: pd.DataFrame) -> None:
+    opens = df["Open"].values
+    highs = df["High"].values
+    lows = df["Low"].values
+    closes = df["Close"].values
+    n = len(df)
+    width = 0.6
+
+    for i in range(n):
+        up = closes[i] >= opens[i]
+        color = _CHART_BULL_COLOR if up else _CHART_BEAR_COLOR
+        ax.add_line(Line2D([i, i], [lows[i], highs[i]], color=color, linewidth=0.9, zorder=3))
+        lo_body, hi_body = min(opens[i], closes[i]), max(opens[i], closes[i])
+        height = hi_body - lo_body
+        if height <= 0:
+            height = max((highs[i] - lows[i]) * 0.02, 1e-6)
+        ax.add_patch(Rectangle(
+            (i - width / 2, lo_body), width, height,
+            facecolor=color, edgecolor=color, linewidth=0.4, zorder=4,
+        ))
+    ax.set_xlim(-1, n)
+
+
+def _zone_overlaps_range(zone: dict, y_lo: float, y_hi: float) -> bool:
+    return zone["high"] >= y_lo and zone["low"] <= y_hi
+
+
+def _draw_zones(ax, zones: list[dict], vulnerable_keys: set, reversal_keys: set, y_lo: float, y_hi: float) -> list[tuple[float, str, str]]:
+    labels: list[tuple[float, str, str]] = []
+    for z in zones:
+        if not _zone_overlaps_range(z, y_lo, y_hi):
+            continue
+        key = (round(z["low"], 2), round(z["high"], 2))
+        is_reversal = key in reversal_keys
+        is_vulnerable = key in vulnerable_keys
+        color = _CHART_REVERSAL_COLOR if is_reversal else _CHART_ZONE_COLORS.get(z["type"], "#2563eb")
+        alpha = _CHART_ZONE_ALPHA.get(z["strength"], 0.1)
+        ax.axhspan(
+            z["low"], z["high"], facecolor=color, alpha=alpha, zorder=1,
+            edgecolor=color, linewidth=1.0,
+            linestyle="dashed" if is_vulnerable else "solid",
+        )
+        tag = " [vulnerable]" if is_vulnerable else " [reversal]" if is_reversal else ""
+        labels.append((
+            z["low"] + (z["high"] - z["low"]) / 2,
+            f"{z['low']:.1f}-{z['high']:.1f} {z['strength']}{tag}",
+            color,
+        ))
+    return labels
+
+
+def _draw_boxes(ax, boxes: list[dict], n: int, bull_color: str, bear_color: str, alpha: float = 0.16) -> None:
+    for b in boxes:
+        color = bull_color if b["kind"] == "bullish" else bear_color
+        width = max(n - b["idx"], 1)
+        ax.add_patch(Rectangle(
+            (b["idx"], b["low"]), width, b["high"] - b["low"],
+            facecolor=color, edgecolor=color, alpha=alpha,
+            linewidth=0.8, linestyle="dotted", zorder=2,
+        ))
+
+
+def _place_right_labels(ax, labels: list[tuple[float, str, str]]) -> None:
+    """Right-edge labels, pushed apart vertically so they never overlap."""
+    if not labels:
+        return
+    y_lo, y_hi = ax.get_ylim()
+    min_gap = (y_hi - y_lo) * 0.035
+
+    ordered = sorted(labels, key=lambda t: t[0])
+    adjusted: list[tuple[float, str, str]] = []
+    last_y: float | None = None
+    for y, text, color in ordered:
+        y2 = y if last_y is None else max(y, last_y + min_gap)
+        adjusted.append((y2, text, color))
+        last_y = y2
+
+    if adjusted and adjusted[-1][0] > y_hi:
+        overflow = adjusted[-1][0] - y_hi
+        adjusted = [(y - overflow, t, c) for y, t, c in adjusted]
+
+    trans = ax.get_yaxis_transform()
+    for y, text, color in adjusted:
+        ax.text(1.01, y, text, transform=trans, va="center", fontsize=6.5, color=color, clip_on=False)
+
+
+def _render_analysis_chart(
+    df: pd.DataFrame,
+    zones: list[dict],
+    vulnerable_zones: list[dict],
+    reversal_zones: list[dict],
+    current_price: float,
+    scenarios: list[dict],
+    title: str,
+) -> bytes:
+    n = len(df)
+    fig = Figure(figsize=(11, 6.5), dpi=130, facecolor="white")
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111, facecolor="white")
+
+    _draw_candles(ax, df)
+
+    y_lo = float(df["Low"].min())
+    y_hi = float(df["High"].max())
+    pad = (y_hi - y_lo) * 0.08 or max(current_price * 0.01, 1.0)
+    ax.set_ylim(y_lo - pad, y_hi + pad)
+
+    vulnerable_keys = {(round(z["low"], 2), round(z["high"], 2)) for z in vulnerable_zones}
+    reversal_keys = {(round(z["low"], 2), round(z["high"], 2)) for z in reversal_zones}
+    labels = _draw_zones(ax, zones, vulnerable_keys, reversal_keys, y_lo - pad, y_hi + pad)
+
+    ob_boxes = _cap_boxes_near_price(_chart_order_blocks(df), current_price, max_per_kind=2)
+    _draw_boxes(ax, [b for b in ob_boxes if b["kind"] == "bullish"], n, _CHART_OB_BULL_COLOR, _CHART_OB_BULL_COLOR)
+    _draw_boxes(ax, [b for b in ob_boxes if b["kind"] == "bearish"], n, _CHART_OB_BEAR_COLOR, _CHART_OB_BEAR_COLOR)
+
+    fvg_boxes = _cap_boxes_near_price(_chart_fvg(df), current_price, max_per_kind=2)
+    _draw_boxes(ax, fvg_boxes, n, _CHART_FVG_BULL_COLOR, _CHART_FVG_BEAR_COLOR)
+
+    for span, color, name in _CHART_EMA_SPANS:
+        if len(df) >= span:
+            ema = df["Close"].ewm(span=span, adjust=False).mean()
+            ax.plot(range(n), ema.values, color=color, linewidth=1.1, alpha=0.85, zorder=5)
+            labels.append((float(ema.iloc[-1]), name, color))
+
+    ax.axhline(current_price, color="#111827", linewidth=1.2, zorder=6)
+    labels.append((current_price, f"Price {current_price:.2f}", "#111827"))
+
+    main_scenario = max(scenarios, key=lambda s: s.get("probability", 0)) if scenarios else None
+    if main_scenario:
+        for key, style_label, color in (
+            ("target1", "T1", "#16a34a"),
+            ("target2", "T2", "#16a34a"),
+            ("invalidation", "Invalidate", "#dc2626"),
+        ):
+            v = main_scenario.get(key)
+            if isinstance(v, (int, float)):
+                ax.axhline(v, color=color, linewidth=0.9, linestyle="dashed", zorder=5)
+                labels.append((float(v), f"{style_label} {v:.2f}", color))
+
+    _place_right_labels(ax, labels)
+
+    ax.set_title(title, fontsize=10, fontweight="bold", color="#111827")
+    ax.tick_params(colors="#374151", labelsize=7)
+    for spine in ax.spines.values():
+        spine.set_color("#cbd5e1")
+    ax.grid(True, color="#e5e7eb", linewidth=0.5, alpha=0.6)
+
+    fig.subplots_adjust(left=0.07, right=0.84, top=0.92, bottom=0.08)
+    buf = BytesIO()
+    canvas.print_png(buf)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+def generate_market_analysis_chart(analysis: dict) -> tuple[bytes, bytes]:
+    """
+    Render the two Market Analysis charts:
+      - 4H (or 1H if 4H has no data), last ~120 candles
+      - Daily, last ~150 candles
+    using ONLY the OHLC already fetched by build_market_analysis() (under
+    `analysis["_charts_data"]`) — never re-downloads.
+
+    Returns (chart_4h_png_bytes, chart_d1_png_bytes); either can be b""
+    if that timeframe had no data at all.
+    """
+    charts = analysis.get("_charts_data") or {}
+    h4_df = charts.get("4h_df")
+    h4_label = charts.get("4h_label", "4H")
+    daily_df = charts.get("daily_df")
+
+    source = analysis.get("data_source", "unknown")
+    source_label = _CHART_SOURCE_LABELS.get(source, source)
+    current_price = float(analysis.get("price", 0.0))
+    zones = analysis.get("zones") or []
+    vulnerable_zones = analysis.get("vulnerable_zones") or []
+    reversal_zones = analysis.get("reversal_zones") or []
+    scenarios = analysis.get("scenarios") or []
+    now_label = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC")
+
+    chart_4h = b""
+    if h4_df is not None and not h4_df.empty:
+        window = h4_df.tail(120)
+        title = f"XAUUSD — {h4_label} — {source_label} — {now_label}"
+        chart_4h = _render_analysis_chart(
+            window, zones, vulnerable_zones, reversal_zones, current_price, scenarios, title,
+        )
+
+    chart_d1 = b""
+    if daily_df is not None and not daily_df.empty:
+        window = daily_df.tail(150)
+        title = f"XAUUSD — D1 — {source_label} — {now_label}"
+        chart_d1 = _render_analysis_chart(
+            window, zones, vulnerable_zones, reversal_zones, current_price, scenarios, title,
+        )
+
+    return chart_4h, chart_d1

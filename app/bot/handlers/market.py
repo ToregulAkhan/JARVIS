@@ -6,7 +6,7 @@ import html
 import logging
 from io import BytesIO
 
-from telegram import Update
+from telegram import InputMediaPhoto, Update
 from telegram.ext import ContextTypes
 
 from app.bot.auth import _is_authorized
@@ -27,7 +27,12 @@ from app.market_history_engine import (
 from app.market_overview import (
     build_market_overview, format_market_overview, generate_overview_chart,
 )
-from app.market_analysis import build_market_analysis, format_market_analysis, _TG_SPLIT_MARKER
+from app.market_analysis import (
+    build_market_analysis,
+    format_market_analysis,
+    generate_market_analysis_chart,
+    _TG_SPLIT_MARKER,
+)
 from app.calendar_engine import explain_gold_impact
 from app.bot.utils import _safe_delete_message
 
@@ -98,16 +103,27 @@ async def show_market_analysis_handler(
         if extra_text:
             await update.message.reply_text(extra_text, parse_mode="HTML")
 
-        image_bytes = await run_blocking(generate_overview_chart, asset)
+        chart_4h, chart_d1 = await run_blocking(generate_market_analysis_chart, analysis)
         caption = (
             f"📈 <b>Market Analysis — {analysis['emoji']} {analysis['name']} ({analysis['asset']})</b>\n"
-            f"Price: <b>{analysis['price']:.2f}</b>"
+            f"Price: <b>{analysis['price']:.2f}</b>\n"
+            f"{analysis['verdict_label']}"
         )
-        await update.message.reply_photo(
-            photo=BytesIO(image_bytes),
-            caption=caption,
-            parse_mode="HTML",
-        )
+        charts = [c for c in (chart_4h, chart_d1) if c]
+        if len(charts) >= 2:
+            # Both charts as one album — Telegram requires 2+ items for a
+            # media group; caption only shows on the first item.
+            media = [
+                InputMediaPhoto(media=BytesIO(charts[0]), caption=caption, parse_mode="HTML"),
+                InputMediaPhoto(media=BytesIO(charts[1])),
+            ]
+            await update.message.reply_media_group(media=media)
+        elif len(charts) == 1:
+            await update.message.reply_photo(
+                photo=BytesIO(charts[0]),
+                caption=caption,
+                parse_mode="HTML",
+            )
 
     except asyncio.CancelledError:
         logger.info("show_market_analysis_handler cancelled")

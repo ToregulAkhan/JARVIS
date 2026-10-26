@@ -19,10 +19,10 @@ matplotlib.use("Agg")
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 import pandas as pd
-import yfinance as yf
 
 from app.assets import get_asset, normalize_ticker
 from app.config import settings
+from app.market_overview import _download_ohlc
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +59,10 @@ def _download_close(asset: str, period: str = "30d", interval: str = "4h") -> pd
     if not cfg:
         raise ValueError(f"Unknown asset: {asset}")
 
-    df = yf.download(
-        cfg["yfinance"],
-        period=period,
-        interval=interval,
-        progress=False,
-        auto_adjust=True,
-    )
+    # Shared downloader: Twelve Data first, yfinance fallback with the
+    # 1h->4h resample — yfinance itself does NOT support interval="4h",
+    # which this function used to pass straight through.
+    df, _source = _download_ohlc(asset, period=period, interval=interval)
 
     if df.empty:
         raise RuntimeError(

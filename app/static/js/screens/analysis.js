@@ -215,16 +215,24 @@
     var zsBlock = buildZonesScenariosSection(a);
     if (zsBlock) wrap.appendChild(zsBlock);
 
-    // 4. График — в рамке под секциями
-    if (d.chart_b64) {
+    // 4. Графики — 4H/1H и Daily, с зонами/OB/FVG/сценариями
+    function appendChart(b64, label) {
+      if (!b64) return;
       var chartCard = panelCard();
-      chartCard.appendChild(mkEl("div", "sb-title", "📊 График цены"));
+      chartCard.appendChild(mkEl("div", "sb-title", "📊 " + label));
       var im = document.createElement("img");
-      im.src = "data:image/png;base64," + d.chart_b64;
+      im.src = "data:image/png;base64," + b64;
       im.style.cssText = "width:100%; border-radius:8px; border:1px solid var(--border); display:block;";
-      im.alt = (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " — график";
+      im.alt = (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " — " + label;
       chartCard.appendChild(im);
       wrap.appendChild(chartCard);
+    }
+    if (d.chart_4h_b64 || d.chart_d1_b64) {
+      appendChart(d.chart_4h_b64, "График 4H / 1H");
+      appendChart(d.chart_d1_b64, "График Daily");
+    } else if (d.chart_b64) {
+      // Старый формат ответа (один график) — обратная совместимость.
+      appendChart(d.chart_b64, "График цены");
     }
 
     renderInto(el0, wrap);

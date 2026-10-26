@@ -87,6 +87,24 @@ _YF_INTERVAL_MAP = {
 }
 
 
+def _span_label(df: pd.DataFrame) -> str:
+    """
+    Human-readable label for the ACTUAL time span covered by `df`
+    (first candle open to last). Twelve Data's `count=` parameter returns
+    the latest N bars regardless of the `period=` string requested from
+    yfinance — e.g. 300 5-minute bars is ~25h, not "5 days" — so chart
+    titles/captions must read the real span off the data, never assume
+    the requested period was honored.
+    """
+    if df is None or len(df) < 2:
+        return "—"
+    span = df.index[-1] - df.index[0]
+    hours = span.total_seconds() / 3600
+    if hours >= 24:
+        return f"last ~{hours / 24:.1f}d"
+    return f"last ~{hours:.1f}h"
+
+
 def _resample_ohlc(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     """Resample OHLC(V) bars to a coarser timeframe (e.g. 1h -> 4h)."""
     agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last"}
@@ -800,7 +818,7 @@ def generate_overview_chart(asset: str, force_refresh: bool = False) -> bytes:
         ohlc,
         type="candle",
         style="charles",
-        title=f"{cfg['name']} ({asset}) - 5M",
+        title=f"{cfg['name']} ({asset}) - 5M - {_span_label(m5)}",
         ylabel="Price",
         figratio=(10, 6),
         figscale=1.0,

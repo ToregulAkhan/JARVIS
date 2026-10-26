@@ -64,7 +64,7 @@ from app.market_history_engine import (
     compute_image_hash,
     save_screenshot_analysis,
 )
-from app.market_analysis import build_market_analysis
+from app.market_analysis import build_market_analysis, generate_market_analysis_chart
 from app.market_overview import generate_overview_chart
 from app.models import ScreenshotAnalysis, Trade
 from app.trade_result import result_kind_expression
@@ -289,15 +289,18 @@ def get_price_chart_service(
 ) -> bytes:
     """Свечной график актива — та же функция, что у Market Analysis в боте.
 
-    generate_overview_chart строит чистый 5M-график (5 дней) через mplfinance
-    и возвращает байты PNG. Сам график строит существующая функция — код
-    построения не дублируем.
+    generate_overview_chart строит чистый 5M-график через mplfinance и
+    возвращает байты PNG. Реальный охватываемый период зависит от источника
+    данных (Twelve Data отдаёт последние N баров по `count=`, а не ровно
+    5 календарных дней — заголовок графика показывает фактический период,
+    считанный по данным, см. market_overview._span_label). Сам график
+    строит существующая функция — код построения не дублируем.
 
     ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ: параметры timeframe/candles принимаются для
-    совместимости со схемой, но не влияют на результат — график всегда
-    5M/5 дней, пока generate_overview_chart не поддерживает произвольный
-    timeframe. «Покажи график за час» вернёт тот же 5-дневный график; это
-    ожидаемое поведение, а не баг.
+    совместимости со схемой, но не влияют на результат — график всегда 5M,
+    пока generate_overview_chart не поддерживает произвольный timeframe.
+    «Покажи график за час» вернёт тот же 5M-график; это ожидаемое
+    поведение, а не баг.
     """
     ticker = require_asset(asset)
     return generate_overview_chart(ticker)
@@ -793,22 +796,30 @@ def get_pnl_calendar_service(db: Session, asset: str = "XAUUSD", month: str = ""
 
 
 def get_market_analysis_service(asset: str = "XAUUSD") -> dict:
-    """Полный Market Analysis как в Telegram-боте + PNG-график.
+    """Полный Market Analysis как в Telegram-боте + два PNG-графика (4H/1H и D1).
 
     Тонкая обёртка над существующими функциями движка:
-    build_market_analysis() + generate_overview_chart(). Никакой новой логики.
+    build_market_analysis() + generate_market_analysis_chart(). Графики
+    строятся на том же OHLC, что уже посчитал build_market_analysis —
+    без повторных сетевых запросов. Внутренний ключ "_charts_data"
+    (сырые DataFrame) должен обязательно вырезаться здесь — иначе
+    JSON-сериализация ответа упадёт.
     """
     ticker = require_asset(asset)
     if ticker != "XAUUSD":
         raise ValueError("Deep market analysis supports only XAUUSD (gold).")
     analysis = build_market_analysis()
-    chart_bytes = generate_overview_chart(ticker)
+    chart_4h_bytes, chart_d1_bytes = generate_market_analysis_chart(analysis)
+    analysis.pop("_charts_data", None)
 
     import base64
-    chart_b64 = base64.b64encode(chart_bytes).decode("ascii")
+    chart_4h_b64 = base64.b64encode(chart_4h_bytes).decode("ascii") if chart_4h_bytes else ""
+    chart_d1_b64 = base64.b64encode(chart_d1_bytes).decode("ascii") if chart_d1_bytes else ""
     return {
         "analysis": analysis,
-        "chart_b64": chart_b64,
+        "chart_b64": chart_4h_b64,  # kept for backward compatibility (== 4H chart)
+        "chart_4h_b64": chart_4h_b64,
+        "chart_d1_b64": chart_d1_b64,
         "ticker": ticker,
     }
 
