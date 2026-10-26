@@ -846,14 +846,19 @@ def _build_scenarios(
         rz = reversal_zones[0]
         direction = "bullish" if overall_bias == "bearish" else "bearish" if overall_bias == "bullish" else None
         if direction and len(scenarios) < 4:
+            # target2 must be the zone BEYOND `rz`, not `zone_above`/`zone_below`
+            # itself — `rz` (the reversal zone) often IS the same zone as
+            # zone_above/zone_below, which would make target1 == target2.
             if direction == "bullish":
                 target1 = round(rz["high"], 2)
-                target2 = round(zone_above["high"], 2) if zone_above else round(rz["high"] * 1.01, 2)
+                beyond = _beyond_zone(zones, rz, "above")
+                target2 = round(beyond["high"], 2) if beyond else round(rz["high"] * 1.01, 2)
                 invalidation = round(rz["low"], 2)
                 trigger = f"отказ от зоны {rz['low']:.2f}-{rz['high']:.2f} ({rz['timeframe']}) и закрытие выше неё"
             else:
                 target1 = round(rz["low"], 2)
-                target2 = round(zone_below["low"], 2) if zone_below else round(rz["low"] * 0.99, 2)
+                beyond = _beyond_zone(zones, rz, "below")
+                target2 = round(beyond["low"], 2) if beyond else round(rz["low"] * 0.99, 2)
                 invalidation = round(rz["high"], 2)
                 trigger = f"отказ от зоны {rz['low']:.2f}-{rz['high']:.2f} ({rz['timeframe']}) и закрытие ниже неё"
             scenarios.append({
