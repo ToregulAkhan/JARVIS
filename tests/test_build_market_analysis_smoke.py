@@ -1,0 +1,151 @@
+"""
+End-to-end smoke test for build_market_analysis() — the full pipeline
+chaining _find_swing_points, _find_order_blocks, _levels_near_price,
+_find_liquidity, structure/divergence detection, zone clustering, and
+scenario building, all the way through to the returned dict. No existing
+test exercised this with real-shaped data end-to-end before (every other
+test either mocks build_market_analysis() away entirely, like the bot
+handler tests, or tests individual pieces in isolation) — exactly the
+kind of gap that let a bad call site (_find_swing_points(..., lookback=100)
+in build_market_overview) through undetected. Network-free: OHLC fetch,
+AI summary, AI scenario narration, and news risk are all stubbed with
+synthetic data.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import app.market_analysis as ma
+
+
+def _zigzag_ohlc(start: float, step: float, n: int, freq: str) -> pd.DataFrame:
+    closes = [start]
+    for i in range(1, n):
+        if i % 8 < 5:
+            closes.append(closes[-1] + step)
+        else:
+            closes.append(closes[-1] - step * 0.35)
+    closes = np.array(closes)
+    idx = pd.date_range("2024-01-01", periods=n, freq=freq, tz="UTC")
+    rng = np.random.default_rng(7)
+    highs = closes + np.abs(rng.normal(0.5, 0.2, n))
+    lows = closes - np.abs(rng.normal(0.5, 0.2, n))
+    opens = closes - rng.normal(0, 0.3, n)
+    return pd.DataFrame(
+        {"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": 1000.0},
+        index=idx,
+    )
+
+
+_FREQ_BY_INTERVAL = {"1w": "1W", "1d": "1D", "4h": "4h", "1h": "1h", "15m": "15min"}
+
+
+@pytest.fixture(autouse=True)
+def _stub_network_and_ai(monkeypatch):
+    def fake_download_ohlc(asset, period="60d", interval="1h", source="auto"):
+        freq = _FREQ_BY_INTERVAL.get(interval, "1h")
+        return _zigzag_ohlc(2400.0, 2.0, 220, freq), "yfinance"
+
+    monkeypatch.setattr(ma, "_download_ohlc", fake_download_ohlc)
+    monkeypatch.setattr(ma, "_ai_summarize", lambda data, fallback: fallback)
+    monkeypatch.setattr(ma, "_ai_describe_scenarios", lambda payload, price, fallback: fallback)
+    monkeypatch.setattr(ma, "_news_risk_block", lambda: "No High Impact News")
+
+
+def test_build_market_analysis_runs_end_to_end_without_crashing():
+    result = ma.build_market_analysis()
+
+    assert isinstance(result, dict)
+    assert result["asset"] == "XAUUSD"
+    assert isinstance(result["price"], float) and result["price"] > 0
+    assert set(result["structures"].keys()) == {"Weekly", "Daily", "4H", "1H", "15M"}
+    assert result["verdict_label"]
+    assert isinstance(result["zones"], list)
+    assert isinstance(result["scenarios"], list)
+    assert "_charts_data" in result
+
+
+def test_build_market_analysis_chart_data_is_reusable_without_refetching(monkeypatch):
+    """generate_market_analysis_chart() must be able to render straight off
+    _charts_data without calling _download_ohlc again."""
+    result = ma.build_market_analysis()
+
+    def _fail_if_called(*args, **kwargs):
+        raise AssertionError("chart rendering must not re-fetch OHLC")
+
+    monkeypatch.setattr(ma, "_download_ohlc", _fail_if_called)
+    chart_4h, chart_d1 = ma.generate_market_analysis_chart(result)
+    assert chart_4h.startswith(b"\x89PNG\r\n\x1a\n")
+    assert chart_d1.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_two_concurrent_build_market_analysis_calls_fetch_only_once(monkeypatch):
+    """Regression: the live report showed each of the 5 timeframes hit
+    Twelve Data TWICE (10 requests instead of 5) when two concurrent web
+    requests both triggered build_market_analysis(). The single_flight
+    wrapper around build_market_analysis() must collapse concurrent
+    callers into ONE execution — so two threads calling it at the same
+    time must only cause get_twelvedata_ohlc to be called exactly 5
+    times (once per timeframe), not 10."""
+    import threading
+    import time as time_module
+
+    import app.market_overview as mo
+
+    call_count = {"n": 0}
+    lock = threading.Lock()
+    barrier = threading.Barrier(2, timeout=5)
+
+    def fake_get_twelvedata_ohlc(symbol, timeframe, count=300):
+        with lock:
+            call_count["n"] += 1
+        # Hold the "network call" open briefly so both threads are
+        # genuinely racing on the SAME build_market_analysis() execution,
+        # not just happening to run sequentially fast enough to look ok.
+        time_module.sleep(0.05)
+        freq = {"1w": "1W", "1d": "1D", "4h": "4h", "1h": "1h", "15m": "15min"}.get(timeframe, "1h")
+        return _zigzag_ohlc(2400.0, 2.0, 220, freq)
+
+    monkeypatch.setattr(mo, "get_twelvedata_ohlc", fake_get_twelvedata_ohlc)
+    monkeypatch.setattr(mo, "is_twelvedata_available", lambda: True)
+    monkeypatch.setattr(ma, "_download_ohlc", mo._download_ohlc)  # use the REAL wrapper (single_flight + cache)
+    mo._ohlc_cache.clear()
+
+    results = []
+    errors = []
+
+    def _run():
+        barrier.wait()
+        try:
+            results.append(ma.build_market_analysis())
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not errors, errors
+    assert len(results) == 2
+    assert call_count["n"] == 5
+
+
+def test_build_market_analysis_survives_one_timeframe_coming_back_empty(monkeypatch):
+    """A single failed timeframe fetch must not crash the whole report —
+    _fetch_all_timeframes already swallows exceptions per-timeframe; this
+    proves the downstream structure/zone/scenario code tolerates an empty
+    frame for one of the five timeframes."""
+    def fake_download_ohlc(asset, period="60d", interval="1h", source="auto"):
+        if interval == "1w":
+            return pd.DataFrame(), "unknown"
+        freq = _FREQ_BY_INTERVAL.get(interval, "1h")
+        return _zigzag_ohlc(2400.0, 2.0, 220, freq), "yfinance"
+
+    monkeypatch.setattr(ma, "_download_ohlc", fake_download_ohlc)
+    result = ma.build_market_analysis()
+    assert isinstance(result, dict)
+    assert result["structures"]["Weekly"] == "Range"

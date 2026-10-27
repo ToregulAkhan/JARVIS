@@ -31,35 +31,278 @@
     return "";
   }
 
+  // Перевод подписи структуры на русский (п.5) — только для отображения,
+  // внутренний label/ключ не меняется.
+  var STRUCTURE_LABEL_RU = {
+    "Bullish Trend": "бычий тренд",
+    "Bearish Trend": "медвежий тренд",
+    "Bullish Pullback": "бычий откат",
+    "Bearish Pullback": "медвежий откат",
+    "Range": "боковик"
+  };
+
+  function structureLabelRu(label) {
+    return STRUCTURE_LABEL_RU[label] || label;
+  }
+
+  var TF_LABEL_RU = { "Weekly": "Неделя", "Daily": "День" };
+
+  function tfLabelRu(tf) {
+    return TF_LABEL_RU[tf] || tf;
+  }
+
+  // Та же плюрализация, что и touchesRu, но для "свеча/свечи/свечей";
+  // на пределе lookback (60) показывает "60+", зеркалит _recency_ru.
+  function recencyRu(ago) {
+    ago = ago || 0;
+    if (ago >= 60) return "смена 60+ свечей назад";
+    if (ago === 0) return "смена на последней свече";
+    var nAbs = Math.abs(ago);
+    var word;
+    if (nAbs % 100 >= 11 && nAbs % 100 <= 14) {
+      word = "свечей";
+    } else {
+      var last = nAbs % 10;
+      if (last === 1) word = "свеча";
+      else if (last >= 2 && last <= 4) word = "свечи";
+      else word = "свечей";
+    }
+    return "смена " + ago + " " + word + " назад";
+  }
+
   // --- Zones & Scenarios helpers ---
 
   function fmtPrice(v) {
     return (typeof v === "number") ? v.toFixed(2) : (v === null || v === undefined ? "—" : String(v));
   }
 
-  function zoneStrengthClass(strength) {
-    if (strength === "сильная") return "strong";
-    if (strength === "средняя") return "medium";
-    return "weak";
+  // Цель сценария, ограниченная 3xATR(D1) от триггера на стороне Python —
+  // null означает "следующая цель не определена" (не изобретённое число).
+  function fmtTarget(v) {
+    return (typeof v === "number") ? v.toFixed(2) : "следующая цель не определена";
   }
 
-  function buildZoneRow(z, variant) {
-    var cls = "zone-row";
+  var STRENGTH_ICON = { "сильная": "🟢", "средняя": "🟡", "слабая": "⚪" };
+
+  // Русская плюрализация "касание/касания/касаний" (1 / 2-4 / 5+, с
+  // исключением 11-14), зеркалит _ru_plural/_touches_ru из market_analysis.py.
+  function touchesRu(n) {
+    n = n || 0;
+    var nAbs = Math.abs(n);
+    var word;
+    if (nAbs % 100 >= 11 && nAbs % 100 <= 14) {
+      word = "касаний";
+    } else {
+      var last = nAbs % 10;
+      if (last === 1) word = "касание";
+      else if (last >= 2 && last <= 4) word = "касания";
+      else word = "касаний";
+    }
+    return n + " " + word;
+  }
+
+  function zoneKey(z) {
+    return Math.round(z.low * 100) + ":" + Math.round(z.high * 100);
+  }
+
+  // Расстояние от цены до БЛИЖНЕГО края зоны (п.2), не до середины —
+  // середина завышает реальную дистанцию, которую нужно пройти цене.
+  // Зеркалит _zone_near_edge/_zone_distance из market_analysis.py.
+  function zoneNearEdge(z, currentPrice) {
+    var mid = z.mid != null ? z.mid : (z.low + z.high) / 2;
+    return mid >= currentPrice ? z.low : z.high;
+  }
+
+  function zoneDistance(z, currentPrice) {
+    return zoneNearEdge(z, currentPrice) - currentPrice;
+  }
+
+  // --- Контекстная строка (заменяет блоки Liquidity/OB/FVG/Confluence/
+  // Premium-Discount/Momentum одной строкой под вердиктом), зеркалит
+  // _context_line_ru из market_analysis.py. Чисто отображение — никакие
+  // расчёты не меняются.
+  var PREMIUM_DISCOUNT_RU = { "Discount Zone": "дисконт", "Premium Zone": "премиум", "Equilibrium": "равновесие" };
+  var MOMENTUM_RU = {
+    "Strong Bullish": "бычий (сильный)",
+    "Weak Bullish": "бычий (слабый)",
+    "Strong Bearish": "медвежий (сильный)",
+    "Weak Bearish": "медвежий (слабый)",
+    "Neutral": "нейтральный"
+  };
+
+  function divergenceLabelRu(text) {
+    var labels = [];
+    if (/Bearish/.test(text)) labels.push("медвежья");
+    if (/Bullish/.test(text)) labels.push("бычья");
+    return labels.length ? "дивергенция (" + labels.join("/") + ")" : "дивергенция";
+  }
+
+  // Остальные подписи (п.4) — только отображение, внутренние ключи
+  // (verdict_label/alignment_text/news_risk) не меняются.
+  var VERDICT_LABEL_RU = {
+    "✅ Conditions Favorable": "✅ Условия благоприятны",
+    "⚠️ Favorable Bias, Wait for Confirmation": "⚠️ Смещение благоприятно, ждём подтверждения",
+    "⏳ Better to Wait": "⏳ Лучше подождать"
+  };
+
+  function verdictLabelRu(label) {
+    return VERDICT_LABEL_RU[label] || label;
+  }
+
+  var ALIGNMENT_BIAS_RU = { "Neutral": "нейтрально", "Bullish": "бычье", "Bearish": "медвежье" };
+  var ALIGNMENT_DESC_RU = {
+    "strong agreement": "сильное согласие",
+    "mixed, transitional phase": "смешанная, переходная фаза",
+    "weak / divergent": "слабое / разнонаправленное"
+  };
+
+  function alignmentTextRu(text) {
+    Object.keys(ALIGNMENT_BIAS_RU).forEach(function (en) {
+      text = text.split(en).join(ALIGNMENT_BIAS_RU[en]);
+    });
+    Object.keys(ALIGNMENT_DESC_RU).forEach(function (en) {
+      text = text.split(en).join(ALIGNMENT_DESC_RU[en]);
+    });
+    return text;
+  }
+
+  function newsRiskRu(text) {
+    return text === "No High Impact News" ? "Важных новостей нет" : text;
+  }
+
+  // Та же подпись источника данных, что и в Telegram (зеркалит source_label
+  // из _format_core_report), п.5 — только отображение.
+  var DATA_SOURCE_RU = {
+    "twelvedata": "🛰 Источник: Twelve Data (реальные котировки)",
+    "yfinance": "⚠️ Источник: Yahoo (фьючерс GC=F, не цены брокера)",
+    "unknown": "⚠️ Источник данных недоступен"
+  };
+
+  function dataSourceRu(source) {
+    return DATA_SOURCE_RU[source] || "⚠️ Источник данных неизвестен";
+  }
+
+  function buildContextLine(a) {
+    var pdRu = PREMIUM_DISCOUNT_RU[a.premium_discount] || a.premium_discount || "—";
+    var momentumRu = MOMENTUM_RU[a.momentum_label] || a.momentum_label || "—";
+    var confluenceRu = a.confluence_text ? "есть" : "нет";
+    var line = "📊 Контекст: " + pdRu + " · импульс " + momentumRu + " · confluence " + confluenceRu;
+    if (a.divergence_text) line += " · " + divergenceLabelRu(a.divergence_text);
+    return line;
+  }
+
+  // --- Сопоставление OB/FVG/ликвидности с зонами (п.3): попадает в зону
+  // (или в пределах 0.3xATR) -> инлайн-метка; иначе -> отдельная строка.
+  // Зеркалит _match_ob_fvg_liquidity из market_analysis.py.
+  function rangeNearZone(zone, lo, hi, atr) {
+    var pad = atr ? 0.3 * atr : 0;
+    return !(zone.high + pad < lo || zone.low - pad > hi);
+  }
+
+  function pointNearZone(zone, point, atr) {
+    var pad = atr ? 0.3 * atr : 0;
+    return zone.low - pad <= point && point <= zone.high + pad;
+  }
+
+  function parseRange(rng) {
+    if (!rng || typeof rng !== "string") return null;
+    var parts = rng.split("-");
+    if (parts.length !== 2) return null;
+    var lo = parseFloat(parts[0]), hi = parseFloat(parts[1]);
+    if (isNaN(lo) || isNaN(hi)) return null;
+    return [Math.min(lo, hi), Math.max(lo, hi)];
+  }
+
+  function matchObFvgLiquidity(zones, a, atr) {
+    var tagMap = {};
+    var extras = [];
+
+    function addTag(zone, tag) {
+      var key = zoneKey(zone);
+      if (!tagMap[key]) tagMap[key] = [];
+      if (tagMap[key].indexOf(tag) === -1) tagMap[key].push(tag);
+    }
+
+    function matchRange(rng, icon, inlineLabel, extraLabel, tfLabel) {
+      var r = parseRange(rng);
+      if (!r) return;
+      var matched = false;
+      zones.forEach(function (z) {
+        if (rangeNearZone(z, r[0], r[1], atr)) { addTag(z, icon + inlineLabel); matched = true; }
+      });
+      if (!matched) {
+        extras.push({ low: r[0], high: r[1], mid: (r[0] + r[1]) / 2, icon: icon, label: extraLabel, timeframe: tfLabel });
+      }
+    }
+
+    function matchPoint(pointStr, icon, inlineLabel, extraLabel, tfLabel) {
+      if (!pointStr || pointStr === "—") return;
+      var point = parseFloat(pointStr);
+      if (isNaN(point)) return;
+      var matched = false;
+      zones.forEach(function (z) {
+        if (pointNearZone(z, point, atr)) { addTag(z, icon + inlineLabel); matched = true; }
+      });
+      if (!matched) {
+        extras.push({ low: point, high: point, mid: point, icon: icon, label: extraLabel, timeframe: tfLabel });
+      }
+    }
+
+    matchRange(a.bullish_ob, "🏦", "OB", "OB", "4H");
+    matchRange(a.bearish_ob, "🏦", "OB", "OB", "4H");
+    matchRange(a.bullish_fvg, "⚡", "FVG", "FVG", "4H");
+    matchRange(a.bearish_fvg, "⚡", "FVG", "FVG", "4H");
+    matchPoint(a.buy_liquidity, "💧", "ликвидность", "Ликвидность", "1H");
+    matchPoint(a.sell_liquidity, "💧", "ликвидность", "Ликвидность", "1H");
+
+    return { tagMap: tagMap, extras: extras };
+  }
+
+  // $/% дистанция, или «📍 цена у зоны», если цена уже внутри/в пределах
+  // 0.3xATR(D1) от ближнего края — настолько малая дистанция сама по себе
+  // шум, не полезное число (п.3). Проценты < 0.1% — 2 знака, иначе 1.
+  // Зеркалит _format_distance_segment из market_analysis.py.
+  function formatDistanceSegment(delta, currentPrice, atr) {
+    var atZoneThreshold = atr ? 0.3 * atr : currentPrice * 0.0008;
+    if (Math.abs(delta) < atZoneThreshold) return "📍 цена у зоны";
+    var pct = currentPrice ? (delta / currentPrice * 100) : 0;
+    var sign = delta >= 0 ? "+" : "-";
+    var pctStr = Math.abs(pct) < 0.1 ? Math.abs(pct).toFixed(2) : Math.abs(pct).toFixed(1);
+    return sign + "$" + Math.abs(delta).toFixed(1) + " (" + sign + pctStr + "%)";
+  }
+
+  // Строка для OB/FVG/ликвидности, не попавших ни в одну зону — та же
+  // форма, что и у обычной зоны, чтобы сортировалась и читалась рядом
+  // с ними (п.3).
+  function buildExtraLine(item, currentPrice, atr) {
+    var row = mkEl("div", "zone-line extra");
+    var rng = (item.low === item.high) ? fmtPrice(item.low) : (fmtPrice(item.low) + "–" + fmtPrice(item.high));
+    var parts = [item.icon + " " + item.label + " " + rng];
+    if (item.timeframe) parts.push(tfLabelRu(item.timeframe));
+    parts.push(formatDistanceSegment(zoneDistance(item, currentPrice), currentPrice, atr));
+    row.textContent = "• " + parts.join(" · ");
+    return row;
+  }
+
+  // Одна строка на зону (п.9): иконка силы, диапазон, таймфрейм, число
+  // касаний (с верной плюрализацией), flip, дистанция от цены в $/%
+  // (от ближнего края, п.2). Зоны разворота получают инлайн 🔄 вместо
+  // отдельной секции (п.8).
+  function buildZoneLine(z, currentPrice, isReversal, variant, tags, atr) {
+    var cls = "zone-line";
     if (z.type) cls += " " + z.type;
     if (variant) cls += " " + variant;
     var row = mkEl("div", cls);
 
-    var left = mkEl("div", "zone-left");
-    left.appendChild(mkEl("div", "zone-range", fmtPrice(z.low) + "–" + fmtPrice(z.high)));
-    var metaParts = [];
-    if (z.timeframe) metaParts.push(z.timeframe);
-    metaParts.push((z.touches || 0) + " touch");
-    if (z.retested) metaParts.push("пробой+ретест");
-    left.appendChild(mkEl("div", "zone-meta", metaParts.join(" · ")));
-    if (z.reason) left.appendChild(mkEl("div", "zone-reason", z.reason));
-    row.appendChild(left);
+    var parts = [];
+    parts.push((STRENGTH_ICON[z.strength] || "⚪") + " " + fmtPrice(z.low) + "–" + fmtPrice(z.high));
+    if (z.timeframe) parts.push(tfLabelRu(z.timeframe));
+    parts.push(touchesRu(z.touches));
+    if (z.retested) parts.push("flip");
+    if (tags && tags.length) parts = parts.concat(tags);
+    parts.push(formatDistanceSegment(zoneDistance(z, currentPrice), currentPrice, atr));
 
-    row.appendChild(mkEl("span", "zone-strength " + zoneStrengthClass(z.strength), z.strength || "—"));
+    row.textContent = "• " + parts.join(" · ") + (isReversal ? " 🔄" : "");
     return row;
   }
 
@@ -75,15 +318,24 @@
     head.appendChild(mkEl("span", "scenario-prob", (s.probability != null ? s.probability : "—") + "%"));
     card.appendChild(head);
     card.appendChild(mkEl("div", "scenario-row", "Триггер: " + (s.trigger || "—")));
-    card.appendChild(mkEl("div", "scenario-row", "Цель 1: " + fmtPrice(s.target1) + "   ·   Цель 2: " + fmtPrice(s.target2)));
-    card.appendChild(mkEl("div", "scenario-row", "Отмена сценария: " + fmtPrice(s.invalidation)));
+    if (s.bias === "range") {
+      // Диапазон: только границы, никаких "целей" — текущая цена не
+      // должна показываться как цель (п.2).
+      card.appendChild(mkEl("div", "scenario-row", "Границы: " + fmtPrice(s.range_low) + "–" + fmtPrice(s.range_high)));
+      card.appendChild(mkEl("div", "scenario-row",
+        "Отмена сценария: закрытие ниже " + fmtPrice(s.range_low) + " или выше " + fmtPrice(s.range_high)));
+    } else {
+      card.appendChild(mkEl("div", "scenario-row", "Цель 1: " + fmtTarget(s.target1) + "   ·   Цель 2: " + fmtTarget(s.target2)));
+      card.appendChild(mkEl("div", "scenario-row", "Отмена сценария: " + fmtPrice(s.invalidation)));
+    }
     return card;
   }
 
-  // Полный блок «Zones & Scenarios» — зоны (с силой/уязвимостью/разворотом),
-  // сценарии (цели/отмена/вероятность) и AI-пояснение. Всё через
-  // mkEl/textContent (как остальные секции этого экрана), поэтому
-  // отдельный вызов sanitizeHtml не нужен — нет innerHTML-присваиваний.
+  // Полный блок «Zones & Scenarios» — зоны выше/ниже цены (с силой/
+  // уязвимостью/разворотом инлайн), сценарии (цели/отмена/вероятность)
+  // и AI-пояснение. Всё через mkEl/textContent (как остальные секции
+  // этого экрана), поэтому отдельный вызов sanitizeHtml не нужен — нет
+  // innerHTML-присваиваний.
   function buildZonesScenariosSection(a) {
     var zones = a.zones || [];
     var vulnerable = a.vulnerable_zones || [];
@@ -91,32 +343,61 @@
     var scenarios = a.scenarios || [];
     if (!zones.length && !scenarios.length) return null;
 
+    var currentPrice = a.price || 0;
+    var atr = a.atr;
+    var reversalKeys = {};
+    reversal.forEach(function (z) { reversalKeys[zoneKey(z)] = true; });
+    var vulnerableKeys = {};
+    vulnerable.forEach(function (z) { vulnerableKeys[zoneKey(z)] = true; });
+
     var card = panelCard();
-    card.appendChild(mkEl("div", "sb-title", "🗺 Zones & Scenarios"));
+    card.appendChild(mkEl("div", "sb-title", "🗺 Зоны и сценарии"));
 
-    if (zones.length) {
-      card.appendChild(mkEl("div", "zs-subtitle", "📍 Key Zones"));
-      var zList = mkEl("div", "zones-list");
-      zones.forEach(function (z) { zList.appendChild(buildZoneRow(z)); });
-      card.appendChild(zList);
+    // Только зоны в пределах 5xATR(D1) от цены (п.3) — несколько близких
+    // уровней лучше стены далёких (например -13%), не имеющих значения.
+    var maxListDist = atr ? 5 * atr : currentPrice * 0.05;
+    var nearby = zones.filter(function (z) { return Math.abs(zoneDistance(z, currentPrice)) <= maxListDist; });
+
+    // OB/FVG/ликвидность, попавшие в зону/рядом — инлайн-метка; остальные —
+    // отдельная строка, в общем пуле с зонами для сортировки и лимита 4/сторона.
+    var matched = matchObFvgLiquidity(nearby, a, atr);
+    var extras = matched.extras.filter(function (e) { return Math.abs(zoneDistance(e, currentPrice)) <= maxListDist; });
+
+    var pool = nearby.map(function (z) { return { kind: "zone", item: z }; })
+      .concat(extras.map(function (e) { return { kind: "extra", item: e }; }));
+
+    function renderPoolItem(entry) {
+      if (entry.kind === "zone") {
+        var tags = (matched.tagMap[zoneKey(entry.item)] || []).slice();
+        // Инлайн-метка «⚠️уязвимая» вместо отдельной секции (п.3).
+        if (vulnerableKeys[zoneKey(entry.item)]) tags.push("⚠️уязвимая");
+        return buildZoneLine(entry.item, currentPrice, !!reversalKeys[zoneKey(entry.item)], null, tags, atr);
+      }
+      return buildExtraLine(entry.item, currentPrice, atr);
     }
 
-    if (vulnerable.length) {
-      card.appendChild(mkEl("div", "zs-subtitle", "⚠️ Vulnerable Zones"));
-      var vList = mkEl("div", "zones-list");
-      vulnerable.forEach(function (z) { vList.appendChild(buildZoneRow(z, "vulnerable")); });
-      card.appendChild(vList);
+    // Разделение выше/ниже цены (п.10), ближайший край первым, максимум 4 на сторону.
+    var above = pool.filter(function (e) { return e.item.mid > currentPrice; })
+      .sort(function (x, y) { return Math.abs(zoneDistance(x.item, currentPrice)) - Math.abs(zoneDistance(y.item, currentPrice)); }).slice(0, 4);
+    var below = pool.filter(function (e) { return e.item.mid < currentPrice; })
+      .sort(function (x, y) { return Math.abs(zoneDistance(x.item, currentPrice)) - Math.abs(zoneDistance(y.item, currentPrice)); }).slice(0, 4);
+
+    if (above.length) {
+      card.appendChild(mkEl("div", "zs-subtitle", "📍 Сопротивление выше"));
+      var aList = mkEl("div", "zones-list");
+      above.forEach(function (entry) { aList.appendChild(renderPoolItem(entry)); });
+      card.appendChild(aList);
     }
 
-    if (reversal.length) {
-      card.appendChild(mkEl("div", "zs-subtitle", "🔄 Possible Trend-Reversal Zones"));
-      var rList = mkEl("div", "zones-list");
-      reversal.forEach(function (z) { rList.appendChild(buildZoneRow(z, "reversal")); });
-      card.appendChild(rList);
+    if (below.length) {
+      card.appendChild(mkEl("div", "zs-subtitle", "📍 Поддержка ниже"));
+      var bList = mkEl("div", "zones-list");
+      below.forEach(function (entry) { bList.appendChild(renderPoolItem(entry)); });
+      card.appendChild(bList);
     }
 
     if (scenarios.length) {
-      card.appendChild(mkEl("div", "zs-subtitle", "🎭 Scenarios"));
+      card.appendChild(mkEl("div", "zs-subtitle", "🎭 Сценарии"));
       var sList = mkEl("div", "scenarios-list");
       scenarios.forEach(function (s) { sList.appendChild(buildScenarioCard(s)); });
       card.appendChild(sList);
@@ -159,8 +440,19 @@
     var a = d.analysis || {};
     var wrap = mkEl("div", "result-wrap");
 
+    // 0. Источник данных + цена — единая current_price, использованная во
+    // всём отчёте (расстояния до зон, сценарии, контекст), п.1/5.
+    if (a.data_source) {
+      wrap.appendChild(mkEl("div", "sb-text", dataSourceRu(a.data_source)));
+    }
+    if (a.price != null) {
+      wrap.appendChild(mkEl("div", "sb-text", "💲 Цена: " + fmtPrice(a.price) + " · " + (a.price_time_utc || "—") + " UTC"));
+    }
+
     // 1. Verdict — акцентный баннер (зелёный для Favorable, жёлтый для Wait)
     // Verdict status: green for Conditions Favorable, yellow for Wait for Confirmation, gray for Better to Wait
+    // Классификация цвета по ОРИГИНАЛЬНОЙ (английской) metke — внутренний
+    // ключ не меняется, переводится только отображаемый текст.
     var verdict_label = String(a.verdict_label || "");
     var class_name = "warn";  // default: gray/neutral
     if (verdict_label.indexOf("✅ Conditions Favorable") !== -1) {
@@ -170,46 +462,39 @@
     }
     var verdict = mkEl("div", "verdict-banner " + class_name);
 
-    verdict.appendChild(mkEl("div", "vb-title", a.verdict_label || "—"));
+    verdict.appendChild(mkEl("div", "vb-title", verdictLabelRu(a.verdict_label) || "—"));
     if (a.verdict_reason) verdict.appendChild(mkEl("div", "vb-reason", a.verdict_reason));
+    verdict.appendChild(mkEl("div", "vb-reason", buildContextLine(a)));
     wrap.appendChild(verdict);
 
     // 2. Market Structure — плитки по таймфреймам + alignment
     var tfs = ["Weekly", "Daily", "4H", "1H", "15M"];
     var tfCard = panelCard();
-    tfCard.appendChild(mkEl("div", "sb-title", "📈 Market Structure"));
+    tfCard.appendChild(mkEl("div", "sb-title", "📈 Структура рынка"));
     var tfGrid = mkEl("div", "tf-grid");
     tfs.forEach(function (tf) {
       var label = (a.structures && a.structures[tf]) || "Range";
       var ago = (a.recency && a.recency[tf]) || 0;
       var tile = mkEl("div", "tf-tile");
-      tile.appendChild(mkEl("span", "tf-name", tf));
-      tile.appendChild(mkEl("span", "tf-structure " + structureTone(label), label));
-      tile.appendChild(mkEl("span", "tf-ago", ago === 0 ? "now" : ago + "c ago"));
+      tile.appendChild(mkEl("span", "tf-name", tfLabelRu(tf)));
+      tile.appendChild(mkEl("span", "tf-structure " + structureTone(label), structureLabelRu(label)));
+      tile.appendChild(mkEl("span", "tf-ago", recencyRu(ago)));
       tfGrid.appendChild(tile);
     });
     tfCard.appendChild(tfGrid);
     if (a.alignment_text) {
       var align = mkEl("div", "sb-text");
       align.style.marginTop = "10px";
-      align.textContent = "Timeframe Alignment: " + a.alignment_text;
+      align.textContent = "Согласованность ТФ: " + alignmentTextRu(a.alignment_text);
       tfCard.appendChild(align);
     }
     wrap.appendChild(tfCard);
 
-    // 3. Остальные секции — единообразные блоки с иконкой и заголовком
-    wrap.appendChild(sectionBlock("📍", "Liquidity",
-      "Buy Side: " + (a.buy_liquidity || "—") + "\nSell Side: " + (a.sell_liquidity || "—")));
-    wrap.appendChild(sectionBlock("🏦", "Order Blocks",
-      "Bullish: " + (a.bullish_ob || "—") + "\nBearish: " + (a.bearish_ob || "—")));
-    wrap.appendChild(sectionBlock("⚡", "Fair Value Gap",
-      "Bullish: " + (a.bullish_fvg || "—") + "\nBearish: " + (a.bearish_fvg || "—")));
-    wrap.appendChild(sectionBlock("⭐", "Confluence", a.confluence_text || "No significant confluence detected"));
-    wrap.appendChild(sectionBlock("💰", "Premium / Discount", a.premium_discount || "—"));
-    var momentumText = (a.momentum_label || "—") + (a.divergence_text ? "\n" + a.divergence_text : "");
-    wrap.appendChild(sectionBlock("📈", "Momentum", momentumText));
-    wrap.appendChild(sectionBlock("⚠", "News Risk", a.news_risk || "—"));
-    wrap.appendChild(sectionBlock("🧠", "AI Technical Summary", a.ai_summary || "—"));
+    // 3. Остальные секции — Liquidity/Order Blocks/Fair Value Gap/
+    // Confluence/Premium-Discount/Momentum свёрнуты в контекстную строку
+    // под вердиктом выше; OB/FVG/ликвидность показаны инлайн в зонах.
+    wrap.appendChild(sectionBlock("⚠", "Новостной риск", newsRiskRu(a.news_risk || "—")));
+    wrap.appendChild(sectionBlock("🧠", "AI-резюме", a.ai_summary || "—"));
 
     // 3b. Zones & Scenarios — новый блок (зоны/силa/уязвимость/разворот + сценарии)
     var zsBlock = buildZonesScenariosSection(a);

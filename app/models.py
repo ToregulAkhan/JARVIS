@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from typing import Generator
 
 from sqlalchemy import (
-    create_engine, Column, Integer, String, Text, Date, DateTime, Float, Boolean, ForeignKey
+    create_engine, Column, Integer, String, Text, Date, DateTime, Float, Boolean, ForeignKey,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker, Session
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -268,6 +269,28 @@ class BrokerConnectionStatus(Base):
     last_sync_at = Column(DateTime, nullable=True)
     status_updated_at = Column(DateTime, nullable=False)
     last_error = Column(Text, nullable=True)
+
+
+class ProviderUsage(Base):
+    """Shared request counter for rate-limited external data providers
+    (currently Twelve Data), persisted so the bot (main:8000) and web
+    server (web_server:8010) processes check the SAME quota instead of
+    each guessing from its own in-memory state — see app/twelvedata_data.py.
+
+    `date` holds either a day bucket ("YYYY-MM-DD", for the 800/day quota)
+    or a minute bucket ("YYYY-MM-DD HH:MM", for the 8/min quota); `provider`
+    distinguishes which ("twelvedata" vs "twelvedata_minute").
+    """
+    __tablename__ = "provider_usage"
+
+    id = Column(Integer, primary_key=True)
+    date = Column(String(16), nullable=False)
+    provider = Column(String(32), nullable=False)
+    count = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("date", "provider", name="uq_provider_usage_date_provider"),
+    )
 
 
 # --- Engine и сессия ---

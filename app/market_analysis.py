@@ -48,6 +48,7 @@ import pandas as pd
 
 from app.assets import get_asset
 from app.config import settings
+from app.single_flight import single_flight
 from app.market_overview import (
     _collect_order_block_candidates,
     _download_ohlc,
@@ -213,20 +214,29 @@ def _alignment_score(structures: dict[str, str]) -> tuple[int, int, str, str]:
     """
     Count how many timeframes agree on the same directional bias.
     Returns (agree_count, total, overall_bias, description).
+
+    A TIE (bullish_count == bearish_count, including both > 0) is genuinely
+    ambiguous — it must NOT default to "bullish" just because `>=` was used
+    for the comparison. Ties resolve to overall_bias="neutral".
     """
     biases = [_structure_bias(lbl) for lbl in structures.values()]
     total = len(biases)
     bullish_count = biases.count("bullish")
     bearish_count = biases.count("bearish")
 
-    if bullish_count >= bearish_count:
-        overall_bias = "bullish" if bullish_count > 0 else "neutral"
+    if bullish_count > bearish_count:
+        overall_bias = "bullish"
         agree_count = bullish_count
-    else:
+    elif bearish_count > bullish_count:
         overall_bias = "bearish"
         agree_count = bearish_count
+    else:
+        overall_bias = "neutral"
+        agree_count = bullish_count  # == bearish_count here
 
-    if agree_count >= total - 1 and total > 0:
+    if overall_bias == "neutral":
+        desc = "смешанно"
+    elif agree_count >= total - 1 and total > 0:
         desc = "strong agreement"
     elif agree_count >= total / 2:
         desc = "mixed, transitional phase"
@@ -459,6 +469,42 @@ def _find_confluence(
 # ---------------------------------------------------------------------------
 
 
+_RU_BIAS_INSTR = {
+    "bullish": "бычьим смещением",
+    "bearish": "медвежьим смещением",
+    "neutral": "смешанным смещением",
+}
+
+# Display-only translation (item 5) — internal structure labels/keys
+# ("Bullish Trend" etc.) are untouched; only the Telegram/web TEXT changes.
+_STRUCTURE_LABEL_RU = {
+    "Bullish Trend": "бычий тренд",
+    "Bearish Trend": "медвежий тренд",
+    "Bullish Pullback": "бычий откат",
+    "Bearish Pullback": "медвежий откат",
+    "Range": "боковик",
+}
+
+
+def _structure_label_ru(label: str) -> str:
+    return _STRUCTURE_LABEL_RU.get(label, label)
+
+
+_TF_LABEL_RU = {"Weekly": "Неделя", "Daily": "День"}
+
+
+def _tf_label_ru(tf: str) -> str:
+    return _TF_LABEL_RU.get(tf, tf)
+
+
+def _recency_ru(ago: int) -> str:
+    if ago >= _STRUCTURE_RECENCY_MAX_LOOKBACK:
+        return "смена 60+ свечей назад"
+    if ago == 0:
+        return "смена на последней свече"
+    return f"смена {ago} {_ru_plural(ago, 'свеча', 'свечи', 'свечей')} назад"
+
+
 def _build_verdict(
     agree_count: int,
     overall_bias: str,
@@ -491,30 +537,56 @@ def _build_verdict(
         or (overall_bias == "bearish" and premium_discount == "Discount Zone")
     )
 
+    bias_ru = _RU_BIAS_INSTR.get(overall_bias, overall_bias)
+
     if agree_count >= 3 and confluence_matches_bias and not divergence_contradicts:
         if momentum_contradicts or zone_contradicts:
             reason = (
-                f"{agree_count}/{total_tf} timeframes aligned {overall_bias}, but price sits in "
-                f"{premium_discount} with {momentum_label} momentum — "
-                f"wait for pullback/confirmation before treating this as favorable"
+                f"{agree_count}/{total_tf} таймфреймов согласны с {bias_ru}, но цена в "
+                f"{premium_discount} при моментуме «{momentum_label}» — дождитесь отката/"
+                f"подтверждения, прежде чем считать это благоприятным"
             )
             return "⚠️ Favorable Bias, Wait for Confirmation", reason
 
         reason = (
-            f"{agree_count}/{total_tf} timeframes aligned {overall_bias} and price is at a confluence zone"
+            f"{agree_count}/{total_tf} таймфреймов согласны с {bias_ru}, "
+            f"и цена находится в зоне слияния (confluence)"
         )
         return "✅ Conditions Favorable", reason
 
     if divergence_contradicts:
-        reason = "momentum divergence contradicts the higher-timeframe bias"
+        reason = "дивергенция моментума противоречит смещению на старших таймфреймах"
         return "⏳ Better to Wait", reason
 
     if not confluence_matches_bias:
-        reason = "price is not yet at a confluence zone supporting the current bias"
+        reason = "цена ещё не достигла зоны слияния (confluence), поддерживающей текущее смещение"
         return "⏳ Better to Wait", reason
 
-    reason = "timeframes are not sufficiently aligned yet"
+    reason = "таймфреймы пока недостаточно согласованы"
     return "⏳ Better to Wait", reason
+
+
+# ---------------------------------------------------------------------------
+# Russian pluralization helpers (item 12)
+# ---------------------------------------------------------------------------
+
+
+def _ru_plural(n: int, one: str, few: str, many: str) -> str:
+    """Russian plural-form selection, including the 11-14 exception
+    (e.g. 12 -> "касаний" even though it ends in 2)."""
+    n_abs = abs(n)
+    if 11 <= n_abs % 100 <= 14:
+        return many
+    last = n_abs % 10
+    if last == 1:
+        return one
+    if 2 <= last <= 4:
+        return few
+    return many
+
+
+def _touches_ru(n: int) -> str:
+    return f"{n} {_ru_plural(n, 'касание', 'касания', 'касаний')}"
 
 
 # ---------------------------------------------------------------------------
@@ -523,6 +595,15 @@ def _build_verdict(
 
 _ZONE_TF_WEIGHT = {"Weekly": 3, "Daily": 2, "4H": 1, "1H": 1}
 _STRENGTH_WEIGHT = {"сильная": 3, "средняя": 2, "слабая": 1}
+
+# Scenario-probability weighting — heavier timeframes count more than a
+# simple per-timeframe head-count (item 5).
+_TF_PROB_WEIGHT = {"Weekly": 3.0, "Daily": 2.5, "4H": 2.0, "1H": 1.0, "15M": 0.5}
+
+# A fractal swing confirmation window (left=3, right=3) means consecutive
+# detections within ~2x that span are typically the SAME visit to a level,
+# not separate touches.
+_SAME_TOUCH_CANDLE_GAP = 7
 
 
 def _atr(df: pd.DataFrame, period: int = 14) -> float | None:
@@ -543,28 +624,71 @@ def _ema_value(df: pd.DataFrame, span: int) -> float | None:
     return float(df["Close"].ewm(span=span, adjust=False).mean().iloc[-1])
 
 
-def _collect_zone_points(frames: dict[str, pd.DataFrame]) -> list[dict]:
+def _has_retracement(df: pd.DataFrame, pos: int, price: float, kind: str, min_retracement: float, window: int = 15) -> bool:
+    """True if price moved away from `price` by >= min_retracement in the
+    direction OPPOSITE `kind` within `window` candles after `pos` — i.e.
+    this swing was a real touch-and-reject, not a flat wiggle that stayed
+    inside the zone's band."""
+    n = len(df)
+    end = min(n, pos + 1 + window)
+    if end <= pos + 1:
+        return False
+    if kind == "high":
+        seg_low = df["Low"].values[pos + 1 : end]
+        return len(seg_low) > 0 and (price - float(seg_low.min())) >= min_retracement
+    seg_high = df["High"].values[pos + 1 : end]
+    return len(seg_high) > 0 and (float(seg_high.max()) - price) >= min_retracement
+
+
+def _collect_zone_points(frames: dict[str, pd.DataFrame], atr: float | None = None) -> list[dict]:
+    """
+    Swing highs/lows across timeframes, filtered to genuine "touches":
+      - a real retracement away from the swing (>= 0.5xATR) must follow —
+        otherwise it's noise, not a rejection (item 6)
+      - consecutive fractal detections within `_SAME_TOUCH_CANDLE_GAP`
+        candles of each other are the SAME visit, not separate touches
+    """
+    min_retracement = 0.5 * atr if atr else 0.0
     points: list[dict] = []
     for tf, df in frames.items():
         if df is None or df.empty or len(df) < 11:
             continue
-        swing = _find_swing_points(df, left=3, right=3)
-        for ts, row in swing.iterrows():
-            if bool(row.get("is_swing_high")):
-                points.append({"price": float(row["High"]), "type": "high", "tf": tf, "time": ts})
-            if bool(row.get("is_swing_low")):
-                points.append({"price": float(row["Low"]), "type": "low", "tf": tf, "time": ts})
+        data = df.reset_index(drop=True)
+        times = df.index.to_numpy()
+        swing = _find_swing_points(data, left=3, right=3)
+
+        for kind, flag_col, price_col in (("high", "is_swing_high", "High"), ("low", "is_swing_low", "Low")):
+            rows = [
+                (pos, times[pos], float(row[price_col]))
+                for pos, row in swing.iterrows()
+                if bool(row[flag_col])
+            ]
+            rows.sort(key=lambda r: r[0])
+            last_pos: int | None = None
+            for pos, ts, price in rows:
+                if last_pos is not None and pos - last_pos <= _SAME_TOUCH_CANDLE_GAP:
+                    continue
+                if min_retracement > 0 and not _has_retracement(data, pos, price, kind, min_retracement):
+                    continue
+                points.append({"price": price, "type": kind, "tf": tf, "time": ts})
+                last_pos = pos
     return points
 
 
-def _cluster_zones(points: list[dict], current_price: float, atr: float | None, tolerance_pct: float = 0.003) -> list[dict]:
+def _cluster_zones(
+    points: list[dict], current_price: float, atr: float | None, tolerance_pct: float = 0.003,
+) -> list[dict]:
     """Merge nearby swings (within ~0.3% of price or 0.5xATR, whichever is
-    larger) into ranged S/R zones."""
+    larger) into ranged S/R zones. Zones narrower than 0.3xATR are padded
+    symmetrically to that minimum width — a single-touch cluster otherwise
+    collapses to a zero-width point, which is neither a realistic "zone"
+    nor drawable (item 7)."""
     if not points:
         return []
     tol_pct = current_price * tolerance_pct
     tol_atr = 0.5 * atr if atr else 0.0
     tol = max(tol_pct, tol_atr)
+    min_width = 0.3 * atr if atr else current_price * 0.0008
 
     pts = sorted(points, key=lambda p: p["price"])
     clusters: list[list[dict]] = []
@@ -582,6 +706,9 @@ def _cluster_zones(points: list[dict], current_price: float, atr: float | None, 
     for cluster in clusters:
         prices = [c["price"] for c in cluster]
         lo, hi = min(prices), max(prices)
+        if hi - lo < min_width:
+            pad = (min_width - (hi - lo)) / 2
+            lo, hi = lo - pad, hi + pad
         tfs = sorted({c["tf"] for c in cluster}, key=lambda t: -_ZONE_TF_WEIGHT.get(t, 0))
         best_tf = tfs[0] if tfs else "1H"
         types = {c["type"] for c in cluster}
@@ -595,20 +722,35 @@ def _cluster_zones(points: list[dict], current_price: float, atr: float | None, 
 
 
 def _zone_retested(zone: dict, df: pd.DataFrame | None) -> bool:
-    """True if price closed through the zone and later came back to
-    retest it — a support/resistance role flip."""
+    """
+    True only for a genuine role-flip: price CLOSED beyond the zone on one
+    side, then returned and closed back inside the zone APPROACHING FROM
+    THAT SAME SIDE (i.e. the retest candle's predecessor was also beyond
+    the zone on that side — confirming the direction of approach), and the
+    very next close doesn't immediately blow straight through again
+    (item 6 — a looser "any re-entry after any break" check previously
+    flagged mere pass-throughs as flips).
+    """
     if df is None or df.empty:
         return False
     closes = df["Close"].values
     lo, hi = zone["low"], zone["high"]
-    broke = False
-    for i, c in enumerate(closes):
-        if i == 0:
+    state: str | None = None
+    for i in range(1, len(closes)):
+        c = closes[i]
+        if c > hi:
+            state = "above"
             continue
-        if c > hi or c < lo:
-            broke = True
+        if c < lo:
+            state = "below"
             continue
-        if broke and lo <= c <= hi:
+        if state == "above" and closes[i - 1] > hi:
+            if i + 1 < len(closes) and closes[i + 1] > hi:
+                continue
+            return True
+        if state == "below" and closes[i - 1] < lo:
+            if i + 1 < len(closes) and closes[i + 1] < lo:
+                continue
             return True
     return False
 
@@ -645,17 +787,22 @@ def _zone_confluences(
 
 
 def _classify_zone_strength(zone: dict, confluences: list[str]) -> tuple[str, str]:
+    """
+    Tightened scoring (item 6) — reaching "сильная" now requires a real
+    COMBINATION of factors (good touch count AND higher timeframe AND a
+    flip/confluence), not any single factor alone. Max score = 8.
+    """
     score = 0
     reasons: list[str] = []
 
-    if zone["touches"] >= 3:
+    touches = zone["touches"]
+    if touches >= 5:
+        score += 3
+    elif touches >= 3:
         score += 2
-        reasons.append(f"{zone['touches']} касания")
-    elif zone["touches"] == 2:
+    elif touches == 2:
         score += 1
-        reasons.append("2 касания")
-    else:
-        reasons.append("1 касание")
+    reasons.append(_touches_ru(touches))
 
     weight = _ZONE_TF_WEIGHT.get(zone["timeframe"], 1)
     if weight >= 3:
@@ -666,16 +813,16 @@ def _classify_zone_strength(zone: dict, confluences: list[str]) -> tuple[str, st
         reasons.append("дневной уровень")
 
     if zone.get("retested"):
-        score += 1
+        score += 2
         reasons.append("пробой+ретест (flip)")
 
     if confluences:
         score += 1
         reasons.append("совпадение с " + ", ".join(confluences))
 
-    if score >= 4:
+    if score >= 6:
         strength = "сильная"
-    elif score >= 2:
+    elif score >= 3:
         strength = "средняя"
     else:
         strength = "слабая"
@@ -683,8 +830,21 @@ def _classify_zone_strength(zone: dict, confluences: list[str]) -> tuple[str, st
     return strength, ", ".join(reasons)
 
 
-def _tag_vulnerable_and_reversal(zones: list[dict], overall_bias: str) -> tuple[list[dict], list[dict]]:
-    vulnerable = [z for z in zones if z["strength"] == "слабая"]
+def _tag_vulnerable_and_reversal(
+    zones: list[dict], overall_bias: str, current_price: float, atr: float | None,
+) -> tuple[list[dict], list[dict]]:
+    """
+    Vulnerable: weak, 1-2 touches, AND close enough to price (within
+    ±3xATR(D1)) to actually matter — a distant weak level isn't a near-term
+    risk worth flagging (item 7).
+    """
+    max_dist = 3 * atr if atr else current_price * 0.03
+    vulnerable = [
+        z for z in zones
+        if z["strength"] == "слабая"
+        and z["touches"] in (1, 2)
+        and abs(z["mid"] - current_price) <= max_dist
+    ]
     reversal = [
         z for z in zones
         if z["strength"] == "сильная"
@@ -695,6 +855,44 @@ def _tag_vulnerable_and_reversal(zones: list[dict], overall_bias: str) -> tuple[
         )
     ]
     return vulnerable, reversal
+
+
+def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
+    """
+    Collapse overlapping/touching zones into one (item 2) — two zones like
+    3983.02-4004.58 and 3955.40-3989.10 are the same real level, not two
+    independent ones, and showing both breaks the target-chaining logic
+    downstream (a "beyond" zone whose near edge sits inside the previous
+    zone's range looks un-beyond-able). Touches are summed, strength takes
+    the stronger of the two, timeframe the higher-weight one.
+    """
+    if not zones:
+        return []
+    ordered = sorted((dict(z) for z in zones), key=lambda z: z["low"])
+    merged: list[dict] = [ordered[0]]
+    for z in ordered[1:]:
+        last = merged[-1]
+        if z["low"] > last["high"]:
+            merged.append(z)
+            continue
+        last["low"] = min(last["low"], z["low"])
+        last["high"] = max(last["high"], z["high"])
+        last["mid"] = (last["low"] + last["high"]) / 2
+        last["touches"] = last["touches"] + z["touches"]
+        if _STRENGTH_WEIGHT.get(z.get("strength", ""), 0) > _STRENGTH_WEIGHT.get(last.get("strength", ""), 0):
+            last["strength"] = z["strength"]
+        if _ZONE_TF_WEIGHT.get(z["timeframe"], 0) > _ZONE_TF_WEIGHT.get(last["timeframe"], 0):
+            last["timeframe"] = z["timeframe"]
+        last["timeframes"] = sorted(
+            set(last.get("timeframes", [])) | set(z.get("timeframes", [])),
+            key=lambda t: -_ZONE_TF_WEIGHT.get(t, 0),
+        )
+        last["retested"] = bool(last.get("retested")) or bool(z.get("retested"))
+        last["type"] = last["type"] if last["type"] == z["type"] else "mixed"
+        last["confluences"] = sorted(set(last.get("confluences", [])) | set(z.get("confluences", [])))
+        reasons = [r for r in (last.get("reason"), z.get("reason")) if r]
+        last["reason"] = "; ".join(reasons)
+    return merged
 
 
 def _build_zones(
@@ -709,7 +907,9 @@ def _build_zones(
     ema50 = _ema_value(daily_df, 50) if daily_df is not None else None
     ema200 = _ema_value(daily_df, 200) if daily_df is not None else None
 
-    points = _collect_zone_points({k: v for k, v in frames.items() if k in ("Weekly", "Daily", "4H")})
+    points = _collect_zone_points(
+        {k: v for k, v in frames.items() if k in ("Weekly", "Daily", "4H")}, atr,
+    )
     zones = _cluster_zones(points, current_price, atr)
 
     for z in zones:
@@ -720,13 +920,19 @@ def _build_zones(
         z["strength"] = strength
         z["reason"] = reason
 
+    zones = _merge_overlapping_zones(zones)
     zones.sort(key=lambda z: abs(z["mid"] - current_price))
-    vulnerable, reversal = _tag_vulnerable_and_reversal(zones, overall_bias)
+    vulnerable, reversal = _tag_vulnerable_and_reversal(zones, overall_bias, current_price, atr)
 
+    # Not pre-split into "resistance above / support below" here — that
+    # split is positional (relative to current price) and done by the
+    # formatters (Telegram/web), which also apply their own 4-per-side cap.
+    # Keep a generous pool so both sides can independently fill up.
     return {
-        "zones": zones[:8],
+        "zones": zones[:24],
         "vulnerable_zones": vulnerable[:3],
         "reversal_zones": reversal[:3],
+        "atr": atr,
     }
 
 
@@ -738,26 +944,125 @@ def _nearest_zone(zones: list[dict], current_price: float, side: str) -> dict | 
     return max(candidates, key=lambda z: z["mid"]) if candidates else None
 
 
-def _beyond_zone(zones: list[dict], reference: dict, side: str) -> dict | None:
-    if side == "above":
-        candidates = [z for z in zones if z["mid"] > reference["mid"]]
-        return min(candidates, key=lambda z: z["mid"]) if candidates else None
-    candidates = [z for z in zones if z["mid"] < reference["mid"]]
-    return max(candidates, key=lambda z: z["mid"]) if candidates else None
+def _next_chain_candidate(
+    zones: list[dict], last_price: float, trigger_edge: float, side: str, max_dist: float, exclude_key,
+) -> tuple[float, tuple[float, float]] | None:
+    """
+    The nearest usable target beyond `last_price`, among zones OTHER than
+    `exclude_key` (the zone the previous target came from — item:
+    target1/target2 must not both come from the same zone when a
+    genuinely separate one is available), weak/vulnerable zones included
+    (item 1). A zone contributes via its NEAR edge once that clears
+    `last_price`; if it only overlaps (near edge not beyond yet), its FAR
+    edge is used instead, since the near edge isn't a meaningfully new
+    level. Nothing further than `max_dist` from `trigger_edge` is
+    considered. Returns (value, zone_key) so the caller can track which
+    zone to exclude next, or None if nothing qualifies.
+    """
+    best: float | None = None
+    best_key: tuple[float, float] | None = None
+    for z in zones:
+        key = _zone_key(z)
+        if key == exclude_key:
+            continue
+        far = z["high"] if side == "above" else z["low"]
+        near = z["low"] if side == "above" else z["high"]
+        far_beyond = far > last_price if side == "above" else far < last_price
+        if not far_beyond:
+            continue
+        near_beyond = near > last_price if side == "above" else near < last_price
+        value = near if near_beyond else far
+        if abs(value - trigger_edge) > max_dist:
+            continue
+        if best is None or (side == "above" and value < best) or (side == "below" and value > best):
+            best = value
+            best_key = key
+    return (best, best_key) if best is not None else None
+
+
+def _chain_targets(
+    zones: list[dict], start_zone: dict, side: str, current_price: float, atr: float | None, count: int = 2,
+) -> list[float | None]:
+    """
+    Up to `count` successive target prices strictly beyond `start_zone`'s
+    edge (the one facing `side`), each one further than the last, never
+    the trigger edge itself (item 1). Each target must come from a
+    DIFFERENT zone than the previous one when a separate zone qualifies
+    within range — the far edge of the zone the previous target came from
+    is only a fallback once no other zone is available. No target may sit
+    further than 3xATR(D1) from the trigger edge — a "target" a market
+    veteran would call unrealistic is worse than no target at all. If
+    nothing qualifies within that range, the target is None (the caller
+    renders "следующая цель не определена").
+    "above": near edge = zone's LOW, far edge = zone's HIGH (price rising
+    INTO the zone from below). "below": mirrored.
+    """
+    max_dist = 3 * atr if atr else current_price * 0.03
+    trigger_edge = start_zone["high"] if side == "above" else start_zone["low"]
+    targets: list[float | None] = []
+    last_price = trigger_edge
+    ref_key = _zone_key(start_zone)
+
+    for _ in range(count):
+        found = _next_chain_candidate(zones, last_price, trigger_edge, side, max_dist, ref_key)
+        if found is None:
+            # Fallback: the far edge of the zone the previous target came
+            # from, since no OTHER zone qualifies within range.
+            ref_zone = next((z for z in zones if _zone_key(z) == ref_key), None)
+            far_edge = None
+            if ref_zone is not None:
+                far_edge = ref_zone["high"] if side == "above" else ref_zone["low"]
+                beyond_ok = far_edge > last_price if side == "above" else far_edge < last_price
+                if not (beyond_ok and abs(far_edge - trigger_edge) <= max_dist):
+                    far_edge = None
+            if far_edge is None:
+                targets.append(None)
+                continue
+            targets.append(round(far_edge, 2))
+            last_price = far_edge
+            continue
+
+        candidate, candidate_key = found
+        targets.append(round(candidate, 2))
+        last_price = candidate
+        ref_key = candidate_key
+
+    return targets
+
+
+def _weighted_alignment(structures: dict[str, str], overall_bias: str) -> float:
+    """
+    Timeframe-weighted agreement fraction (item 5): heavier timeframes
+    (Weekly/Daily) count more toward "how aligned is this bias" than a
+    simple per-timeframe head-count. Returns 0..1.
+    """
+    if overall_bias not in ("bullish", "bearish"):
+        return 0.0
+    total_weight = sum(_TF_PROB_WEIGHT.get(tf, 1.0) for tf in structures)
+    if total_weight <= 0:
+        return 0.0
+    matched_weight = sum(
+        _TF_PROB_WEIGHT.get(tf, 1.0)
+        for tf, label in structures.items()
+        if _structure_bias(label) == overall_bias
+    )
+    return matched_weight / total_weight
 
 
 def _scenario_probabilities(
-    scenarios: list[dict], overall_bias: str, agree_count: int, total_tf: int,
+    scenarios: list[dict], overall_bias: str, structures: dict[str, str],
 ) -> list[int]:
     """Deterministic probability weighting, normalized to sum EXACTLY 100
-    via the largest-remainder method."""
+    via the largest-remainder method. Weighted by timeframe importance
+    (item 5), not a flat per-timeframe count."""
+    weighted_frac = _weighted_alignment(structures, overall_bias)
     weights: list[float] = []
     for sc in scenarios:
         w = _STRENGTH_WEIGHT.get(sc.get("zone_strength", "средняя"), 2) * 10.0
         if sc["bias"] == overall_bias and overall_bias in ("bullish", "bearish"):
-            w += agree_count * 5
+            w += weighted_frac * 60
         if sc["bias"] == "range":
-            w += max(total_tf - agree_count, 0) * 3
+            w += (1 - weighted_frac) * 30 if overall_bias in ("bullish", "bearish") else 25
         if sc["bias"] == "reversal":
             w *= 0.6
         weights.append(max(w, 5.0))
@@ -789,52 +1094,63 @@ def _build_scenarios(
     zones: list[dict],
     reversal_zones: list[dict],
     overall_bias: str,
+    structures: dict[str, str],
     agree_count: int,
     total_tf: int,
     current_price: float,
+    atr: float | None,
 ) -> list[dict]:
     """2-4 deterministic scenarios. ALL numbers (targets/invalidation) come
     from already-computed zones/price — nothing is invented here, and
-    nothing downstream (the AI step) is allowed to add new ones."""
+    nothing downstream (the AI step) is allowed to add new ones.
+
+    Bull/bear targets are NEVER the trigger zone's own edge (item 1): they
+    are the next zone(s) beyond it, via `_chain_targets`. The range
+    scenario has no "targets" at all, only its boundaries (item 2). The
+    alternative/reversal scenario only appears if it's reachable from the
+    current price and isn't a duplicate of the bull/bear scenario (item 3).
+    """
     scenarios: list[dict] = []
 
     zone_above = _nearest_zone(zones, current_price, "above")
     zone_below = _nearest_zone(zones, current_price, "below")
 
     if zone_above:
-        target2_zone = _beyond_zone(zones, zone_above, "above")
-        target2 = target2_zone["high"] if target2_zone else round(zone_above["high"] * 1.01, 2)
+        target1, target2 = _chain_targets(zones, zone_above, "above", current_price, atr, count=2)
         invalidation = zone_below["low"] if zone_below else round(current_price * 0.98, 2)
         scenarios.append({
             "name": "Бычий сценарий",
             "trigger": f"закрытие 4H/D1 выше {zone_above['high']:.2f}",
-            "target1": round(zone_above["high"], 2),
-            "target2": round(target2, 2),
+            "target1": target1,
+            "target2": target2,
             "invalidation": round(invalidation, 2),
             "bias": "bullish",
             "zone_strength": zone_above["strength"],
         })
 
     if zone_below:
-        target2_zone = _beyond_zone(zones, zone_below, "below")
-        target2 = target2_zone["low"] if target2_zone else round(zone_below["low"] * 0.99, 2)
+        target1, target2 = _chain_targets(zones, zone_below, "below", current_price, atr, count=2)
         invalidation = zone_above["high"] if zone_above else round(current_price * 1.02, 2)
         scenarios.append({
             "name": "Медвежий сценарий",
             "trigger": f"закрытие 4H/D1 ниже {zone_below['low']:.2f}",
-            "target1": round(zone_below["low"], 2),
-            "target2": round(target2, 2),
+            "target1": target1,
+            "target2": target2,
             "invalidation": round(invalidation, 2),
             "bias": "bearish",
             "zone_strength": zone_below["strength"],
         })
 
     if zone_above and zone_below:
+        # Range scenario: boundaries only, no price "targets" (item 2) —
+        # the current price must never be presented as a target.
         scenarios.append({
             "name": "Боковик (диапазон)",
             "trigger": f"удержание диапазона {zone_below['low']:.2f}-{zone_above['high']:.2f}",
-            "target1": round((zone_above["low"] + zone_below["high"]) / 2, 2),
-            "target2": round(current_price, 2),
+            "target1": None,
+            "target2": None,
+            "range_low": round(zone_below["low"], 2),
+            "range_high": round(zone_above["high"], 2),
             "invalidation": f"{zone_below['low']:.2f} / {zone_above['high']:.2f}",
             "bias": "range",
             "zone_strength": "средняя",
@@ -842,46 +1158,69 @@ def _build_scenarios(
     elif not scenarios:
         # No zones at all (very short history) — minimal ATR-free fallback
         # so the block is never completely empty.
+        range_low = round(current_price * 0.99, 2)
+        range_high = round(current_price * 1.01, 2)
         scenarios.append({
             "name": "Боковик (диапазон)",
             "trigger": "недостаточно данных для чётких уровней",
-            "target1": round(current_price * 1.01, 2),
-            "target2": round(current_price * 0.99, 2),
-            "invalidation": f"{current_price * 0.98:.2f} / {current_price * 1.02:.2f}",
+            "target1": None,
+            "target2": None,
+            "range_low": range_low,
+            "range_high": range_high,
+            "invalidation": f"{range_low:.2f} / {range_high:.2f}",
             "bias": "range",
             "zone_strength": "слабая",
         })
 
     if reversal_zones:
-        rz = reversal_zones[0]
         direction = "bullish" if overall_bias == "bearish" else "bearish" if overall_bias == "bullish" else None
-        if direction and len(scenarios) < 4:
-            # target2 must be the zone BEYOND `rz`, not `zone_above`/`zone_below`
-            # itself — `rz` (the reversal zone) often IS the same zone as
-            # zone_above/zone_below, which would make target1 == target2.
-            if direction == "bullish":
-                target1 = round(rz["high"], 2)
-                beyond = _beyond_zone(zones, rz, "above")
-                target2 = round(beyond["high"], 2) if beyond else round(rz["high"] * 1.01, 2)
-                invalidation = round(rz["low"], 2)
-                trigger = f"отказ от зоны {rz['low']:.2f}-{rz['high']:.2f} ({rz['timeframe']}) и закрытие выше неё"
-            else:
-                target1 = round(rz["low"], 2)
-                beyond = _beyond_zone(zones, rz, "below")
-                target2 = round(beyond["low"], 2) if beyond else round(rz["low"] * 0.99, 2)
-                invalidation = round(rz["high"], 2)
-                trigger = f"отказ от зоны {rz['low']:.2f}-{rz['high']:.2f} ({rz['timeframe']}) и закрытие ниже неё"
-            scenarios.append({
-                "name": "Альтернативный сценарий (разворот от HTF-зоны)",
-                "trigger": trigger,
-                "target1": target1,
-                "target2": target2,
-                "invalidation": invalidation,
-                "bias": "reversal",
-                "zone_strength": rz["strength"],
-            })
+        if direction:
+            reach_side = "above" if direction == "bearish" else "below"
+            # Reachable from current price (item 3): the zone must sit on
+            # the side price would actually have to travel through to test
+            # it — a resistance-rejection reversal only makes sense for a
+            # zone ABOVE price, a support-rejection one only for a zone
+            # BELOW price.
+            reachable = [
+                z for z in reversal_zones
+                if (z["mid"] > current_price if reach_side == "above" else z["mid"] < current_price)
+            ]
+            rz = reachable[0] if reachable else None
+            if rz and len(scenarios) < 4:
+                # Targets chain in the scenario's OWN direction (item 3) —
+                # the OPPOSITE side from the rejection zone: a bearish
+                # reversal rejects a zone ABOVE price but then targets
+                # move DOWN, not further up.
+                chain_side = "below" if direction == "bearish" else "above"
+                target1, target2 = _chain_targets(zones, rz, chain_side, current_price, atr, count=2)
+                if direction == "bearish":
+                    invalidation = round(rz["high"], 2)
+                    trigger = f"отказ от зоны {rz['low']:.2f}-{rz['high']:.2f} ({rz['timeframe']}) после теста и закрытие ниже неё"
+                else:
+                    invalidation = round(rz["low"], 2)
+                    trigger = f"отказ от зоны {rz['low']:.2f}-{rz['high']:.2f} ({rz['timeframe']}) после теста и закрытие выше неё"
 
-    probs = _scenario_probabilities(scenarios, overall_bias, agree_count, total_tf)
+                # Skip if it duplicates the existing bull/bear scenario in
+                # all but name (same targets) — not a genuinely different
+                # scenario (item 3).
+                is_duplicate = any(
+                    sc["bias"] in ("bullish", "bearish")
+                    and sc.get("target1") == target1
+                    and sc.get("target2") == target2
+                    for sc in scenarios
+                )
+                if not is_duplicate:
+                    scenarios.append({
+                        "name": "Альтернативный сценарий (разворот от HTF-зоны)",
+                        "trigger": trigger,
+                        "target1": target1,
+                        "target2": target2,
+                        "invalidation": invalidation,
+                        "bias": "reversal",
+                        "zone_strength": rz["strength"],
+                    })
+
+    probs = _scenario_probabilities(scenarios, overall_bias, structures)
     for sc, p in zip(scenarios, probs):
         sc["probability"] = p
         sc["reasoning"] = _scenario_reasoning(sc, overall_bias, agree_count, total_tf)
@@ -889,9 +1228,60 @@ def _build_scenarios(
     return scenarios
 
 
+_SCENARIO_SHORT_RU = {"bullish": "бычий", "bearish": "медвежий", "range": "боковик", "reversal": "альтернативный"}
+
+
+def _main_scenario_summary_ru(scenarios: list[dict]) -> str:
+    """"Главный сценарий" text, aware of ties (item 4) — when two or more
+    scenarios share the same top probability, picking just one would be
+    misleading; say they're equally likely instead."""
+    if not scenarios:
+        return "Сценарии недоступны — ориентируйтесь на зоны выше."
+    max_prob = max(s["probability"] for s in scenarios)
+    tied = [s for s in scenarios if s["probability"] == max_prob]
+    if len(tied) == 1:
+        return f"Главный сценарий — «{tied[0]['name']}» ({max_prob}%)."
+    names = " и ".join(_SCENARIO_SHORT_RU.get(s["bias"], s["name"]) for s in tied)
+    return f"Равновероятны {names} (по {max_prob}%)."
+
+
 # ---------------------------------------------------------------------------
 # AI Technical Summary (reasoning about relationships, not restating facts)
 # ---------------------------------------------------------------------------
+
+
+def _nearest_zones_for_ai(
+    zones: list[dict], current_price: float, atr: float | None, n: int = 2,
+) -> dict:
+    """Compact resistance/support summary for the AI prompt — strength and
+    distance (or "price is at the zone") only, no raw touch/confluence
+    noise. Without this the model never sees the zones at all and stays
+    silent about them."""
+    def _fmt(z: dict) -> dict:
+        return {
+            "range": f"{z['low']:.2f}-{z['high']:.2f}",
+            "strength": z["strength"],
+            "distance": _format_distance_segment(_zone_distance(z, current_price), current_price, atr),
+        }
+
+    ordered = sorted(zones, key=lambda z: abs(_zone_distance(z, current_price)))
+    above = [z for z in ordered if z["mid"] > current_price][:n]
+    below = [z for z in ordered if z["mid"] < current_price][:n]
+    return {
+        "resistance_above": [_fmt(z) for z in above],
+        "support_below": [_fmt(z) for z in below],
+    }
+
+
+def _scenarios_for_ai(scenarios: list[dict]) -> list[dict]:
+    """Name/probability/trigger only — the numeric targets are the OTHER
+    AI call's job (_ai_describe_scenarios); this one just needs to know
+    the scenarios exist and how likely each is, so it can reference the
+    nearest zones' breakout implications correctly."""
+    return [
+        {"name": s["name"], "probability_pct": s["probability"], "trigger": s["trigger"]}
+        for s in scenarios
+    ]
 
 
 def _build_ai_prompt(data: dict) -> str:
@@ -909,6 +1299,19 @@ before any real continuation, rather than just listing "trend is bullish,
 momentum is weak, price is in premium" as separate facts.
 
 STRICT RULES:
+- Do NOT generalize beyond what the JSON actually shows — e.g. if 4 of 5
+  timeframes are in a Range, do NOT write "across all timeframes" or
+  similar. Every claim you make must follow DIRECTLY from a specific
+  field in the JSON above.
+- You MUST mention the nearest resistance zone AND the nearest support
+  zone from "zones" (resistance_above[0] / support_below[0]), and what a
+  break of EACH one would mean structurally (using the matching
+  scenario's trigger from "scenarios" if one exists for that direction).
+- Do NOT draw conclusions about the STRENGTH of a future move from the
+  mere absence of confluence — absence of confluence is just missing
+  information, not evidence of weakness.
+- Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
+  FVG, confluence, BOS, CHoCH, premium/discount, liquidity.
 - Do NOT mention: Entry, Stop Loss, Take Profit, Buy, Sell, Signal, Confidence.
 - This is a structural/technical read only, NOT a trading signal.
 - Max 5 sentences.
@@ -970,19 +1373,25 @@ every number in it is final; DO NOT invent, round differently, or compute
 any new price level or percentage that is not present in this JSON):
 {json.dumps(data, ensure_ascii=False)}
 
-Write a short explanation in Russian (max 6 sentences) of what these
-scenarios mean and why, in plain language a trader would understand. You
-MAY use the words "бычий сценарий", "медвежий сценарий", "пробой", "цель",
-"отмена сценария".
+Write a VERY SHORT note in Russian (1-2 sentences, not more) stating which
+scenario is the MAIN one (by probability_pct) and the single key reason
+why — do NOT restate target/invalidation numbers or list the other
+scenarios, those are already shown separately. You MAY use the words
+"бычий сценарий", "медвежий сценарий", "пробой", "цель", "отмена сценария".
+If two or more scenarios share the SAME highest probability_pct, do NOT
+pick one of them as "the main one" — say they are equally likely instead
+(e.g. "равновероятны боковик и медвежий сценарий (по 40%)").
 
 STRICT RULES:
 - Do NOT mention: Entry, Stop Loss, Take Profit, Buy, Sell, Signal, Confidence.
-- Every number you mention MUST be copied from the JSON above.
-- Max 6 sentences.
+- Any number you mention MUST be copied from the JSON above.
+- Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
+  FVG, confluence, BOS, CHoCH, premium/discount, liquidity.
+- Max 2 sentences.
 
 Return exactly:
 {{
-  "summary": "<=6 sentences in Russian>"
+  "summary": "<=2 sentences in Russian>"
 }}
 
 Do not add anything else."""
@@ -999,6 +1408,8 @@ def _scenarios_ai_payload(
                 "trigger": s["trigger"],
                 "target1": s["target1"],
                 "target2": s["target2"],
+                "range_low": s.get("range_low"),
+                "range_high": s.get("range_high"),
                 "invalidation": s["invalidation"],
                 "probability_pct": s["probability"],
             }
@@ -1021,7 +1432,7 @@ def _scenarios_ai_payload(
 def _payload_price_values(payload: dict) -> set[float]:
     values: set[float] = {round(float(payload["price"]), 2)}
     for s in payload["scenarios"]:
-        for key in ("target1", "target2", "invalidation"):
+        for key in ("target1", "target2", "invalidation", "range_low", "range_high"):
             v = s.get(key)
             if isinstance(v, (int, float)):
                 values.add(round(float(v), 2))
@@ -1124,7 +1535,20 @@ def get_premium_discount_zone(high: float, low: float, price: float) -> dict:
 
 
 def build_market_analysis() -> dict:
-    """Main entry point used by telegram_handlers.py."""
+    """Main entry point used by telegram_handlers.py and the web API.
+
+    Single-flight: the web dashboard and the Telegram bot (and, within
+    the web dashboard, a double navigation click or a nav+popstate pair)
+    can all trigger this concurrently. Without coalescing, N concurrent
+    callers each redo the full 5-timeframe Twelve Data fetch — exactly
+    what blew the 8-requests-per-minute quota in production (2 concurrent
+    web requests => 10 requests instead of 5). Only the first caller
+    actually runs the body; everyone else just waits for its result.
+    """
+    return single_flight("market_analysis:XAUUSD", _build_market_analysis_impl)
+
+
+def _build_market_analysis_impl() -> dict:
     asset = "XAUUSD"
     cfg = get_asset(asset)
 
@@ -1136,15 +1560,30 @@ def build_market_analysis() -> dict:
     m15, m15_source = raw["15M"]
 
     # Current price always comes from the freshest RAW (not closed-filtered)
-    # candle — a still-forming candle is a perfectly valid price quote.
-    current_price = (
-        float(m15["Close"].iloc[-1]) if not m15.empty else
-        float(h1["Close"].iloc[-1]) if not h1.empty else
-        float(h4["Close"].iloc[-1]) if not h4.empty else
-        float(daily["Close"].iloc[-1]) if not daily.empty else
-        float(weekly["Close"].iloc[-1]) if not weekly.empty else
-        0.0
-    )
+    # candle — a still-forming candle is a perfectly valid price quote. The
+    # SAME candle's timestamp is kept alongside it (item: single current
+    # price) so the report can show exactly which candle the price (and
+    # every distance computed from it) is as of.
+    if not m15.empty:
+        current_price, price_time = float(m15["Close"].iloc[-1]), m15.index[-1]
+    elif not h1.empty:
+        current_price, price_time = float(h1["Close"].iloc[-1]), h1.index[-1]
+    elif not h4.empty:
+        current_price, price_time = float(h4["Close"].iloc[-1]), h4.index[-1]
+    elif not daily.empty:
+        current_price, price_time = float(daily["Close"].iloc[-1]), daily.index[-1]
+    elif not weekly.empty:
+        current_price, price_time = float(weekly["Close"].iloc[-1]), weekly.index[-1]
+    else:
+        current_price, price_time = 0.0, None
+
+    if price_time is not None:
+        price_time_utc = pd.Timestamp(price_time)
+        if price_time_utc.tzinfo is not None:
+            price_time_utc = price_time_utc.tz_convert("UTC")
+        price_time_str = price_time_utc.strftime("%d.%m %H:%M")
+    else:
+        price_time_str = "—"
 
     weekly_c = _closed_candles(weekly, "1w")
     daily_c = _closed_candles(daily, "1d")
@@ -1203,7 +1642,7 @@ def build_market_analysis() -> dict:
     )
     scenarios = _build_scenarios(
         zones_data["zones"], zones_data["reversal_zones"],
-        overall_bias, agree_count, total_tf, current_price,
+        overall_bias, structures, agree_count, total_tf, current_price, zones_data["atr"],
     )
 
     news_text = _news_risk_block()
@@ -1234,6 +1673,11 @@ def build_market_analysis() -> dict:
         "sell_liquidity": sell_liq,
         "verdict": verdict_label,
         "data_source": data_source,
+        # Without these the model never sees the zones/scenarios at all —
+        # it can only restate structure/momentum/confluence and stays
+        # silent about the actual nearby levels (follow-up item 1).
+        "zones": _nearest_zones_for_ai(zones_data["zones"], current_price, zones_data["atr"]),
+        "scenarios": _scenarios_for_ai(scenarios),
     }
     fallback_summary = (
         "Недостаточно данных для развёрнутого технического заключения — "
@@ -1244,10 +1688,7 @@ def build_market_analysis() -> dict:
     scenarios_payload = _scenarios_ai_payload(
         scenarios, zones_data["zones"], zones_data["vulnerable_zones"], zones_data["reversal_zones"], current_price,
     )
-    fallback_scenarios_summary = (
-        "Авто-сводка сценариев недоступна — ориентируйтесь на зоны, цели "
-        "и условия отмены сценариев, указанные выше."
-    )
+    fallback_scenarios_summary = _main_scenario_summary_ru(scenarios)
     scenarios_ai_summary = (
         _ai_describe_scenarios(scenarios_payload, current_price, fallback_scenarios_summary)
         if scenarios else fallback_scenarios_summary
@@ -1258,6 +1699,7 @@ def build_market_analysis() -> dict:
         "emoji": cfg["emoji"] if cfg else "🥇",
         "name": cfg["name"] if cfg else "Gold",
         "price": round(current_price, 2),
+        "price_time_utc": price_time_str,
         "verdict_label": verdict_label,
         "verdict_reason": verdict_reason,
         "structures": structures,
@@ -1280,6 +1722,7 @@ def build_market_analysis() -> dict:
         "zones": zones_data["zones"],
         "vulnerable_zones": zones_data["vulnerable_zones"],
         "reversal_zones": zones_data["reversal_zones"],
+        "atr": zones_data["atr"],
         "scenarios": scenarios,
         "scenarios_ai_summary": scenarios_ai_summary,
         # --- internal only: raw OHLC for chart rendering, reused by
@@ -1294,70 +1737,286 @@ def build_market_analysis() -> dict:
     }
 
 
+_PREMIUM_DISCOUNT_RU = {"Discount Zone": "дисконт", "Premium Zone": "премиум", "Equilibrium": "равновесие"}
+_MOMENTUM_RU = {
+    "Strong Bullish": "бычий (сильный)",
+    "Weak Bullish": "бычий (слабый)",
+    "Strong Bearish": "медвежий (сильный)",
+    "Weak Bearish": "медвежий (слабый)",
+    "Neutral": "нейтральный",
+}
+
+
+def _divergence_label_ru(text: str) -> str:
+    labels = []
+    if "Bearish" in text:
+        labels.append("медвежья")
+    if "Bullish" in text:
+        labels.append("бычья")
+    return "дивергенция (" + "/".join(labels) + ")" if labels else "дивергенция"
+
+
+_VERDICT_LABEL_RU = {
+    "✅ Conditions Favorable": "✅ Условия благоприятны",
+    "⚠️ Favorable Bias, Wait for Confirmation": "⚠️ Смещение благоприятно, ждём подтверждения",
+    "⏳ Better to Wait": "⏳ Лучше подождать",
+}
+
+
+def _verdict_label_ru(label: str) -> str:
+    return _VERDICT_LABEL_RU.get(label, label)
+
+
+_ALIGNMENT_BIAS_RU = {"Neutral": "нейтрально", "Bullish": "бычье", "Bearish": "медвежье"}
+_ALIGNMENT_DESC_RU = {
+    "strong agreement": "сильное согласие",
+    "mixed, transitional phase": "смешанная, переходная фаза",
+    "weak / divergent": "слабое / разнонаправленное",
+}
+
+
+def _alignment_text_ru(text: str) -> str:
+    """Display-only translation of alignment_text's bias word AND
+    description phrase ("3/5 Bullish — strong agreement" -> "3/5 бычье —
+    сильное согласие"); agree_count/total_tf pass through unchanged."""
+    for en, ru in _ALIGNMENT_BIAS_RU.items():
+        text = text.replace(en, ru)
+    for en, ru in _ALIGNMENT_DESC_RU.items():
+        text = text.replace(en, ru)
+    return text
+
+
+def _news_risk_ru(text: str) -> str:
+    return "Важных новостей нет" if text == "No High Impact News" else text
+
+
+def _context_line_ru(ma: dict) -> str:
+    """Display-only (item: simplification) — collapses Premium/Discount,
+    Momentum, Confluence and Divergence into one line under the Verdict,
+    instead of four separate blocks. Pure formatting; none of the
+    underlying computed values change."""
+    pd_ru = _PREMIUM_DISCOUNT_RU.get(ma["premium_discount"], ma["premium_discount"])
+    momentum_ru = _MOMENTUM_RU.get(ma["momentum_label"], ma["momentum_label"])
+    confluence_ru = "есть" if ma["confluence_text"] else "нет"
+    line = f"📊 Контекст: {pd_ru} · импульс {momentum_ru} · confluence {confluence_ru}"
+    if ma["divergence_text"]:
+        line += f" · {_divergence_label_ru(ma['divergence_text'])}"
+    return line
+
+
 def _format_core_report(ma: dict) -> str:
     source_label = {
-        "twelvedata": "🛰 Data source: Twelve Data (real market feed)",
-        "yfinance": "⚠️ Data source: Yahoo Finance fallback (GC=F futures, NOT broker prices)",
-        "unknown": "⚠️ Data source: unavailable",
-    }.get(ma.get("data_source", "unknown"), "⚠️ Data source: unknown")
+        "twelvedata": "🛰 Источник: Twelve Data (реальные котировки)",
+        "yfinance": "⚠️ Источник: Yahoo Finance (фьючерсы GC=F, НЕ брокерские цены)",
+        "unknown": "⚠️ Источник данных недоступен",
+    }.get(ma.get("data_source", "unknown"), "⚠️ Источник данных неизвестен")
 
     lines = [
         "═══════════════════════════════",
-        "        🔍 <b>Market Analysis</b>",
+        "        🔍 <b>Анализ рынка</b>",
         "═══════════════════════════════",
         source_label,
+        f"💲 Цена: {ma.get('price', 0.0):.2f} · {ma.get('price_time_utc', '—')} UTC",
         "",
-        "🎯 <b>Verdict</b>",
-        f"{ma['verdict_label']} — {ma['verdict_reason']}",
+        "🎯 <b>Вердикт</b>",
+        f"{_verdict_label_ru(ma['verdict_label'])} — {ma['verdict_reason']}",
+        _context_line_ru(ma),
         "",
         "────────────────────────",
-        "📈 <b>Market Structure</b>",
+        "📈 <b>Структура рынка</b>",
     ]
     for tf in ("Weekly", "Daily", "4H", "1H", "15M"):
         label = ma["structures"].get(tf, "Range")
         ago = ma["recency"].get(tf, 0)
-        lines.append(f"{tf}: {label} (structure shifted {ago} candles ago)")
+        lines.append(f"{_tf_label_ru(tf)}: {_structure_label_ru(label)} ({_recency_ru(ago)})")
     lines += [
         "",
-        f"Timeframe Alignment: {ma['alignment_text']}",
+        f"Согласованность ТФ: {_alignment_text_ru(ma['alignment_text'])}",
         "────────────────────────",
-        "📍 <b>Liquidity</b>",
-        f"Buy Side Liquidity: {ma['buy_liquidity']}",
-        f"Sell Side Liquidity: {ma['sell_liquidity']}",
-        "────────────────────────",
-        "🏦 <b>Order Blocks</b>",
-        f"Bullish Order Block: {ma['bullish_ob'] or '—'}",
-        f"Bearish Order Block: {ma['bearish_ob'] or '—'}",
-        "────────────────────────",
-        "⚡ <b>Fair Value Gap</b>",
-        f"Bullish FVG: {ma['bullish_fvg'] or '—'}",
-        f"Bearish FVG: {ma['bearish_fvg'] or '—'}",
-        "────────────────────────",
-        "⭐ <b>Confluence</b>",
-        ma["confluence_text"] or "No significant confluence detected",
-        "────────────────────────",
-        "💰 <b>Premium / Discount</b>",
-        f"Current Price: {ma['premium_discount']}",
-        "────────────────────────",
-        "📈 <b>Momentum</b>",
-        ma["momentum_label"],
-    ]
-    if ma["divergence_text"]:
-        lines.append(ma["divergence_text"])
-    lines += [
-        "────────────────────────",
-        "⚠ <b>News Risk</b>",
+        "⚠ <b>Новостной риск</b>",
     ]
     for nl in (ma["news_risk"] or "").split("\n"):
-        lines.append(nl)
+        lines.append(_news_risk_ru(nl))
     lines += [
         "────────────────────────",
-        "🧠 <b>AI Technical Summary</b>",
+        "🧠 <b>AI-резюме</b>",
         ma["ai_summary"],
-        "",
-        "⚠️ Heuristic structural analysis, not a trading signal.",
     ]
     return "\n".join(lines)
+
+
+_DISCLAIMER = "⚠️ Эвристический структурный анализ, не торговый сигнал."
+
+
+_STRENGTH_ICON = {"сильная": "🟢", "средняя": "🟡", "слабая": "⚪"}
+
+
+def _zone_key(z: dict) -> tuple[float, float]:
+    return (round(z["low"], 2), round(z["high"], 2))
+
+
+def _zone_near_edge(z: dict, current_price: float) -> float:
+    """The edge of the zone closest to current price — the HIGH for a
+    zone below price, the LOW for a zone above it. Distance must be
+    measured from here, not from the zone's midpoint (item 2): the
+    midpoint overstates how far price actually has to travel."""
+    return z["low"] if z["mid"] >= current_price else z["high"]
+
+
+def _zone_distance(z: dict, current_price: float) -> float:
+    return _zone_near_edge(z, current_price) - current_price
+
+
+def _format_distance_segment(delta: float, current_price: float, atr: float | None) -> str:
+    """$/% distance segment, or "📍 цена у зоны" when price is already
+    inside/within 0.3xATR(D1) of the near edge — a $/% figure that small
+    is noise, not a useful distance. Percentages under 0.1% get 2 decimal
+    places instead of 1, so they don't all collapse to a meaningless
+    "0.0%"."""
+    at_zone_threshold = 0.3 * atr if atr else current_price * 0.0008
+    if abs(delta) < at_zone_threshold:
+        return "📍 цена у зоны"
+    pct = (delta / current_price * 100) if current_price else 0.0
+    sign = "+" if delta >= 0 else "-"
+    pct_str = f"{sign}{abs(pct):.2f}%" if abs(pct) < 0.1 else f"{sign}{abs(pct):.1f}%"
+    return f"{sign}${abs(delta):.1f} ({pct_str})"
+
+
+def _format_zone_line(
+    z: dict, current_price: float, is_reversal: bool, tags: list[str] | None = None, atr: float | None = None,
+) -> str:
+    """One line per zone (item 9): strength icon, range, timeframe, touch
+    count (correct Russian plural), flip tag, OB/FVG/liquidity tags (if
+    they fall inside/near this zone), distance from price in $/% measured
+    from the near edge (item 2). Reversal zones get an inline 🔄 instead
+    of a separate section (item 8)."""
+    icon = _STRENGTH_ICON.get(z["strength"], "⚪")
+    parts = [f"{icon} {z['low']:.2f}–{z['high']:.2f}", _tf_label_ru(z["timeframe"]), _touches_ru(z["touches"])]
+    if z.get("retested"):
+        parts.append("flip")
+    if tags:
+        parts.extend(tags)
+
+    delta = _zone_distance(z, current_price)
+    parts.append(_format_distance_segment(delta, current_price, atr))
+
+    line = "• " + " · ".join(parts)
+    if is_reversal:
+        line += " 🔄"
+    return line
+
+
+def _format_extra_line(item: dict, current_price: float, atr: float | None = None) -> str:
+    """One line for an OB/FVG/liquidity level that didn't land inside or
+    near any real zone — shown standalone, same shape as a zone line, so
+    it sorts and reads consistently alongside them."""
+    rng = f"{item['low']:.2f}" if item["low"] == item["high"] else f"{item['low']:.2f}–{item['high']:.2f}"
+    parts = [f"{item['icon']} {item['label']} {rng}"]
+    if item.get("timeframe"):
+        parts.append(_tf_label_ru(item["timeframe"]))
+
+    delta = _zone_distance(item, current_price)
+    parts.append(_format_distance_segment(delta, current_price, atr))
+    return "• " + " · ".join(parts)
+
+
+def _range_near_zone(zone: dict, rng: str | None, atr: float | None) -> bool:
+    r = _parse_range(rng)
+    if not r:
+        return False
+    lo, hi = min(r), max(r)
+    pad = 0.3 * atr if atr else 0.0
+    return not (zone["high"] + pad < lo or zone["low"] - pad > hi)
+
+
+def _point_near_zone(zone: dict, point: float | None, atr: float | None) -> bool:
+    if point is None:
+        return False
+    pad = 0.3 * atr if atr else 0.0
+    return zone["low"] - pad <= point <= zone["high"] + pad
+
+
+def _match_ob_fvg_liquidity(
+    zones: list[dict], ma: dict, atr: float | None,
+) -> tuple[dict[tuple[float, float], list[str]], list[dict]]:
+    """Tags OB/FVG/liquidity onto any zone they fall inside or within
+    0.3xATR of; whatever doesn't match any zone becomes a standalone
+    display item instead. Pure display-side matching — doesn't touch any
+    computed value, just decides how to render levels that already exist
+    in `ma`."""
+    tag_map: dict[tuple[float, float], list[str]] = {}
+    extra_items: list[dict] = []
+
+    def _add_tag(zone: dict, tag: str) -> None:
+        bucket = tag_map.setdefault(_zone_key(zone), [])
+        if tag not in bucket:
+            bucket.append(tag)
+
+    def _match_range(rng: str | None, icon: str, inline_label: str, extra_label: str, tf_label: str) -> None:
+        r = _parse_range(rng)
+        if not r:
+            return
+        lo, hi = min(r), max(r)
+        matched = False
+        for z in zones:
+            if _range_near_zone(z, rng, atr):
+                _add_tag(z, f"{icon}{inline_label}")
+                matched = True
+        if not matched:
+            extra_items.append({
+                "low": lo, "high": hi, "mid": (lo + hi) / 2,
+                "icon": icon, "label": extra_label, "timeframe": tf_label,
+            })
+
+    def _match_point(point_str: str | None, icon: str, inline_label: str, extra_label: str, tf_label: str) -> None:
+        if not point_str or point_str == "—":
+            return
+        try:
+            point = float(point_str)
+        except ValueError:
+            return
+        matched = False
+        for z in zones:
+            if _point_near_zone(z, point, atr):
+                _add_tag(z, f"{icon}{inline_label}")
+                matched = True
+        if not matched:
+            extra_items.append({
+                "low": point, "high": point, "mid": point,
+                "icon": icon, "label": extra_label, "timeframe": tf_label,
+            })
+
+    _match_range(ma.get("bullish_ob"), "🏦", "OB", "OB", "4H")
+    _match_range(ma.get("bearish_ob"), "🏦", "OB", "OB", "4H")
+    _match_range(ma.get("bullish_fvg"), "⚡", "FVG", "FVG", "4H")
+    _match_range(ma.get("bearish_fvg"), "⚡", "FVG", "FVG", "4H")
+    _match_point(ma.get("buy_liquidity"), "💧", "ликвидность", "Ликвидность", "1H")
+    _match_point(ma.get("sell_liquidity"), "💧", "ликвидность", "Ликвидность", "1H")
+
+    return tag_map, extra_items
+
+
+def _fmt_target(v: float | None) -> str:
+    return f"{v:.2f}" if isinstance(v, (int, float)) else "следующая цель не определена"
+
+
+def _format_scenario_line(s: dict) -> str:
+    header = f"• {s['name']} — {s['probability']}%"
+    body = [f"   Триггер: {s['trigger']}"]
+    if s["bias"] == "range":
+        # No "targets" for a range scenario (item 2) — only its boundaries,
+        # and the current price is never shown as if it were a target.
+        body.append(f"   Границы: {s['range_low']:.2f}–{s['range_high']:.2f}")
+        body.append(
+            f"   Отмена сценария: закрытие ниже {s['range_low']:.2f} "
+            f"или выше {s['range_high']:.2f}"
+        )
+    else:
+        body.append(f"   Цель 1: {_fmt_target(s['target1'])} | Цель 2: {_fmt_target(s['target2'])}")
+        inv = s["invalidation"]
+        inv_str = f"{inv:.2f}" if isinstance(inv, (int, float)) else str(inv)
+        body.append(f"   Отмена сценария: {inv_str}")
+    return "\n".join([header] + body)
 
 
 def _format_zones_scenarios_block(ma: dict) -> str:
@@ -1366,41 +2025,59 @@ def _format_zones_scenarios_block(ma: dict) -> str:
     if not zones and not scenarios:
         return ""
 
-    lines = ["────────────────────────", "🗺 <b>Zones & Scenarios</b>", ""]
+    current_price = ma.get("price", 0.0)
+    atr = ma.get("atr")
+    reversal_keys = {_zone_key(z) for z in (ma.get("reversal_zones") or [])}
+    vulnerable_keys = {_zone_key(z) for z in (ma.get("vulnerable_zones") or [])}
 
-    if zones:
-        lines.append("📍 <b>Key Zones</b>")
-        for z in zones[:6]:
-            conf = f" | confluence: {', '.join(z['confluences'])}" if z.get("confluences") else ""
-            retest = " | пробой+ретест" if z.get("retested") else ""
-            lines.append(
-                f"• {z['low']:.2f}-{z['high']:.2f} ({z['timeframe']}, {z['touches']} touch) "
-                f"— {z['strength']} ({z['reason']}){retest}{conf}"
-            )
+    lines = ["────────────────────────", "🗺 <b>Зоны и сценарии</b>", ""]
 
-    vulnerable = ma.get("vulnerable_zones") or []
-    if vulnerable:
-        lines += ["", "⚠️ <b>Vulnerable Zones</b>"]
-        for z in vulnerable:
-            lines.append(f"• {z['low']:.2f}-{z['high']:.2f} ({z['timeframe']}) — {z['reason']}")
+    # Only show zones within 5xATR(D1) of price (item 3) — a handful of
+    # nearby levels beats a wall of distant, practically-irrelevant ones.
+    max_list_dist = 5 * atr if atr else current_price * 0.05
+    nearby = [z for z in zones if abs(_zone_distance(z, current_price)) <= max_list_dist]
 
-    reversal = ma.get("reversal_zones") or []
-    if reversal:
-        lines += ["", "🔄 <b>Possible Trend-Reversal Zones</b>"]
-        for z in reversal:
-            lines.append(f"• {z['low']:.2f}-{z['high']:.2f} ({z['timeframe']}) — {z['reason']}")
+    # OB/FVG/liquidity that land inside/near a zone become inline tags on
+    # it; whatever doesn't match becomes its own line, pooled with the
+    # zones for sorting + the same 4/side cap and distance filter.
+    tag_map, extra_items = _match_ob_fvg_liquidity(nearby, ma, atr)
+    extra_items = [e for e in extra_items if abs(_zone_distance(e, current_price)) <= max_list_dist]
+
+    pool = [("zone", z) for z in nearby] + [("extra", e) for e in extra_items]
+
+    # Split above/below current price (item 10), nearest-edge first, max 4/side.
+    above = sorted(
+        (item for item in pool if item[1]["mid"] > current_price),
+        key=lambda item: abs(_zone_distance(item[1], current_price)),
+    )[:4]
+    below = sorted(
+        (item for item in pool if item[1]["mid"] < current_price),
+        key=lambda item: abs(_zone_distance(item[1], current_price)),
+    )[:4]
+
+    def _render(kind: str, item: dict) -> str:
+        if kind == "zone":
+            tags = list(tag_map.get(_zone_key(item)) or [])
+            # Inline "⚠️уязвимая" tag instead of a separate section (item 3).
+            if _zone_key(item) in vulnerable_keys:
+                tags.append("⚠️уязвимая")
+            return _format_zone_line(item, current_price, _zone_key(item) in reversal_keys, tags, atr)
+        return _format_extra_line(item, current_price, atr)
+
+    if above:
+        lines.append("📍 <b>Сопротивление выше</b>")
+        for kind, item in above:
+            lines.append(_render(kind, item))
+
+    if below:
+        lines += ["", "📍 <b>Поддержка ниже</b>"]
+        for kind, item in below:
+            lines.append(_render(kind, item))
 
     if scenarios:
-        lines += ["", "🎭 <b>Scenarios</b>"]
+        lines += ["", "🎭 <b>Сценарии</b>"]
         for s in scenarios:
-            inv = s["invalidation"]
-            inv_str = f"{inv:.2f}" if isinstance(inv, (int, float)) else str(inv)
-            lines.append(
-                f"• {s['name']} — {s['probability']}%\n"
-                f"   Триггер: {s['trigger']}\n"
-                f"   Цель 1: {s['target1']:.2f} | Цель 2: {s['target2']:.2f}\n"
-                f"   Отмена сценария: {inv_str}"
-            )
+            lines.append(_format_scenario_line(s))
         lines += ["", f"🧠 {ma.get('scenarios_ai_summary', '')}"]
 
     return "\n".join(lines)
@@ -1420,13 +2097,18 @@ def format_market_analysis(ma: dict) -> str:
     core = _format_core_report(ma)
     zones_block = _format_zones_scenarios_block(ma)
     if not zones_block:
-        return _truncate(core, _TG_MESSAGE_LIMIT)
+        return _truncate(core + "\n\n" + _DISCLAIMER, _TG_MESSAGE_LIMIT)
 
-    combined = core + "\n" + zones_block
+    zones_block_with_disclaimer = zones_block + "\n\n" + _DISCLAIMER
+    combined = core + "\n" + zones_block_with_disclaimer
     if len(combined) <= _TG_MESSAGE_LIMIT:
         return combined
 
-    return _truncate(core, _TG_MESSAGE_LIMIT) + _TG_SPLIT_MARKER + _truncate(zones_block, _TG_MESSAGE_LIMIT)
+    return (
+        _truncate(core, _TG_MESSAGE_LIMIT)
+        + _TG_SPLIT_MARKER
+        + _truncate(zones_block_with_disclaimer, _TG_MESSAGE_LIMIT)
+    )
 
 
 # ---------------------------------------------------------------------------

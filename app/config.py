@@ -42,6 +42,10 @@ class Settings:
         "PRAGMA synchronous=NORMAL",
         "PRAGMA temp_store=MEMORY",
         "PRAGMA foreign_keys=ON",
+        # Wait up to 5s for a lock instead of raising "database is locked"
+        # immediately — the bot and web processes both write the same
+        # SQLite file (trades, provider_usage, ...).
+        "PRAGMA busy_timeout=5000",
     ]
 
     # ---------------- OpenRouter ----------------

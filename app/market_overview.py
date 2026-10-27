@@ -27,6 +27,7 @@ from app.twelvedata_data import get_twelvedata_ohlc, is_twelvedata_available
 from app.assets import get_asset
 from app.calendar_engine import get_today_events
 from app.config import settings
+from app.single_flight import single_flight
 
 logger = logging.getLogger(__name__)
 
@@ -138,12 +139,28 @@ def _download_ohlc(
 
     cache_key = (asset, interval, source)
     ttl = _OHLC_CACHE_TTL_SECONDS.get(interval, _DEFAULT_OHLC_CACHE_TTL)
-    now = time.time()
     with _OHLC_CACHE_LOCK:
         cached = _ohlc_cache.get(cache_key)
-        if cached is not None and now - cached["ts"] < ttl:
+        if cached is not None and time.time() - cached["ts"] < ttl:
             return cached["df"].copy(), cached["source"]
 
+    # Single-flight on a cache miss: concurrent callers for the SAME
+    # (asset, interval, source) — e.g. two build_market_analysis() calls
+    # racing — must not each independently hit Twelve Data/yfinance. Only
+    # the first actually fetches; everyone else waits for that result and
+    # then takes their own .copy() below (never a shared mutable frame).
+    df_result, source_result = single_flight(
+        f"download_ohlc:{cache_key}", lambda: _fetch_ohlc(asset, cfg, period, interval, source, cache_key),
+    )
+    return df_result.copy(), source_result
+
+
+def _fetch_ohlc(
+    asset: str, cfg: dict, period: str, interval: str, source: str, cache_key: tuple,
+) -> tuple[pd.DataFrame, str]:
+    """The actual network fetch (Twelve Data then yfinance fallback),
+    run under single_flight by `_download_ohlc` — stores into the shared
+    OHLC cache on success."""
     df_result: pd.DataFrame | None = None
     source_result: str | None = None
 
@@ -182,8 +199,8 @@ def _download_ohlc(
         df_result, source_result = df, "yfinance"
 
     with _OHLC_CACHE_LOCK:
-        _ohlc_cache[cache_key] = {"df": df_result, "source": source_result, "ts": now}
-    return df_result.copy(), source_result
+        _ohlc_cache[cache_key] = {"df": df_result, "source": source_result, "ts": time.time()}
+    return df_result, source_result
 
 def _detect_trend(df: pd.DataFrame) -> str:
     """Heuristic trend detection using EMA50 vs close (🟢/🔴)."""
@@ -259,8 +276,19 @@ def _detect_bos_choch(
 ) -> tuple[str | None, int | None]:
     """
     Find the most recent candle (positional index within `data`, which must
-    have a plain RangeIndex) whose CLOSE broke the most recent swing high
-    (upside break) or swing low (downside break).
+    have a plain RangeIndex) whose CLOSE broke ANY prior swing high (upside
+    break) or swing low (downside break) — scanning every swing, not just
+    the single latest one.
+
+    Checking only the latest swing is fragile: once a newer, still-unbroken
+    swing gets confirmed near the tail of the data (which happens on every
+    new candle, as price naturally wiggles), it replaces the reference
+    level the old code searched from — silently discarding a real, recent
+    break and making recency jump straight to "no event found" even though
+    nothing about the market actually changed. Scanning all swings and
+    keeping the break with the LARGEST index means a newly confirmed,
+    not-yet-broken swing simply contributes no candidate; it can't erase an
+    already-found historical break.
 
     An upside break is a BOS (continuation) when `bias == "bullish"`, a
     CHoCH (reversal) when `bias == "bearish"`, and a (directionless) BOS
@@ -281,23 +309,19 @@ def _detect_bos_choch(
 
     candidates: list[tuple[int, str]] = []
 
-    if len(swing_highs) >= 1:
-        last_pos = int(swing_highs.index[-1])
-        last_price = float(swing_highs["High"].iloc[-1])
-        idx = _first_close_break(last_price, last_pos, "above")
+    aligns_up = bias == "bullish"
+    event_up = "BOS" if (aligns_up or bias == "range") else "CHoCH"
+    for pos, level in zip(swing_highs.index, swing_highs["High"].values):
+        idx = _first_close_break(float(level), int(pos), "above")
         if idx is not None:
-            aligns = bias == "bullish"
-            event = "BOS" if (aligns or bias == "range") else "CHoCH"
-            candidates.append((idx, event))
+            candidates.append((idx, event_up))
 
-    if len(swing_lows) >= 1:
-        last_pos = int(swing_lows.index[-1])
-        last_price = float(swing_lows["Low"].iloc[-1])
-        idx = _first_close_break(last_price, last_pos, "below")
+    aligns_down = bias == "bearish"
+    event_down = "BOS" if (aligns_down or bias == "range") else "CHoCH"
+    for pos, level in zip(swing_lows.index, swing_lows["Low"].values):
+        idx = _first_close_break(float(level), int(pos), "below")
         if idx is not None:
-            aligns = bias == "bearish"
-            event = "BOS" if (aligns or bias == "range") else "CHoCH"
-            candidates.append((idx, event))
+            candidates.append((idx, event_down))
 
     if not candidates:
         return None, None
@@ -626,26 +650,28 @@ def build_market_overview() -> dict:
     cfg = get_asset(asset)
 
     # --- fetch TFs ---
+    # Forced to yfinance: Twelve Data's quota is reserved for Market
+    # Analysis (app/market_analysis.py) only.
     try:
-        daily, _ = _download_ohlc(asset, period="6mo", interval="1d")
+        daily, _ = _download_ohlc(asset, period="6mo", interval="1d", source="yfinance")
     except Exception as exc:
         logger.warning("daily tf fetch failed: %s", exc)
         daily = pd.DataFrame()
 
     try:
-        h4, _ = _download_ohlc(asset, period="60d", interval="4h")
+        h4, _ = _download_ohlc(asset, period="60d", interval="4h", source="yfinance")
     except Exception as exc:
         logger.warning("4h tf fetch failed: %s", exc)
         h4 = pd.DataFrame()
 
     try:
-        h1, _ = _download_ohlc(asset, period="60d", interval="1h")
+        h1, _ = _download_ohlc(asset, period="60d", interval="1h", source="yfinance")
     except Exception as exc:
         logger.warning("1h tf fetch failed: %s", exc)
         h1 = pd.DataFrame()
 
     try:
-        m15, _ = _download_ohlc(asset, period="60d", interval="15m")
+        m15, _ = _download_ohlc(asset, period="60d", interval="15m", source="yfinance")
     except Exception as exc:
         logger.warning("15m tf fetch failed: %s", exc)
         m15 = pd.DataFrame()
@@ -668,7 +694,7 @@ def build_market_overview() -> dict:
     structure = _detect_structure(h1 if not h1.empty else h4)
 
     # --- swing levels: prefer 1H if available, fallback to 4H ---
-    swing_df = _find_swing_points(h1 if not h1.empty else h4, lookback=100)
+    swing_df = _find_swing_points(h1 if not h1.empty else h4)
     resistances = _levels_near_price(swing_df, current_price, n=2, direction="resistance")
     supports = _levels_near_price(swing_df, current_price, n=2, direction="support")
 
@@ -807,7 +833,8 @@ def generate_overview_chart(asset: str, force_refresh: bool = False) -> bytes:
         ):
             return cached["image_bytes"]
 
-    m5, _ = _download_ohlc(asset, period="5d", interval="5m")
+    # Forced to yfinance: Twelve Data's quota is reserved for Market Analysis.
+    m5, _ = _download_ohlc(asset, period="5d", interval="5m", source="yfinance")
     if m5 is None or m5.empty:
         raise RuntimeError(f"Could not fetch 5M chart data for {asset}")
 

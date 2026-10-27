@@ -85,7 +85,7 @@ async def show_market_analysis_handler(
     """Build and send the deep-dive Market Analysis for XAUUSD."""
     from app.assets import normalize_ticker
     if normalize_ticker(asset) != "XAUUSD":
-        await update.message.reply_text("Глубокий Market Analysis поддерживает только XAUUSD (золото).")
+        await update.message.reply_text("Глубокий анализ рынка поддерживает только XAUUSD (золото).")
         return
     status_msg = await update.message.reply_text("⏳ Провожу глубокий анализ рынка...")
 
@@ -105,7 +105,7 @@ async def show_market_analysis_handler(
 
         chart_4h, chart_d1 = await run_blocking(generate_market_analysis_chart, analysis)
         caption = (
-            f"📈 <b>Market Analysis — {analysis['emoji']} {analysis['name']} ({analysis['asset']})</b>\n"
+            f"📈 <b>Анализ рынка — {analysis['emoji']} {analysis['name']} ({analysis['asset']})</b>\n"
             f"Price: <b>{analysis['price']:.2f}</b>\n"
             f"{analysis['verdict_label']}"
         )
@@ -131,10 +131,10 @@ async def show_market_analysis_handler(
     except Exception as e:
         logger.exception("show_market_analysis_handler failed")
         try:
-            await status_msg.edit_text("⚠️ Не удалось получить Market Analysis, попробуйте позже.")
+            await status_msg.edit_text("⚠️ Не удалось получить анализ рынка, попробуйте позже.")
         except Exception:
             await _safe_delete_message(status_msg)
-            await update.message.reply_text(f"⚠️ Не удалось получить Market Analysis: {e}")
+            await update.message.reply_text(f"⚠️ Не удалось получить анализ рынка: {e}")
 
 
 async def handle_market_history_query(

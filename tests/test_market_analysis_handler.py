@@ -65,7 +65,7 @@ async def test_show_market_analysis_handler_sends_photo_album():
 
     caption = media[0].caption
     assert "📈" in caption
-    assert "Market Analysis" in caption
+    assert "Анализ рынка" in caption
     assert "🟢" in caption
     assert "Gold" in caption
     assert "XAUUSD" in caption

@@ -320,7 +320,7 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
             _calendar_cache_ts = now
         if data:
             sample = [it for it in data if it.get("country") == "GBP" and "GDP" in it.get("title", "")]
-            logger.warning("DEBUG RAW FEED SAMPLE (%d items): %r", len(data), sample[:3] if sample else data[:1])
+            logger.debug("Calendar raw feed sample (%d items): %r", len(data), sample[:3] if sample else data[:1])
         return data
 
 

@@ -73,3 +73,39 @@ def test_range_with_insufficient_history_returns_range_not_crash():
     assert comp["label"] == "Range"
     assert comp["event"] is None
     assert comp["event_index"] is None
+
+
+def test_appending_one_candle_without_new_break_advances_recency_by_one():
+    """Regression: checking only the SINGLE latest swing for a break meant
+    that once a newer, still-unbroken swing got confirmed near the tail
+    (which happens on virtually every new candle as price wiggles), the
+    old BOS reference was silently discarded and recency jumped straight
+    to "no event found" even though nothing about the market had actually
+    changed. Appending one candle that doesn't cause any new BOS/CHoCH
+    must advance `event_index`'s implied recency by exactly 1 each time."""
+    base = [
+        100, 101, 102, 103, 104,
+        103, 102, 101, 100, 99,
+        100, 101, 102, 103, 104, 105, 106, 107, 108,
+        107, 106, 105, 104, 103,
+        104, 105, 106, 107, 108, 109, 110, 111, 112, 120,
+    ]
+    tail = [119.8, 119.6, 119.9, 119.7, 119.5, 119.8, 119.6, 119.9, 119.7]
+
+    base_comp = _structure_components(_df(base))
+    assert base_comp["bias"] == "bullish"
+    assert base_comp["event"] == "BOS"
+    base_event_index = base_comp["event_index"]
+    assert base_event_index is not None
+
+    for i in range(1, len(tail) + 1):
+        data = base + tail[:i]
+        comp = _structure_components(_df(data))
+        # No new break occurred anywhere in `tail` (it just wiggles inside
+        # the established range) -> the event_index must stay anchored to
+        # the original BOS, so recency = (n-1) - event_index grows by
+        # exactly `i` relative to the base case, never resetting.
+        assert comp["event_index"] == base_event_index
+        n = len(data)
+        recency = (n - 1) - comp["event_index"]
+        assert recency == (len(base) - 1 - base_event_index) + i

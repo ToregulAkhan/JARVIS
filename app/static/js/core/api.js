@@ -66,9 +66,18 @@ menuRun (спиннер -> запрос -> рендер/ошибка).
 
   // Общий прогон запроса: спиннер → запрос → рендер/ошибка в контейнер экрана.
 
+  // In-flight guard по containerKey: повторный вызов для того же экрана,
+  // пока первый ещё не завершился (двойной клик, навигация + popstate,
+  // и т.п.), просто игнорируется — не плодит второй параллельный запрос
+  // к серверу (который для Market Analysis означает повторный поход в
+  // Twelve Data на 5 таймфреймов).
+  var _menuRunInFlight = {};
+
   function menuRun(containerKey, request, render) {
     var el = resultContainers[containerKey];
     if (!el) return;
+    if (_menuRunInFlight[containerKey]) return;
+    _menuRunInFlight[containerKey] = true;
     clearResultEl(el);
     setMenuLoading(true);
     request().then(function (res) {
@@ -82,6 +91,8 @@ menuRun (спиннер -> запрос -> рендер/ошибка).
     }).catch(function () {
       setMenuLoading(false);
       setMenuError("Не удалось связаться с сервером.");
+    }).finally(function () {
+      _menuRunInFlight[containerKey] = false;
     });
   }
 

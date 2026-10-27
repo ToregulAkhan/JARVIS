@@ -263,6 +263,9 @@ JARVIS (открыть/свернуть), делегирование клико�
 
   function navigateToRoot(id) {
     if (!SCREENS[id]) return;
+    // Повторный клик по уже открытому пункту sidebar не должен заново
+    // грузить данные экрана (зеркалит ту же защиту, что у navigate()).
+    if (NAV_STACK.length === 1 && NAV_STACK[0] === id) return;
     NAV_STACK = [id];
     showScreen(id);
     loadScreenData(id);

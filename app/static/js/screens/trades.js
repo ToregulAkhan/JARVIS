@@ -501,9 +501,14 @@ Statistics, удаление сделки, форматирование дат.
           setMenuError("Выберите файл PNG или JPG.");
         }
       });
+      // Не чаще TTL кэша отчёта на сервере (ASSET_REPORT_CACHE_TTL_SECONDS,
+      // по умолчанию 300с) — опрос чаще просто бьёт по тому же кэшу без
+      // новых данных, но каждый лишний запрос всё равно идёт в сеть.
+      var QUOTE_REFRESH_MS = 300000;
       var quoteBusy = false, quoteUpdated = 0;
       function refreshQuote() {
-        if (!screen.classList.contains("active") || document.hidden || quoteBusy || Date.now() - quoteUpdated < 60000) return;
+        if (!screen.classList.contains("active") || document.visibilityState !== "visible" ||
+            quoteBusy || Date.now() - quoteUpdated < QUOTE_REFRESH_MS) return;
         quoteBusy = true;
         var status = document.getElementById("new-trade-price-status");
         menuRequest("/api/asset/" + MENU_ASSET + "/report").then(function (res) {
@@ -528,7 +533,8 @@ Statistics, удаление сделки, форматирование дат.
         }).finally(function () { quoteBusy = false; quoteUpdated = Date.now(); });
       }
       new MutationObserver(refreshQuote).observe(screen, { attributes: true, attributeFilter: ["class"] });
-      setInterval(refreshQuote, 60000);
+      document.addEventListener("visibilitychange", refreshQuote);
+      setInterval(refreshQuote, QUOTE_REFRESH_MS);
       refreshQuote();
     } catch (error) {
       console.error("New trade supplementary UI failed to initialize", error);

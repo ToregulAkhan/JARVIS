@@ -59,10 +59,14 @@ def _download_close(asset: str, period: str = "30d", interval: str = "4h") -> pd
     if not cfg:
         raise ValueError(f"Unknown asset: {asset}")
 
-    # Shared downloader: Twelve Data first, yfinance fallback with the
-    # 1h->4h resample — yfinance itself does NOT support interval="4h",
-    # which this function used to pass straight through.
-    df, _source = _download_ohlc(asset, period=period, interval=interval)
+    # Shared downloader, forced to yfinance only — Twelve Data's free-tier
+    # quota (800/day) is reserved for Market Analysis (app/market_analysis.py),
+    # which is the only feature worth spending it on. This path backs the
+    # RSI chart, technical summary, and the asset-report endpoint that
+    # trades.js polls every 60s — all fine on yfinance's unlimited feed.
+    # yfinance itself does NOT support interval="4h" either; _download_ohlc
+    # builds it by resampling 1h bars.
+    df, _source = _download_ohlc(asset, period=period, interval=interval, source="yfinance")
 
     if df.empty:
         raise RuntimeError(

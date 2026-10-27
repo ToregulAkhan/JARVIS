@@ -13,7 +13,8 @@ def test_verdict_conditions_favorable():
         momentum_label="Bullish Momentum",
     )
     assert verdict_label == "✅ Conditions Favorable"
-    assert "3/4 timeframes" in reason
+    assert "3/4" in reason
+    assert "бычьим смещением" in reason
 
 
 def test_verdict_favorable_bias_wait_for_confirmation():
@@ -29,7 +30,7 @@ def test_verdict_favorable_bias_wait_for_confirmation():
         momentum_label="Strong Bearish Momentum",
     )
     assert verdict_label == "⚠️ Favorable Bias, Wait for Confirmation"
-    assert "wait for pullback" in reason.lower() or "wait for confirmation" in reason.lower()
+    assert "дождитесь" in reason.lower()
 
 
 def test_verdict_bearish_wait_premium():
@@ -58,7 +59,7 @@ def test_verdict_divergence_wait():
         momentum_label="Neutral",
     )
     assert verdict_label == "⏳ Better to Wait"
-    assert "divergence" in reason.lower()
+    assert "дивергенция" in reason.lower()
 
 
 def test_verdict_no_confluence_wait():
@@ -86,4 +87,19 @@ def test_verdict_low_alignment_wait():
         momentum_label="Bullish Momentum",
     )
     assert verdict_label == "⏳ Better to Wait"
-    assert "not sufficiently aligned" in reason.lower()
+    assert "недостаточно согласованы" in reason.lower()
+
+
+def test_verdict_neutral_bias_reason_in_russian():
+    """A neutral (tied) overall_bias must still render a Russian reason
+    without crashing on bias-label lookup."""
+    verdict_label, reason = _build_verdict(
+        agree_count=2,
+        overall_bias="neutral",
+        confluence_text=None,
+        divergence_text=None,
+        premium_discount="Equilibrium",
+        momentum_label="Neutral",
+    )
+    assert verdict_label == "⏳ Better to Wait"
+    assert reason  # non-empty, no crash

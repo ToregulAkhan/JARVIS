@@ -1,22 +1,36 @@
 """
 Synthetic, network-free tests for Zones & Scenarios
-(app/market_analysis.py): zone clustering/strength, deterministic
-scenario targets, probability normalization (sum == 100), and the
-price-number validator used before trusting the scenarios AI narration.
+(app/market_analysis.py): zone clustering/strength/touch-dedup, the
+"flip" (retest) detector, timeframe-weighted scenario probabilities,
+deterministic scenario-target chaining (items 1-3), neutral-bias
+alignment (item 4), and the vulnerable-zone distance filter (item 7).
 """
 from __future__ import annotations
 
+import pandas as pd
+
 from app.market_analysis import (
+    _alignment_score,
     _build_scenarios,
+    _chain_targets,
     _classify_zone_strength,
     _cluster_zones,
+    _collect_zone_points,
+    _fmt_target,
+    _format_zone_line,
+    _format_zones_scenarios_block,
+    _merge_overlapping_zones,
     _scenario_probabilities,
+    _tag_vulnerable_and_reversal,
     _validate_scenario_numbers,
+    _weighted_alignment,
+    _zone_distance,
+    _zone_retested,
 )
 
 
 # ---------------------------------------------------------------------------
-# Zone clustering
+# Zone clustering (item 7: minimum width)
 # ---------------------------------------------------------------------------
 
 
@@ -42,6 +56,23 @@ def test_cluster_zones_keeps_far_apart_swings_separate():
     assert len(zones) == 2
 
 
+def test_cluster_zones_single_touch_never_collapses_to_zero_width():
+    """A single-point cluster has hi - lo == 0 before padding; it must be
+    padded to >= 0.3xATR, never left zero-width (item 7)."""
+    points = [{"price": 2400.0, "type": "high", "tf": "4H", "time": 1}]
+    zones = _cluster_zones(points, current_price=2420.0, atr=2.0, tolerance_pct=0.003)
+    assert len(zones) == 1
+    z = zones[0]
+    width = z["high"] - z["low"]
+    assert width >= 0.3 * 2.0 - 1e-9
+    assert width > 0
+
+
+# ---------------------------------------------------------------------------
+# Zone strength (item 6: not everything is "strong")
+# ---------------------------------------------------------------------------
+
+
 def test_zone_strength_more_touches_and_htf_scores_higher():
     weak = {"touches": 1, "timeframe": "4H"}
     strong = {"touches": 3, "timeframe": "Weekly", "retested": True}
@@ -52,35 +83,192 @@ def test_zone_strength_more_touches_and_htf_scores_higher():
     assert "недельный" in reason
 
 
+def test_zone_strength_requires_combination_not_single_factor():
+    """A single strong-ish factor alone (e.g. just 3 touches on a 4H zone,
+    no flip, no confluence) must NOT reach "сильная" (item 6) — the old
+    looser scoring let any one factor push a zone to "strong"."""
+    zone = {"touches": 3, "timeframe": "4H", "retested": False}
+    strength, _ = _classify_zone_strength(zone, confluences=[])
+    assert strength != "сильная"
+
+
 # ---------------------------------------------------------------------------
-# Scenario probabilities
+# Touch collection: retracement filter + same-touch dedup (item 6)
 # ---------------------------------------------------------------------------
+
+
+def _flat_df(values: list[float]) -> pd.DataFrame:
+    return pd.DataFrame({"Open": values, "High": values, "Low": values, "Close": values})
+
+
+def test_collect_zone_points_filters_touch_without_real_retracement():
+    """A fractal swing high that isn't followed by a real pull-away
+    (>= 0.5xATR) is noise, not a touch — it must be dropped (item 6)."""
+    values = [50, 60, 70, 100, 99.6, 99.7, 99.8, 99.9, 100.1, 100.2,
+              100.3, 100.4, 100.5, 100.6, 100.7, 100.8, 100.9, 101.0, 101.1, 101.2]
+    df = _flat_df(values)
+    points = _collect_zone_points({"Daily": df}, atr=2.0)  # min_retracement = 1.0
+    assert not any(p["type"] == "high" and p["price"] == 100 for p in points)
+
+
+def test_collect_zone_points_dedups_adjacent_same_visit_swings():
+    """Two fractal detections within _SAME_TOUCH_CANDLE_GAP candles of each
+    other are the SAME visit to the zone, not two separate touches."""
+    values = [50, 60, 70, 100, 70, 60, 50, 40, 100, 70, 60, 50, 40, 30]
+    df = _flat_df(values)
+    points = _collect_zone_points({"Daily": df}, atr=None)
+    highs = [p for p in points if p["type"] == "high"]
+    assert len(highs) == 1
+
+
+def test_collect_zone_points_keeps_touches_far_apart_as_separate():
+    values = [50, 60, 70, 100, 70, 60, 50, 40, 30, 20, 10, 20, 100, 70, 60, 50]
+    df = _flat_df(values)
+    points = _collect_zone_points({"Daily": df}, atr=None)
+    highs = [p for p in points if p["type"] == "high"]
+    assert len(highs) == 2
+
+
+# ---------------------------------------------------------------------------
+# Zone "flip" (retest) detection (item 6)
+# ---------------------------------------------------------------------------
+
+
+def test_zone_retested_detects_genuine_flip():
+    zone = {"low": 100.0, "high": 105.0}
+    df = pd.DataFrame({"Close": [200.0, 108.0, 103.0, 100.5]})
+    assert _zone_retested(zone, df) is True
+
+
+def test_zone_retested_false_when_price_never_closes_inside_zone():
+    """Price jumps clean over the zone without ever closing inside it —
+    not a genuine retest, just a gap-through."""
+    zone = {"low": 100.0, "high": 105.0}
+    df = pd.DataFrame({"Close": [200.0, 110.0, 95.0]})
+    assert _zone_retested(zone, df) is False
+
+
+def test_zone_retested_false_for_immediate_continuation_through_zone():
+    """Price closes back inside the zone but the very next close blows
+    straight through again in the same direction — a mere pass-through,
+    not a reaction, must NOT count (item 6)."""
+    zone = {"low": 100.0, "high": 105.0}
+    df = pd.DataFrame({"Close": [200.0, 108.0, 103.0, 108.0]})
+    assert _zone_retested(zone, df) is False
+
+
+# ---------------------------------------------------------------------------
+# Vulnerable zones: distance filter (item 7)
+# ---------------------------------------------------------------------------
+
+
+def test_vulnerable_zones_excludes_distant_weak_levels():
+    current_price = 2410.0
+    atr = 2.0  # max_dist = 6.0
+    near_weak = {"mid": 2412.0, "strength": "слабая", "touches": 1, "timeframe": "4H", "type": "resistance"}
+    far_weak = {"mid": 2500.0, "strength": "слабая", "touches": 1, "timeframe": "4H", "type": "resistance"}
+    vulnerable, _ = _tag_vulnerable_and_reversal(
+        [near_weak, far_weak], overall_bias="bullish", current_price=current_price, atr=atr,
+    )
+    assert near_weak in vulnerable
+    assert far_weak not in vulnerable
+
+
+# ---------------------------------------------------------------------------
+# Alignment score: a tie must resolve to neutral (item 4)
+# ---------------------------------------------------------------------------
+
+
+def test_alignment_score_tie_resolves_to_neutral():
+    structures = {
+        "Weekly": "Bullish Trend",
+        "Daily": "Bearish Trend",
+        "4H": "Bullish Trend",
+        "1H": "Bearish Trend",
+    }
+    agree_count, total, overall_bias, desc = _alignment_score(structures)
+    assert overall_bias == "neutral"
+    assert desc == "смешанно"
+    assert total == 4
+
+
+def test_alignment_score_no_tie_still_picks_majority():
+    structures = {
+        "Weekly": "Bullish Trend",
+        "Daily": "Bullish Trend",
+        "4H": "Bullish Trend",
+        "1H": "Bearish Trend",
+    }
+    agree_count, total, overall_bias, desc = _alignment_score(structures)
+    assert overall_bias == "bullish"
+    assert agree_count == 3
+
+
+# ---------------------------------------------------------------------------
+# Scenario probabilities: timeframe-weighted, not a flat head-count (item 5)
+# ---------------------------------------------------------------------------
+
+
+def test_weighted_alignment_favors_heavy_timeframes_over_raw_count():
+    """Two bullish-leaning HTFs (Weekly/Daily) vs two bearish-leaning LTFs
+    (1H/15M) is a 2-2 tie by raw head-count, but the weighted fraction must
+    clearly favor bullish since Weekly+Daily >> 1H+15M in weight."""
+    structures = {
+        "Weekly": "Bullish Trend",
+        "Daily": "Bullish Trend",
+        "1H": "Bearish Trend",
+        "15M": "Bearish Trend",
+    }
+    frac_bullish = _weighted_alignment(structures, "bullish")
+    frac_bearish = _weighted_alignment(structures, "bearish")
+    assert frac_bullish > 0.7
+    assert frac_bullish > frac_bearish
+
+
+def test_scenario_probabilities_reflect_timeframe_weighting():
+    structures = {
+        "Weekly": "Bullish Trend",
+        "Daily": "Bullish Trend",
+        "1H": "Bearish Trend",
+        "15M": "Bearish Trend",
+    }
+    scenarios = [
+        {"bias": "bullish", "zone_strength": "средняя"},
+        {"bias": "bearish", "zone_strength": "средняя"},
+    ]
+    probs = _scenario_probabilities(scenarios, "bullish", structures)
+    assert sum(probs) == 100
+    assert probs[0] > probs[1]  # bullish scenario favored despite 2-2 raw TF count
 
 
 def test_scenario_probabilities_sum_to_exactly_100():
+    structures = {"Weekly": "Bullish Trend", "Daily": "Bullish Trend", "4H": "Bullish Trend",
+                  "1H": "Range", "15M": "Range"}
     scenarios = [
         {"bias": "bullish", "zone_strength": "сильная"},
         {"bias": "bearish", "zone_strength": "слабая"},
         {"bias": "range", "zone_strength": "средняя"},
     ]
-    probs = _scenario_probabilities(scenarios, overall_bias="bullish", agree_count=4, total_tf=5)
+    probs = _scenario_probabilities(scenarios, "bullish", structures)
     assert sum(probs) == 100
     assert all(p > 0 for p in probs)
 
 
 def test_scenario_probabilities_sum_to_100_with_four_scenarios():
+    structures = {"Weekly": "Bearish Trend", "Daily": "Bearish Trend", "4H": "Bullish Trend",
+                  "1H": "Range", "15M": "Range"}
     scenarios = [
         {"bias": "bullish", "zone_strength": "сильная"},
         {"bias": "bearish", "zone_strength": "средняя"},
         {"bias": "range", "zone_strength": "средняя"},
         {"bias": "reversal", "zone_strength": "сильная"},
     ]
-    probs = _scenario_probabilities(scenarios, overall_bias="bearish", agree_count=3, total_tf=5)
+    probs = _scenario_probabilities(scenarios, "bearish", structures)
     assert sum(probs) == 100
 
 
 # ---------------------------------------------------------------------------
-# Scenario target/invalidation tracing to zones (no invented numbers)
+# Scenario target/invalidation tracing to zones (items 1, 2, 3)
 # ---------------------------------------------------------------------------
 
 
@@ -92,37 +280,219 @@ def _zone(low, high, tf, zone_type, touches=2, strength="средняя"):
     }
 
 
-def test_build_scenarios_targets_trace_to_known_zones():
-    zones = [
-        _zone(2430, 2435, "Daily", "resistance"),
-        _zone(2440, 2445, "Weekly", "resistance", strength="сильная"),
-        _zone(2390, 2395, "Daily", "support"),
-        _zone(2380, 2385, "Weekly", "support", strength="сильная"),
-    ]
-    current_price = 2410.0
+_BASE_ZONES = [
+    _zone(2430, 2435, "Daily", "resistance"),
+    _zone(2440, 2445, "Weekly", "resistance", strength="сильная"),
+    _zone(2390, 2395, "Daily", "support"),
+    _zone(2380, 2385, "Weekly", "support", strength="сильная"),
+]
+_BASE_STRUCTURES = {"Weekly": "Bullish Trend", "Daily": "Bullish Trend",
+                    "4H": "Bullish Trend", "1H": "Range", "15M": "Range"}
+_CURRENT_PRICE = 2410.0
+
+
+def test_build_scenarios_targets_chain_to_next_zone_beyond_trigger():
+    """item 1: targets must never equal the trigger/zone-breakout edge —
+    bullish target1 is the LOW of the NEXT zone above the trigger zone,
+    not the trigger zone's own high."""
     scenarios = _build_scenarios(
-        zones, reversal_zones=[], overall_bias="bullish",
-        agree_count=4, total_tf=5, current_price=current_price,
+        _BASE_ZONES, [], "bullish", _BASE_STRUCTURES, 4, 5, _CURRENT_PRICE, atr=None,
     )
     assert 2 <= len(scenarios) <= 4
     assert sum(s["probability"] for s in scenarios) == 100
 
     bull = next(s for s in scenarios if s["bias"] == "bullish")
-    assert bull["target1"] == 2435
-    assert bull["target2"] == 2445
+    assert bull["target1"] != 2435  # not the trigger zone's own edge
+    assert bull["target1"] == 2440  # low of the NEXT zone above (2440-2445)
+    assert bull["target2"] > bull["target1"]
 
     bear = next(s for s in scenarios if s["bias"] == "bearish")
-    assert bear["target1"] == 2390  # nearest support zone BELOW price (2390-2395)'s low
-    assert bear["target2"] == 2380  # next support zone beyond it (2380-2385)'s low
+    assert bear["target1"] != 2390  # not the trigger zone's own edge
+    assert bear["target1"] == 2385  # high of the NEXT zone below (2380-2385)
+    assert bear["target2"] < bear["target1"]
+
+
+def test_build_scenarios_targets_strictly_beyond_trigger_direction():
+    scenarios = _build_scenarios(
+        _BASE_ZONES, [], "bullish", _BASE_STRUCTURES, 4, 5, _CURRENT_PRICE, atr=5.0,
+    )
+    bull = next(s for s in scenarios if s["bias"] == "bullish")
+    assert bull["target1"] > 2435 and bull["target2"] > bull["target1"]
+
+    bear = next(s for s in scenarios if s["bias"] == "bearish")
+    assert bear["target1"] < 2390 and bear["target2"] < bear["target1"]
+
+
+def test_range_scenario_has_no_price_targets_only_boundaries():
+    """item 2: range scenario carries no target1/target2 — only range
+    boundaries; current price must never appear as a 'target'."""
+    scenarios = _build_scenarios(
+        _BASE_ZONES, [], "bullish", _BASE_STRUCTURES, 4, 5, _CURRENT_PRICE, atr=None,
+    )
+    rng = next(s for s in scenarios if s["bias"] == "range")
+    assert rng["target1"] is None
+    assert rng["target2"] is None
+    assert rng["range_low"] == 2390  # nearest support zone's low
+    assert rng["range_high"] == 2435  # nearest resistance zone's high
+    for s in scenarios:
+        assert s.get("target1") != _CURRENT_PRICE
+        assert s.get("target2") != _CURRENT_PRICE
+
+
+def test_reversal_scenario_omitted_when_unreachable_from_price():
+    """item 3: overall_bias bullish -> reversal direction is bearish ->
+    the reversal zone must sit ABOVE current price to be reachable; a
+    zone below price is the wrong side and must be skipped entirely."""
+    unreachable_zone = _zone(2390, 2395, "Weekly", "support", strength="сильная")
+    scenarios = _build_scenarios(
+        _BASE_ZONES, [unreachable_zone], "bullish", _BASE_STRUCTURES, 4, 5, _CURRENT_PRICE, atr=None,
+    )
+    assert not any(s["bias"] == "reversal" for s in scenarios)
+
+
+def test_reversal_scenario_omitted_when_duplicate_of_existing_scenario(monkeypatch):
+    """item 3: if the reversal's chained targets coincide exactly with an
+    already-built bull/bear scenario's targets, it isn't a genuinely
+    different scenario and must be dropped. Target-chaining itself is
+    stubbed to force the collision deterministically."""
+    import app.market_analysis as ma
+
+    monkeypatch.setattr(ma, "_chain_targets", lambda *a, **k: [2435.0, 2445.0])
+    distinct_zone = _BASE_ZONES[1]
+    scenarios = ma._build_scenarios(
+        _BASE_ZONES, [distinct_zone], "bullish", _BASE_STRUCTURES, 4, 5, _CURRENT_PRICE, atr=None,
+    )
+    assert not any(s["bias"] == "reversal" for s in scenarios)
+
+
+def test_reversal_scenario_included_when_reachable_and_distinct():
+    """item 3: a reachable, genuinely different HTF zone produces a valid
+    reversal scenario, directionally framed as a rejection-after-test."""
+    distinct_zone = _BASE_ZONES[1]  # 2440-2445, beyond the bullish trigger zone
+    scenarios = _build_scenarios(
+        _BASE_ZONES, [distinct_zone], "bullish", _BASE_STRUCTURES, 4, 5, _CURRENT_PRICE, atr=None,
+    )
+    reversal = next((s for s in scenarios if s["bias"] == "reversal"), None)
+    assert reversal is not None
+    assert "отказ" in reversal["trigger"]
+    assert reversal["target1"] < 2440  # bearish-direction reversal targets go DOWN
 
 
 def test_build_scenarios_never_empty_even_with_no_zones():
     scenarios = _build_scenarios(
-        [], reversal_zones=[], overall_bias="range",
-        agree_count=2, total_tf=5, current_price=2400.0,
+        [], [], "range", _BASE_STRUCTURES, 2, 5, 2400.0, atr=None,
     )
     assert len(scenarios) >= 1
     assert sum(s["probability"] for s in scenarios) == 100
+
+
+# ---------------------------------------------------------------------------
+# Target distance cap at 3xATR(D1) (follow-up item 1): a "target" further
+# than that from the trigger is not realistic — fall back to the far edge
+# of the reference zone, or None, rather than guessing a distant number.
+# ---------------------------------------------------------------------------
+
+
+def test_chain_targets_rejects_next_zone_beyond_3x_atr_cap():
+    zones = [_zone(2430, 2435, "Daily", "resistance"), _zone(2440, 2445, "Weekly", "resistance")]
+    start = zones[0]
+    # max_dist = 3 * 1.0 = 3.0; the next zone's near edge (2440) is 5 away
+    # from the trigger edge (2435) -> capped out, and falling back to the
+    # start zone's own far edge would just equal the trigger itself -> None.
+    targets = _chain_targets(zones, start, "above", current_price=2410.0, atr=1.0, count=2)
+    assert targets == [None, None]
+
+
+def test_chain_targets_falls_back_to_far_edge_of_target1_zone():
+    """When target1 lands on a real zone but nothing exists beyond it
+    (still within the cap), target2 becomes that zone's FAR edge — not an
+    extrapolated guess, and not equal to target1."""
+    zones = [_zone(2430, 2435, "Daily", "resistance"), _zone(2440, 2445, "Weekly", "resistance")]
+    start = zones[0]
+    targets = _chain_targets(zones, start, "above", current_price=2410.0, atr=None, count=2)
+    assert targets[0] == 2440  # next zone's near edge
+    assert targets[1] == 2445  # that same zone's far edge (no zone beyond it)
+
+
+def test_chain_targets_none_when_only_the_trigger_zone_exists():
+    """No other zone at all beyond the trigger -> target1 can't legitimately
+    be anything (falling back to the trigger zone's own far edge would just
+    reproduce the trigger edge) -> None, not an invented number."""
+    zones = [_zone(2430, 2435, "Daily", "resistance")]
+    targets = _chain_targets(zones, zones[0], "above", current_price=2410.0, atr=None, count=2)
+    assert targets == [None, None]
+
+
+def test_bearish_target2_capped_realistic_not_14_percent_away():
+    """Regression for the live report showing target2 at -12.4% — with a
+    tight cap and no qualifying zone within it, target2 must be None
+    (rendered as "следующая цель не определена"), never a distant guess."""
+    zones = [
+        _zone(2430, 2435, "Daily", "resistance"),
+        _zone(2390, 2395, "Daily", "support"),
+        _zone(1800, 1805, "Weekly", "support", strength="сильная"),  # far away
+    ]
+    scenarios = _build_scenarios(
+        zones, [], "bullish", _BASE_STRUCTURES, 4, 5, 2410.0, atr=2.0,  # max_dist = 6.0
+    )
+    bear = next(s for s in scenarios if s["bias"] == "bearish")
+    assert bear["target1"] is None or abs(bear["target1"] - 2390) <= 6.0
+    assert bear["target2"] is None
+    assert "следующая цель не определена" in _fmt_target(bear["target2"]) or bear["target2"] is None
+
+
+def test_fmt_target_renders_none_as_russian_placeholder():
+    assert _fmt_target(None) == "следующая цель не определена"
+    assert _fmt_target(2435.5) == "2435.50"
+
+
+# ---------------------------------------------------------------------------
+# Zone distance measured from the NEAR edge, not the midpoint (item 2)
+# ---------------------------------------------------------------------------
+
+
+def test_zone_distance_uses_near_edge_for_resistance_above_price():
+    zone = _zone(4098.87, 4120.89, "Daily", "resistance")
+    assert round(_zone_distance(zone, 4005.80), 2) == round(4098.87 - 4005.80, 2)
+
+
+def test_zone_distance_uses_near_edge_for_support_below_price():
+    zone = _zone(3975.83, 3995.78, "Daily", "support")
+    assert round(_zone_distance(zone, 4005.80), 2) == round(3995.78 - 4005.80, 2)
+
+
+def test_format_zone_line_shows_near_edge_distance_not_midpoint():
+    zone = {
+        "low": 4098.87, "high": 4120.89, "mid": (4098.87 + 4120.89) / 2,
+        "timeframe": "Daily", "type": "resistance", "touches": 6,
+        "strength": "сильная", "retested": True,
+    }
+    line = _format_zone_line(zone, 4005.80, is_reversal=False)
+    assert "+$93.1" in line  # near edge (4098.87) - price, NOT the midpoint distance
+
+
+# ---------------------------------------------------------------------------
+# Zone list capped to 5xATR(D1) from price (item 3) — distant levels
+# (e.g. -13%) must not clutter the Сопротивление/Поддержка lists.
+# ---------------------------------------------------------------------------
+
+
+def test_zones_scenarios_block_excludes_zones_beyond_5x_atr():
+    current_price = 4005.80
+    atr = 20.0  # max_list_dist = 100.0
+    near_zone = _zone(4010, 4015, "Daily", "resistance", strength="сильная")
+    far_zone = _zone(3493.14, 3507.52, "Weekly", "support", strength="слабая", touches=1)
+    ma = {
+        "price": current_price,
+        "atr": atr,
+        "zones": [near_zone, far_zone],
+        "vulnerable_zones": [],
+        "reversal_zones": [],
+        "scenarios": [],
+    }
+    block = _format_zones_scenarios_block(ma)
+    assert "4010.00" in block
+    assert "3493.14" not in block
 
 
 # ---------------------------------------------------------------------------
@@ -160,3 +530,169 @@ def test_validate_scenario_numbers_rejects_invented_probability():
 def test_validate_scenario_numbers_ignores_non_price_digits():
     text = "На 4H видно 2 касания зоны, сценарий с вероятностью 60%."
     assert _validate_scenario_numbers(text, _payload(), current_price=2410.0) is True
+
+
+# ---------------------------------------------------------------------------
+# Follow-up item 1: chain targets must use any zone (incl. weak/vulnerable)
+# whose FAR edge is beyond the trigger, even if it overlaps the reference
+# zone — "не определена" only when truly nothing qualifies within 3xATR.
+# ---------------------------------------------------------------------------
+
+
+def test_chain_targets_uses_overlapping_weak_zone_via_its_far_edge():
+    """Regression for the live report: trigger 3983.02 (bearish), with an
+    overlapping weak zone 3955.40-3989.10 right below it (its near edge
+    3989.10 sits ABOVE the trigger, so it can't be used directly) and a
+    separate zone 3890.52-3912.08 further out. Both must be usable as
+    real targets, via the overlapping zone's FAR edge."""
+    trigger_zone = _zone(3983.02, 4004.58, "Daily", "support", touches=1, strength="слабая")
+    overlapping_weak = _zone(3955.40, 3989.10, "Weekly", "support", touches=4, strength="средняя")
+    farther = _zone(3890.52, 3912.08, "Weekly", "support", touches=1, strength="слабая")
+    zones = [trigger_zone, overlapping_weak, farther]
+
+    targets = _chain_targets(zones, trigger_zone, "below", current_price=4029.20, atr=71.89, count=2)
+    assert targets[0] == 3955.40  # overlapping_weak's FAR edge, not its (unusable) near edge
+    assert targets[1] == 3912.08  # farther zone's near edge, now legitimately beyond
+    assert all(t is not None for t in targets)
+
+
+def test_chain_targets_none_only_when_truly_nothing_within_cap():
+    trigger_zone = _zone(3983.02, 4004.58, "Daily", "support", touches=1, strength="слабая")
+    zones = [trigger_zone]  # nothing else at all
+    targets = _chain_targets(zones, trigger_zone, "below", current_price=4029.20, atr=2.0, count=2)
+    assert targets == [None, None]
+
+
+def test_build_scenarios_bearish_main_scenario_gets_real_targets_not_none():
+    """End-to-end: the exact zone layout from the live report must produce
+    real bearish targets, not 'следующая цель не определена'."""
+    zones = [
+        _zone(4037.42, 4058.98, "Daily", "resistance", touches=2, strength="средняя"),
+        _zone(3983.02, 4004.58, "Daily", "support", touches=1, strength="слабая"),
+        _zone(3955.40, 3989.10, "Weekly", "support", touches=4, strength="средняя"),
+        _zone(3890.52, 3912.08, "Weekly", "support", touches=1, strength="слабая"),
+    ]
+    structures = {"Weekly": "Bearish Trend", "Daily": "Range", "4H": "Bearish Trend",
+                  "1H": "Bearish Pullback", "15M": "Range"}
+    scenarios = _build_scenarios(zones, [], "bearish", structures, 2, 5, 4029.20, atr=71.89)
+    bear = next(s for s in scenarios if s["bias"] == "bearish")
+    assert bear["target1"] is not None
+    assert bear["target2"] is not None
+    assert bear["target1"] > bear["target2"]
+
+
+# ---------------------------------------------------------------------------
+# Follow-up item 2: overlapping/touching zones collapse into one.
+# ---------------------------------------------------------------------------
+
+
+def test_merge_overlapping_zones_combines_touches_strength_timeframe():
+    zones = [
+        _zone(3983.02, 4004.58, "Daily", "support", touches=1, strength="слабая"),
+        _zone(3955.40, 3989.10, "Weekly", "support", touches=4, strength="средняя"),
+    ]
+    merged = _merge_overlapping_zones(zones)
+    assert len(merged) == 1
+    z = merged[0]
+    assert z["low"] == 3955.40 and z["high"] == 4004.58
+    assert z["touches"] == 5
+    assert z["strength"] == "средняя"  # max of слабая/средняя
+    assert z["timeframe"] == "Weekly"  # higher-weight TF wins
+
+
+def test_merge_overlapping_zones_leaves_separate_zones_untouched():
+    zones = [
+        _zone(4130.10, 4164.30, "Daily", "resistance", touches=6, strength="сильная"),
+        _zone(3890.52, 3912.08, "Weekly", "support", touches=1, strength="слабая"),
+    ]
+    merged = _merge_overlapping_zones(zones)
+    assert len(merged) == 2
+
+
+def test_merge_overlapping_zones_merges_touching_not_just_overlapping():
+    # Exactly touching (one's high == the other's low) must still merge.
+    zones = [
+        _zone(4130.10, 4160.07, "Daily", "resistance", touches=6, strength="сильная"),
+        _zone(4160.07, 4181.63, "4H", "resistance", touches=5, strength="сильная"),
+    ]
+    merged = _merge_overlapping_zones(zones)
+    assert len(merged) == 1
+    assert merged[0]["low"] == 4130.10 and merged[0]["high"] == 4181.63
+
+
+def test_merge_overlapping_zones_chains_through_three_zones():
+    zones = [
+        _zone(100, 110, "Daily", "support", touches=1, strength="слабая"),
+        _zone(105, 115, "4H", "support", touches=2, strength="средняя"),
+        _zone(112, 120, "Weekly", "support", touches=1, strength="слабая"),
+    ]
+    merged = _merge_overlapping_zones(zones)
+    assert len(merged) == 1
+    assert merged[0]["low"] == 100 and merged[0]["high"] == 120
+    assert merged[0]["touches"] == 4
+
+
+def test_merged_zone_list_has_no_pairwise_overlaps():
+    zones = [
+        _zone(4037.42, 4058.98, "Daily", "resistance", touches=2, strength="средняя"),
+        _zone(3983.02, 4004.58, "Daily", "support", touches=1, strength="слабая"),
+        _zone(3955.40, 3989.10, "Weekly", "support", touches=4, strength="средняя"),
+        _zone(4130.10, 4164.30, "Daily", "resistance", touches=6, strength="сильная"),
+        _zone(4160.07, 4181.63, "4H", "resistance", touches=5, strength="сильная"),
+        _zone(3890.52, 3912.08, "Weekly", "support", touches=1, strength="слабая"),
+    ]
+    merged = _merge_overlapping_zones(zones)
+    ordered = sorted(merged, key=lambda z: z["low"])
+    for a, b in zip(ordered, ordered[1:]):
+        assert a["high"] <= b["low"]
+
+
+# ---------------------------------------------------------------------------
+# Follow-up: target2 must come from the NEXT separate zone within 3xATR,
+# not the far edge of the SAME zone target1 came from — that's only a
+# fallback when no separate zone qualifies.
+# ---------------------------------------------------------------------------
+
+
+def test_chain_targets_bullish_target2_uses_next_separate_zone_not_same_zone_far_edge():
+    """Regression for the live report: trigger 4035.41 -> target1 4060.59
+    (zone 4060.59-4074.97's near edge) -> target2 must be 4098.87 (the
+    NEXT zone's near edge), not 4074.97 (target1's own zone's far edge)."""
+    trigger_zone = _zone(4021.03, 4035.41, "Daily", "resistance", touches=3, strength="средняя")
+    zone2 = _zone(4060.59, 4074.97, "Daily", "resistance", touches=3, strength="средняя")
+    zone3 = _zone(4098.87, 4120.89, "Daily", "resistance", touches=6, strength="сильная")
+    zone4 = _zone(4125.92, 4142.67, "4H", "resistance", touches=5, strength="сильная")
+    zones = [trigger_zone, zone2, zone3, zone4]
+
+    targets = _chain_targets(zones, trigger_zone, "above", current_price=4017.72, atr=47.94, count=2)
+    assert targets[0] == 4060.59
+    assert targets[1] == 4098.87  # NOT 4074.97 (zone2's own far edge)
+
+
+def test_chain_targets_falls_back_to_same_zone_far_edge_when_no_other_zone_qualifies():
+    """When there truly is no separate zone within range, falling back to
+    the far edge of target1's own zone is still correct (not None)."""
+    trigger_zone = _zone(4021.03, 4035.41, "Daily", "resistance", touches=3, strength="средняя")
+    zone2 = _zone(4060.59, 4074.97, "Daily", "resistance", touches=3, strength="средняя")
+    zones = [trigger_zone, zone2]  # nothing beyond zone2
+
+    targets = _chain_targets(zones, trigger_zone, "above", current_price=4017.72, atr=47.94, count=2)
+    assert targets[0] == 4060.59
+    assert targets[1] == 4074.97  # fallback: zone2's own far edge, no other zone exists
+
+
+def test_build_scenarios_bullish_targets_match_live_report_numbers():
+    zones = [
+        _zone(4021.03, 4035.41, "Daily", "resistance", touches=3, strength="средняя"),
+        _zone(4060.59, 4074.97, "Daily", "resistance", touches=3, strength="средняя"),
+        _zone(4098.87, 4120.89, "Daily", "resistance", touches=6, strength="сильная"),
+        _zone(4125.92, 4142.67, "4H", "resistance", touches=5, strength="сильная"),
+        _zone(3975.83, 3995.78, "Daily", "support", touches=2, strength="средняя"),
+        _zone(3944.23, 3959.69, "Weekly", "support", touches=3, strength="средняя"),
+    ]
+    structures = {"Weekly": "Bearish Pullback", "Daily": "Range", "4H": "Bearish Pullback",
+                  "1H": "Bullish Trend", "15M": "Range"}
+    scenarios = _build_scenarios(zones, [], "bearish", structures, 2, 5, 4017.72, atr=47.94)
+    bull = next(s for s in scenarios if s["bias"] == "bullish")
+    assert bull["target1"] == 4060.59
+    assert bull["target2"] == 4098.87
