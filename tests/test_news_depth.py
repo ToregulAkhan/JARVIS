@@ -122,8 +122,8 @@ def test_build_period_news_context_marks_content_level():
         "full_article",
         "headline_only",
     ]
-    # Служебные поля не уходят в промпт (лишние токены).
-    assert all("news_id" not in entry for entry in prepared)
+    # IDs now ground structured factors in measured news reactions.
+    assert [entry["news_id"] for entry in prepared] == [1, 2, 3]
     assert levels == {"full_article": 1, "rss_summary": 1, "headline_only": 1}
     empty_prepared, empty_levels = ai_analyzer._build_period_news_context([])
     assert empty_prepared == []
@@ -143,6 +143,21 @@ def test_build_period_news_context_respects_char_budget(monkeypatch):
     total = sum(len(entry.get("article_text", "")) for entry in prepared)
 
     assert total <= 250
+
+
+def test_build_period_news_context_shrinks_per_item_allowance_past_fifteen_items(monkeypatch):
+    monkeypatch.setattr(ai_analyzer.settings, "PERIOD_REPORT_ITEM_CONTEXT_CHARS", 1000, raising=False)
+    monkeypatch.setattr(ai_analyzer.settings, "PERIOD_REPORT_CONTEXT_BUDGET_CHARS", 15000, raising=False)
+    items = [{"title": f"T{i}", "severity": "HIGH", "article_text": "x" * 2000} for i in range(20)]
+
+    prepared, levels = ai_analyzer._build_period_news_context(items)
+
+    # Without proportional shrinking, 1000 chars/item * 15 items == 15000 exhausts the
+    # budget, leaving the remaining 5 items headline_only. Shrunk to 1000*15/20=750/item,
+    # the same budget covers all 20 with SOME body text instead of starving the tail.
+    assert levels["headline_only"] == 0
+    assert levels["full_article"] == 20
+    assert all(len(entry["article_text"]) <= 750 for entry in prepared)
 
 
 def test_build_period_news_context_prioritises_critical(monkeypatch):
@@ -185,7 +200,7 @@ def test_period_report_prompt_no_longer_caps_length():
     prompt = ai_analyzer._build_period_report_prompt("XAUUSD")
 
     assert "2-5 sentence" not in prompt
-    assert "4-6" in prompt
+    assert "4-5" in prompt
     assert "content_level" in prompt
 
 

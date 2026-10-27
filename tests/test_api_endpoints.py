@@ -247,6 +247,56 @@ def test_news_period_shape(monkeypatch, client):
     assert body["selected_news"][0]["severity"] == "high"
 
 
+def test_news_period_endpoint_carries_measured_context_end_to_end(monkeypatch, client, db_session):
+    """news.js reads report.cross_asset / report.technical_period / report.factors
+    and selected_news[].market_reaction straight off this endpoint's JSON — if the
+    real pipeline stopped populating any of them, the UI would silently go blank."""
+    import json
+    import numpy as np
+    import pandas as pd
+    from app import ai_analyzer, async_helpers
+    from app import news_market_context as market
+    from app.models import News, GoldNewsCache
+
+    from app import report_cache
+    report_cache.VALUES.clear()  # module-level cache keyed by id(engine) can collide across tests
+
+    now = pd.Timestamp.now(tz="UTC").floor("h")
+    idx = pd.date_range(end=now - pd.Timedelta(hours=1), periods=200, freq="h", tz="UTC")
+    close = np.arange(200) + 2000.0
+    bars = pd.DataFrame({"Open": close - 1, "High": close + 2, "Low": close - 2, "Close": close}, index=idx)
+    monkeypatch.setattr(market.yf, "download", lambda *a, **k: bars)
+    market._cache.clear()
+
+    async def no_feeds(db):
+        return []
+    monkeypatch.setattr(async_helpers, "async_fetch_all_feeds", no_feeds)
+    monkeypatch.setattr(async_helpers.settings, "NEWS_FULLTEXT_ENABLED", False)
+
+    reply = {"main_reasons": ["a", "b", "c"], "positive_factors": [], "negative_factors": [],
+             "general_analysis": "Нейтрально.", "sentiment": "NEUTRAL",
+             "factors": [{"text": "Фактор риска", "news_ids": [], "polarity": "neutral"}]}
+    monkeypatch.setattr(ai_analyzer, "_call_completion", lambda *a, **k: json.dumps(reply))
+
+    n = News(title="Gold headline", link="https://reuters.com/a",
+              published_at=bars.index[-2].tz_convert(None))
+    db_session.add(n)
+    db_session.flush()
+    db_session.add(GoldNewsCache(news_id=n.id, relevant_to_gold=True, severity="HIGH",
+                                   translated_title="Новость золота"))
+    db_session.commit()
+
+    r = client.get("/api/news/period?hours=24")
+    assert r.status_code == 200
+    report = r.json()["report"]
+    assert report["cross_asset"]["DXY"]["status"] in {"ok", "unavailable"}
+    assert report["technical_period"]["status"] == "ok"
+    assert report["factors"] == []  # ungrounded (no news_ids) factor was dropped server-side
+    selected = r.json()["selected_news"]
+    assert selected[0]["market_reaction"]["status"] == "ok"
+    market._cache.clear()
+
+
 # ---------------------------------------------------------------------------
 # GET /api/asset/{ticker}/report
 # ---------------------------------------------------------------------------

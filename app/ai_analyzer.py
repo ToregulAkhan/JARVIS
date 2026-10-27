@@ -23,6 +23,8 @@ import re
 import time
 from datetime import datetime
 from enum import Enum
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
@@ -32,7 +34,10 @@ from app.ai_limits import limited_completion
 
 from app.article_fetcher import cap_text
 from app.assets import get_asset, normalize_ticker
-from app.ai_schemas import AssetReport, ChartAnalysis, NewsSignalList, PatternSignature, PeriodReport
+from app.ai_schemas import (
+    AssetReport, ChartAnalysis, EditorReport, NewsSignalList, PatternSignature, PeriodReport,
+    normalize_period_report_payload,
+)
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -246,7 +251,7 @@ def _call_completion(
                         next_model = models[model_index + 1]
                         logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
                         break
-                    logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                    logger.error(f"All {len(models)} model(s) exhausted for {label} via {model_name}")
                     return None
 
                 # Fast-fail for model not found / removed model errors (no retries)
@@ -259,7 +264,7 @@ def _call_completion(
                         next_model = models[model_index + 1]
                         logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
                         break
-                    logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                    logger.error(f"All {len(models)} model(s) exhausted for {label} via {model_name}")
                     return None
 
                 # Transient errors - retry with exponential backoff
@@ -267,23 +272,23 @@ def _call_completion(
                     wait = min(2 ** (attempt - 1), 8)
                     logger.warning(
                         f"Transient AI error ({attempt}/{settings.OPENROUTER_MAX_RETRIES}) "
-                        f"for {label} via {model_name}: {e}. Retry in {wait}s."
+                        f"for {label} via {model_name}. Retry in {wait}s."
                     )
                     time.sleep(wait)
                     continue
 
                 # Non-retryable error - move to next model
-                logger.warning(f"AI failed for {label} via {model_name}: {e}")
+                logger.warning(f"AI failed for {label} via {model_name}")
                 if model_index < len(models) - 1:
                     next_model = models[model_index + 1]
                     logger.warning(f"Switching model for {label}: {model_name} -> {next_model}")
                     break
-                logger.error(f"All {len(models)} model(s) exhausted for {label}. Last error: {e}")
+                logger.error(f"All {len(models)} model(s) exhausted for {label} via {model_name}")
                 return None
 
     # All models exhausted (safety fallback - should not normally reach here)
     logger.error(
-        f"All {len(models)} model(s) exhausted for {label}. Last error: {last_error}"
+        f"All {len(models)} model(s) exhausted for {label}"
     )
     return None
 
@@ -642,6 +647,15 @@ def synthesize_asset_report(
     return data
 
 
+@lru_cache(maxsize=1)
+def _gold_news_patterns() -> str:
+    try:
+        return (Path(__file__).parent / "knowledge" / "gold_news_patterns.md").read_text(encoding="utf-8")
+    except OSError:
+        logger.warning("Gold news pattern reference unavailable")
+        return "Pattern reference unavailable; do not invent historical examples."
+
+
 def _build_period_report_prompt(asset: str) -> str:
     """System prompt для синтеза period-отчёта по новостям + календарю.
 
@@ -678,6 +692,70 @@ You will receive JSON with:
   actual/forecast/previous values.
 - "technical": optional technical snapshot (last price, recent % change,
   trend read). May be absent if the feed was unavailable.
+- "cross_asset": measured changes over the SELECTED period, with actual timestamps.
+  Each market also carries "significant": true/false — whether its move cleared this
+  report's noise threshold for the period. A market with significant=false barely moved;
+  do NOT build a factor on it. You may still mention it in general_analysis, but only as
+  "practically unchanged" / "практически без изменений", never framed as a driver.
+- Each news item also has news_id, expected_direction, source_tier and market_reaction.
+  market_reaction contains measured GC=F futures returns after publication, NOT proof
+  of causality. Multiple headlines may share a reaction; do not add their returns.
+  US10Y is a nominal yield, NOT a real yield. GC=F prices are NOT spot XAUUSD levels.
+  news_id is ONLY for the "news_ids" array in factors - never write it into prose for the
+  reader (no "(news_id 3045)", no "новость 3045"). Refer to a headline by its source name
+  instead (Commerzbank, FXStreet, ING, BNY, ...).
+
+Проверяй механизм на фактах: доллар — DXY, доходности — US10Y, risk-off — VIX и SP500.
+Любое утверждение о положении цены относительно уровня (выше/ниже/удержалось/пробило)
+сверяй с technical.last_price/high/low — статья могла быть написана раньше, текущая цена
+важнее формулировки в тексте статьи.
+Если факты противоречат объяснению, явно скажи об этом. Отсутствующие данные не равны нулю.
+При противоречии источников доверяй более высокому уровню: tier1, затем tier2, затем tier3.
+Сравни фактическую реакцию с паттерном ниже, укажи отклонение и возможную причину.
+Паттерны — условные ориентиры для объяснения МЕХАНИЗМА, а не источник фактов или цифр
+текущего отчёта; не переноси их исторические цифры, даты или примеры в текущий анализ:
+{_gold_news_patterns()}
+
+Каждый фактор (main_reasons, positive_factors, negative_factors, factors) должен
+опираться на конкретную новость из news_items. Фактор без новости в основе не добавляй.
+Исключение — фоновые структурные факторы (общий макро-контекст вроде уровня ставок или
+векового тренда), которых разрешено не более ОДНОГО на весь отчёт; помечай такой фактор
+припиской "(фон, не из новостей)" в конце текста и не указывай в нём цифры/уровни/проценты.
+Не дублируй один и тот же драйвер в main_reasons, positive_factors и negative_factors:
+если фактор двойственный (например, укрепление DXY одновременно и давит, и отражает
+ужесточение Fed), опиши его ОДИН раз в наиболее подходящем блоке, не повторяя в других.
+Один драйвер — один фактор: если собираешься описать, например, "геополитика" и
+"нефтяной шок" отдельными пунктами, но они ссылаются на одни и те же новости и цифры
+(нефть, Ближний Восток) — это один драйвер, объедини в один пункт/factor вместо двух.
+
+ПОЛЯРНОСТЬ ПО ЧИСТОМУ ЭФФЕКТУ: positive_factors — только факторы с итоговым положительным
+эффектом на {display}; negative_factors — только с итоговым отрицательным. Если фактор
+двойственный, помещай его в блок по ТЕКУЩЕМУ преобладающему эффекту и укажи альтернативу
+одной фразой, не разбивай на два пункта в разных блоках. Пример: слабый евро ослабляет золото
+через укрепление доллара (чистый эффект сейчас негативный) — весь фактор идёт в
+negative_factors с фразой вида "хотя сам по себе спрос на safe haven в еврозоне мог бы
+поддержать золото, сейчас доминирует долларовый канал".
+
+Один рыночный факт — один фактор: если VIX и S&P 500 вместе образуют один risk-on/risk-off
+сигнал, опиши его ОДИН раз в одном пункте (positive или negative). Не повторяй тот же факт
+(те же цифры, тот же рынок) в нескольких пунктах positive_factors/negative_factors — в
+general_analysis его можно упомянуть кратко для контекста, это не считается дублированием.
+
+Изменения доходностей (US10Y и любых других) указывай ТОЛЬКО в базисных пунктах (б.п.),
+никогда в процентах. Если в статье написано "доходность выросла на X%", переведи это в
+б.п. по входным данным (cross_asset/calendar_events) или вовсе не называй число, если
+пересчитать нельзя — не повторяй формулировку "на X%" для доходности.
+
+Все проценты и цены бери ТОЛЬКО из входных данных текущего отчёта; не вычисляй новые
+и не переноси исторические числа справочника в текущий анализ. Не придумывай score.
+Сохраняй FOMC, CPI, NFP, DXY, VIX, risk-off, priced in без перевода.
+Для каждого фактора добавь запись в factors с text, news_ids (только реальные входные ID),
+polarity (positive/negative/neutral), reaction_type (consistent/amplified/dampened/inverse/
+neutral/unknown), horizon (regime_change/trend_confirmation/isolated/contrary; omit the
+key entirely if you are not confident, do not guess "isolated" as a default).
+reaction_type сверяй с измерением кода; horizon — твоя качественная оценка.
+Факторы с несколькими новостями связывай через news_ids; код использует наиболее сильную
+доступную реакцию, без суммирования общих окон. Широта относится ко всему периоду.
 
 Write ONE cohesive analytical note. Weigh the items together, say where they
 agree or conflict, and integrate confirmed macro data and the technical picture.
@@ -698,8 +776,14 @@ against what "technical" actually shows for the same period. Set
   * "UNKNOWN" - no usable technical snapshot was provided, so no comparison
     is possible - do not guess.
 
+PLAIN LANGUAGE ONLY: never write this payload's own JSON field names into the
+prose (cross_asset, technical, significant, news_ids, horizon, breadth,
+reaction_type, source_tier, expected_direction, sentiment_vs_technical, and
+so on). Describe the market in natural Russian instead — "VIX и S&P 500
+сдвинулись значимо", not "VIX и S&P 500 (significant) по cross_asset".
+
 DEPTH REQUIREMENTS (this is the core of the task):
-For EVERY entry in positive_factors and negative_factors write 4-6 full
+For EVERY entry in positive_factors and negative_factors write 4-5 full
 sentences that cover:
 1. Concrete figures: percentages, price levels, volumes, dates - whenever the
    source material contains them. Quote them, do not round the detail away.
@@ -714,27 +798,32 @@ Do not compress. Do not reuse the same phrase in several sections - if two
 items share a driver, merge them into one deeper factor instead of restating it.
 Long paragraphs are welcome. Name the source inline when it matters.
 
-Return ONLY JSON, no code fences, no other text, in exactly this shape:
+Return ONLY JSON, no code fences, no other text, in exactly this shape. Write
+"sentiment" and "sentiment_vs_technical" FIRST — if your response gets cut off
+by a length limit, those two fields must already exist:
 
 {{
+  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL",
+  "sentiment_vs_technical": "ALIGNED" | "DIVERGING" | "UNKNOWN",
   "main_reasons": ["reason 1", "reason 2", "..."],
   "positive_factors": ["factor 1", "factor 2", "..."],
   "negative_factors": ["factor 1", "factor 2", "..."],
   "general_analysis": "long multi-block professional synthesis",
-  "sentiment": "BULLISH" | "BEARISH" | "NEUTRAL",
-  "sentiment_vs_technical": "ALIGNED" | "DIVERGING" | "UNKNOWN"
+  "factors": [{{"text": "factor", "news_ids": [1], "polarity": "positive",
+    "reaction_type": "consistent", "horizon": "isolated"}}]
 }}
 
 Rules:
 - All explanatory text must be written in fluent, professional Russian.
 - Keep all JSON field names, ticker symbols, and English keyword values exactly as shown.
 - Do not translate ticker symbols or JSON keys.
-- main_reasons: 3-5 items, 2-3 sentences each - the key drivers of the period,
+- main_reasons: up to 5 items, 2-3 sentences each - the key drivers of the period,
   each with the number or fact that makes it a driver.
-- positive_factors: 3-6 bullish factors, 4-6 sentences each, per the depth
+- positive_factors: 3-5 bullish factors, 4-5 sentences each, per the depth
   requirements above.
-- negative_factors: 3-6 bearish factors, 4-6 sentences each, same depth.
-- general_analysis: at least 8-12 sentences, no upper limit. Structure it as:
+- negative_factors: 3-5 bearish factors, 4-5 sentences each, same depth.
+- factors: up to 6 entries total, one per material driver.
+- general_analysis: 8-12 sentences, no more than 12. Structure it as:
   what happened, then how the drivers net out, then what the technical picture
   confirms or contradicts, then the levels and triggers to watch next, then the
   balance of risks.
@@ -755,6 +844,10 @@ Rules:
 _PERIOD_SEVERITY_PRIORITY = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2}
 
 _PERIOD_ITEM_PASSTHROUGH_KEYS = (
+    "news_id",
+    "expected_direction",
+    "market_reaction",
+    "source_tier",
     "title",
     "translated_title",
     "source",
@@ -783,6 +876,12 @@ def _build_period_news_context(news_items: list[dict]) -> tuple[list[dict], dict
 
     per_item = max(0, getattr(settings, "PERIOD_REPORT_ITEM_CONTEXT_CHARS", 2000))
     budget = max(0, getattr(settings, "PERIOD_REPORT_CONTEXT_BUDGET_CHARS", 24000))
+    # Past ~15 items the fixed per-item allowance starves the tail of the list
+    # entirely (budget runs out before reaching them) — shrink the per-item
+    # share proportionally so every selected item still gets SOME body text
+    # instead of CRITICAL/HIGH getting full_article and everyone else headline_only.
+    if len(news_items) > 15:
+        per_item = max(200, int(per_item * 15 / len(news_items)))
 
     order = sorted(
         range(len(news_items)),
@@ -905,11 +1004,79 @@ def _salvage_truncated_json(raw: str) -> dict | None:
     return None
 
 
+_EDITOR_PROMPT = """You are a strict editor reviewing the three text blocks of an
+already-written gold (XAUUSD) market report: main_reasons, positive_factors,
+negative_factors. You receive JSON with exactly these three keys, each a list
+of Russian sentences/paragraphs written by another model.
+
+Apply ONLY these edits:
+(a) If an item sits in positive_factors but its own text argues a bearish
+    case for gold (or vice versa), MOVE it to the correct list.
+(b) If the same single driver (dollar strength, Fed policy, geopolitics, a
+    technical level, a specific data release, etc.) appears as separate
+    items within or across these three lists, MERGE them into ONE item in
+    the most appropriate list, keeping the most complete wording.
+(c) If an item is built around a RETROSPECTIVE review of a past quarter or
+    year (not this report's own period), REMOVE it entirely.
+
+Do NOT add any fact, number, price, percentage, or date that is not already
+present somewhere in the input. Do NOT rewrite sentences stylistically beyond
+what moving/merging/removing requires. If a list needs no edit, return it
+unchanged, including items with no issue at all.
+
+Return ONLY JSON, no code fences, no other text, in exactly this shape:
+{"main_reasons": ["..."], "positive_factors": ["..."], "negative_factors": ["..."]}"""
+
+
+def _apply_editor_pass(result: dict, payload: dict, ticker: str) -> dict:
+    """One cheap follow-up AI call that only reorganizes already-written text:
+    fixes misplaced polarity, merges duplicate drivers, drops retrospective
+    filler. Never introduces new facts/numbers — verified against the
+    pre-edit text's own numbers before accepting. Any failure (no response,
+    bad JSON/schema, new numbers, failed re-validation) discards the edit and
+    returns `result` unchanged — the report never gets WORSE from this pass."""
+    from app.news_report_validation import grounded_numbers, tokens
+
+    editable_keys = ("main_reasons", "positive_factors", "negative_factors")
+    editable = {key: result.get(key, []) for key in editable_keys}
+    allowed_numbers = {round(number, 2) for texts in editable.values() for text in texts
+                       for _, number, _, _ in tokens(text)}
+
+    text = _call_completion(
+        _EDITOR_PROMPT,
+        json.dumps(editable, ensure_ascii=False),
+        label=f"period report editor / {ticker}",
+        max_tokens=2000,
+        disable_thinking=True,
+    )
+    if text is None:
+        return result
+
+    try:
+        edited = EditorReport.model_validate(json.loads(text)).model_dump()
+    except (json.JSONDecodeError, ValidationError) as e:
+        logger.warning(f"Editor pass produced invalid output for {ticker}, skipping: {e}")
+        return result
+
+    edited_numbers = {round(number, 2) for key in editable_keys for text in edited.get(key, [])
+                      for _, number, _, _ in tokens(text)}
+    if not edited_numbers <= allowed_numbers:
+        logger.warning(f"Editor pass introduced new numbers for {ticker}, discarding edit")
+        return result
+
+    candidate = {**result, **edited}
+    if not grounded_numbers(candidate, payload):
+        logger.warning(f"Editor pass output failed re-validation for {ticker}, discarding edit")
+        return result
+    return candidate
+
+
 def synthesize_news_period_report(
     news_items: list[dict],
     asset: str = "XAUUSD",
     calendar_events: list[dict] | None = None,
     technical: dict | None = None,
+    cross_asset: dict | None = None,
 ) -> dict:
     """
     Synthesize a period-based news report combining multiple analyzed news items
@@ -947,7 +1114,31 @@ def synthesize_news_period_report(
         "news_items": prepared_news,
         "calendar_events": calendar_events or [],
         "technical": technical or {},
+        "cross_asset": cross_asset or {},
     }
+    from app.news_market_context import score_factors
+    from app.news_report_validation import (
+        grounded_numbers, remove_unsupported_sentences, _new_stats, strip_news_id_mentions_from_report,
+        fix_arithmetic_in_report, tokens,
+    )
+
+    def finish(result, *, fallback=False):
+        if not technical or technical.get("status") == "unavailable":
+            result["sentiment_vs_technical"] = "UNKNOWN"
+        factors = result.get("factors") or []
+        if fallback or not factors:
+            factors = [{"text": n.get("translated_title") or n.get("title") or "Новость",
+                        "news_ids": [n["news_id"]], "polarity": "neutral"}
+                       for n in news_items if n.get("news_id") is not None
+                       and n.get("severity") in {"CRITICAL", "HIGH"}]
+        result["factors"] = score_factors(factors, news_items, cross_asset)
+        result["cross_asset"] = cross_asset or {}
+        result["technical_period"] = technical or {"status": "unavailable"}
+        result["numeric_validation"] = "fallback" if fallback else "passed"
+        return result
+
+    def fallback_report():
+        return finish(_aggregate_period_report_fallback(news_items, content_levels), fallback=True)
     user_content = json.dumps(
         payload,
         ensure_ascii=False,
@@ -957,48 +1148,76 @@ def synthesize_news_period_report(
     # Thinking выключен, как и в synthesize_asset_report: с thinking синтез занимал
     # ~56с. А вот max_tokens было 1500 — это и был второй потолок глубины: даже
     # если модель хотела развернуться, ответ обрезался и ломал JSON.
-    # Теперь лимит настраиваемый (PERIOD_REPORT_MAX_TOKENS, по умолчанию 6000),
-    # а на случай всё равно обрезанного ответа есть _salvage_truncated_json.
-    text = _call_completion(
-        system_prompt,
-        user_content,
-        label=f"period report synthesis / {ticker}",
-        max_tokens=max(1500, getattr(settings, "PERIOD_REPORT_MAX_TOKENS", 6000)),
-        disable_thinking=True,
-    )
-    if text is None:
-        # Fallback to non-AI aggregation
-        return _aggregate_period_report_fallback(news_items, content_levels)
-
-    try:
-        raw_data = json.loads(text)
-    except json.JSONDecodeError as e:
-        # Развёрнутые ответы иногда упираются в max_tokens и обрываются на
-        # полуслове. Лучше спасти то, что успело прийти, чем выбросить всё.
-        raw_data = _salvage_truncated_json(text)
-        if raw_data is None:
-            logger.error(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
-            return _aggregate_period_report_fallback(news_items, content_levels)
-        logger.warning(
-            "AI period synthesis JSON was truncated for %s — восстановили частичный ответ",
-            ticker,
+    # Теперь лимит настраиваемый (PERIOD_REPORT_MAX_TOKENS, по умолчанию 8000),
+    # а на случай всё равно обрезанного ответа есть _salvage_truncated_json +
+    # нормализация enum-опечаток, плюс один повтор запроса ниже.
+    def attempt(retry: bool):
+        text = _call_completion(
+            system_prompt,
+            user_content,
+            label=f"period report synthesis / {ticker}" + (" (retry)" if retry else ""),
+            max_tokens=max(1500, getattr(settings, "PERIOD_REPORT_MAX_TOKENS", 8000)),
+            disable_thinking=True,
         )
+        if text is None:
+            return None
+        try:
+            raw_data = json.loads(text)
+        except json.JSONDecodeError as e:
+            # Развёрнутые ответы иногда упираются в max_tokens и обрываются на
+            # полуслове. Лучше спасти то, что успело прийти, чем выбросить всё.
+            raw_data = _salvage_truncated_json(text)
+            if raw_data is None:
+                logger.warning(f"Invalid JSON from AI period synthesis for {ticker}: {e}")
+                return None
+            logger.warning(
+                "AI period synthesis JSON was truncated for %s — восстановили частичный ответ",
+                ticker,
+            )
+        if not isinstance(raw_data, dict):
+            logger.warning(f"AI period synthesis returned non-dict for {ticker}: {raw_data!r}")
+            return None
+        raw_data = normalize_period_report_payload(raw_data, technical=technical)
+        try:
+            return PeriodReport.model_validate(raw_data).model_dump()
+        except ValidationError as e:
+            logger.warning(f"AI period report validation failed for {ticker} after enum normalization: {e}")
+            return None
 
-    if not isinstance(raw_data, dict):
-        logger.warning(f"AI period synthesis returned non-dict for {ticker}: {raw_data!r}")
-        return _aggregate_period_report_fallback(news_items, content_levels)
-
-    try:
-        validated = PeriodReport.model_validate(raw_data)
-    except ValidationError as e:
-        logger.error(f"AI period report validation failed for {ticker}: {e}")
-        return _aggregate_period_report_fallback(news_items, content_levels)
-
-    result = validated.model_dump()
+    result = attempt(retry=False)
+    if result is None:
+        logger.warning("Retrying AI period synthesis once for %s after invalid/truncated response", ticker)
+        result = attempt(retry=True)
+    if result is None:
+        # Both attempts failed to produce anything usable - non-AI aggregation.
+        return fallback_report()
+    result = strip_news_id_mentions_from_report(result, news_items)
+    result = fix_arithmetic_in_report(result)
+    sanitized = False
+    if not grounded_numbers(result, payload):
+        stats = _new_stats()
+        result = remove_unsupported_sentences(result, payload, stats=stats)
+        if result is None:
+            logger.warning(
+                "Unsupported numeric claims invalidate news report; using grounded fallback "
+                "(dropped %s item(s), %s sentence(s); reasons=%s)",
+                stats["dropped_items"], stats["dropped_sentences"], stats["reasons"],
+            )
+            return fallback_report()
+        sanitized = True
+        logger.warning(
+            "Removed unsupported numeric sentences from news report "
+            "(dropped %s item(s), %s sentence(s); reasons=%s)",
+            stats["dropped_items"], stats["dropped_sentences"], stats["reasons"],
+        )
+    result = _apply_editor_pass(result, payload, ticker)
     # Surfaced to the user (see bot/formatters.py) so a report built from 8
     # bare headlines doesn't read with the same implied confidence as one
     # built from 8 full articles.
     result["data_quality"] = content_levels
+    result = finish(result)
+    if sanitized:
+        result["numeric_validation"] = "sanitized"
     return result
 
 
@@ -1480,7 +1699,8 @@ _AI_PERIOD_REPORT_GOLD_PROMPT = (
     "natural Russian. Keep these terms unchanged in the translation: "
     f"{', '.join(_GOLD_NEWS_ENGLISH_KEYWORDS)}. "
     "Respond with ONLY this JSON, no other text: "
-    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH" or "MEDIUM", "translated_title": "..."}}. '
+    '{{"relevant_to_gold": true or false, "severity": "CRITICAL" or "HIGH" or "MEDIUM", "translated_title": "...", "expected_direction": "UP" or "DOWN" or "NEUTRAL"}}. '
+    "expected_direction is the expected effect of this headline on gold, ignoring subsequent price action. "
     "Respond with ONLY the JSON object below. Do not include any explanation, preamble, safety notice, or text before or after the JSON. Do not use markdown code fences."
 )
 
@@ -1578,6 +1798,23 @@ def _process_gold_news_item(title: str) -> dict:
     }
 
 
+def classify_gold_news_direction(title: str) -> str | None:
+    """Lazy backfill for selected old cache entries; does not reclassify relevance."""
+    reply = _call_completion(
+        'Determine the expected effect of the headline on gold BEFORE seeing price action. '
+        'Return only JSON: {"expected_direction": "UP"|"DOWN"|"NEUTRAL"}. '
+        'NEUTRAL means genuinely balanced/ambiguous expected impact.',
+        title, label="gold_direction_backfill", task=ModelTask.CLASSIFY,
+        disable_thinking=True, max_tokens=100,
+    )
+    try:
+        value = json.loads(reply or "null")
+        direction = value.get("expected_direction") if isinstance(value, dict) else None
+        return direction if isinstance(direction, str) and direction in {"UP", "DOWN", "NEUTRAL"} else None
+    except (ValueError, TypeError):
+        return None
+
+
 def classify_gold_news_item(title: str) -> dict:
     """
     Classify a single news headline for Gold relevance + severity + translation.
@@ -1666,4 +1903,5 @@ def classify_gold_news_item(title: str) -> dict:
         "relevant_to_gold": relevant,
         "severity": severity,
         "translated_title": translated.strip(),
+        "expected_direction": data.get("expected_direction") if isinstance(data.get("expected_direction"), str) and data.get("expected_direction") in {"UP", "DOWN", "NEUTRAL"} else None,
     }

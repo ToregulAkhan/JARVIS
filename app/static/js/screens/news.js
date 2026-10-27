@@ -34,6 +34,27 @@
 
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
+  // Склонение «новость/новости/новостей» — должно совпадать с
+  // app.news_market_context.plural_news().
+  function pluralNews(count) {
+    count = Number(count) || 0;
+    var mod100 = count % 100, mod10 = count % 10, word;
+    if (mod100 >= 11 && mod100 <= 14) word = "новостей";
+    else if (mod10 === 1) word = "новость";
+    else if (mod10 >= 2 && mod10 <= 4) word = "новости";
+    else word = "новостей";
+    return count + " " + word;
+  }
+
+  // Asia/Qyzylorda (PORTFOLIO_TIMEZONE) — фиксированный UTC+5, без DST.
+  function formatLocalTime(iso) {
+    if (!iso) return "нет данных";
+    var utcMs = new Date(iso).getTime();
+    var local = new Date(utcMs + 5 * 3600 * 1000);
+    return pad2(local.getUTCDate()) + "." + pad2(local.getUTCMonth() + 1) + " " +
+           pad2(local.getUTCHours()) + ":" + pad2(local.getUTCMinutes()) + " (GMT+5)";
+  }
+
   // Блок факторов: заголовок + маркированный список. tone — цвет полосы.
 
   function factorBlock(tone, title, items) {
@@ -171,7 +192,7 @@
     // 1. Meta-чипы: период / новостей / время анализа
     var chipsRow = mkEl("div", "meta-chips");
     chipsRow.appendChild(chip("📅 Период", periodLabel));
-    chipsRow.appendChild(chip("📊 Проанализировано", String(d.selected_count || 0) + " новостей"));
+    chipsRow.appendChild(chip("📊 Проанализировано", pluralNews(d.selected_count || 0)));
     chipsRow.appendChild(chip("🕒 Анализ", timeStr + " GMT+5"));
     wrap.appendChild(chipsRow);
 
@@ -189,6 +210,44 @@
     srcCard.appendChild(mkEl("div", "sb-title", "🔗 Источники"));
     srcCard.appendChild(buildSourceChips(d.selected_news, hours));
     wrap.appendChild(srcCard);
+
+    if (rep.cross_asset || rep.technical_period) {
+      var markets = panelCard();
+      markets.appendChild(mkEl("div", "sb-title", "🌍 Другие рынки"));
+      var marketNames = { DXY: "DXY", US10Y: "US10Y", VIX: "VIX", oil: "нефть", silver: "серебро", SP500: "S&P 500" };
+      markets.appendChild(mkEl("p", null, Object.keys(marketNames).map(function (key) {
+        var q = (rep.cross_asset || {})[key] || {};
+        return marketNames[key] + (q.status === "ok" && Number.isFinite(q.change)
+          ? " " + (q.change >= 0 ? "+" : "") + q.change.toFixed(2) + (key === "US10Y" ? " б.п." : "%") : ": нет данных");
+      }).join(" · ")));
+      var tech = rep.technical_period || {};
+      markets.appendChild(mkEl("div", "sb-title", "📐 Золото за выбранный период (GC=F)"));
+      markets.appendChild(mkEl("p", null, tech.status === "ok"
+        ? "Изменение: " + tech.change_pct.toFixed(2) + "% · диапазон $" + tech.low.toFixed(2) + "–$" + tech.high.toFixed(2) +
+          " · положение: " + tech.range_position_pct.toFixed(1) + "%"
+        : "нет данных"));
+      if (tech.status === "ok") markets.appendChild(mkEl("p", "n-source", formatLocalTime(tech.start_at) + " — " + formatLocalTime(tech.end_at)));
+      if (tech.status === "ok" && tech.possible_contract_roll) {
+        markets.appendChild(mkEl("p", "n-source", "⚠️ Возможное искажение изменения из-за смены контракта GC=F за период"));
+      }
+      markets.appendChild(mkEl("p", "n-source", "Часовые свечи GC=F; реакция приблизительная и не доказывает причинность."));
+      wrap.appendChild(markets);
+    }
+
+    if (rep.factors && rep.factors.length) {
+      var ranked = panelCard();
+      ranked.appendChild(mkEl("div", "sb-title", "⚡ Факторы по влиянию"));
+      var breadthLine = "Широта относится ко всему периоду.";
+      if (rep.factors.some(function (f) { return !f.horizon_from_ai; })) {
+        breadthLine += " Без AI горизонт принят как разовый.";
+      }
+      ranked.appendChild(mkEl("p", "n-source", breadthLine));
+      rep.factors.forEach(function (f) {
+        ranked.appendChild(mkEl("p", null, f.text));
+        ranked.appendChild(mkEl("p", "n-source", "⚡ Влияние: " + (Number.isFinite(f.score) ? f.score : "нет данных")));
+      });
+      wrap.appendChild(ranked);
+    }
 
     // 4. Факторы — два цветных блока рядом + причины на всю ширину
     var grid = mkEl("div", "factors-grid");
@@ -208,11 +267,28 @@
       var newsCard = panelCard();
       newsCard.appendChild(mkEl("div", "sb-title", "📌 Отобранные новости"));
       var list = mkEl("div", "news-list");
-      d.selected_news.slice(0, 6).forEach(function (n) {
+      d.selected_news.forEach(function (n) {
         var item = mkEl("div", "news-item");
         item.appendChild(mkEl("span", "pill n-sev " + String(n.severity || "MEDIUM").toLowerCase(), n.severity || "—"));
         var body = mkEl("div");
         body.appendChild(mkEl("div", "n-title", n.translated_title || n.title || ""));
+        if (n.severity === "CRITICAL" || n.severity === "HIGH") {
+          var reaction = n.market_reaction || {};
+          var reactionLabels = { consistent: "совпало", amplified: "усилилось", dampened: "ослабло (уже в цене)",
+            inverse: "обратная реакция", unknown: "нет ожидаемого направления", neutral: "нейтральное ожидание" };
+          var reactionLine = "📊 Реакция: нет данных";
+          if (reaction.status === "ok") {
+            reactionLine = "📊 Реакция: " + (reaction.windows || []).map(function (w) {
+              return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + w.hours + "ч";
+            }).join(" / ") + " · " + (reactionLabels[reaction.reaction_type] || "нет данных");
+            if (reaction.from_market_open) reactionLine += " · от открытия рынка";
+            if (reaction.shared_news_count > 1) reactionLine += " · реакция общая для " + pluralNews(reaction.shared_news_count);
+            if ((reaction.windows || []).some(function (w) { return w.possible_contract_roll; })) {
+              reactionLine += " · возможное искажение из-за смены контракта GC=F";
+            }
+          }
+          body.appendChild(mkEl("p", "n-source", reactionLine));
+        }
         if (n.source || n.link) {
           var srcLine = mkEl("div", "n-source", n.source || "");
           if (n.link) {

@@ -4,9 +4,11 @@ Text formatting functions for Telegram bot output.
 All functions that format data into Telegram-safe HTML strings live here.
 """
 import html
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from app.assets import get_asset
+from app.config import settings
 
 TELEGRAM_MESSAGE_LIMIT = 4000
 
@@ -253,6 +255,8 @@ def _build_news_period_report_text(
         "DIVERGING": "⚠️ Новостной нарратив расходится с ценовым действием",
         "UNKNOWN": "❔ Сравнить с ценой не удалось — нет технических данных",
     }.get(divergence, "❔ Сравнить с ценой не удалось — нет технических данных")
+    if divergence == "UNKNOWN" and (report.get("technical_period") or {}).get("status") == "ok":
+        divergence_line = "❔ Сопоставление новостного нарратива с ценой не определено"
 
     quality = report.get("data_quality") or {}
     quality_parts = []
@@ -264,12 +268,43 @@ def _build_news_period_report_text(
         quality_parts.append(f"{quality['headline_only']} только заголовков")
     quality_line = ", ".join(quality_parts) if quality_parts else None
 
-    analyzed_at = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5)))
+    from app.news_market_context import cross_asset_text, reaction_text, format_local_time, plural_news
+
+    report_tz = ZoneInfo(settings.PORTFOLIO_TIMEZONE)
+    analyzed_at = datetime.now(timezone.utc).astimezone(report_tz)
+    analyzed_offset = int(analyzed_at.utcoffset().total_seconds() // 3600)
 
     sorted_selected = list(selected or [])
     sorted_selected.sort(
         key=lambda item: _SEVERITY_ORDER.get(item.get("severity", "MEDIUM"), 99)
     )
+
+    measured = []
+    if "cross_asset" in report or "technical_period" in report:
+        measured = ["🌍 <b>Другие рынки</b>", html.escape(cross_asset_text(report.get("cross_asset"))), ""]
+        tech = report.get("technical_period") or {}
+        measured += ["📐 <b>Золото за выбранный период (GC=F)</b>"]
+        if tech.get("status") == "ok":
+            measured += [f"Изменение: {tech['change_pct']:+.2f}% · диапазон ${tech['low']:.2f}–${tech['high']:.2f}",
+                         f"Положение в диапазоне: {tech['range_position_pct']:.1f}%",
+                         f"Фактические границы: {format_local_time(tech['start_at'])} — {format_local_time(tech['end_at'])}"]
+            if tech.get("possible_contract_roll"):
+                measured.append("⚠️ Возможное искажение изменения из-за смены контракта GC=F за период")
+        else:
+            measured += ["нет данных"]
+        measured += ["", "Часовые свечи фьючерса GC=F; реакция приблизительная и не доказывает причинность.", ""]
+        for item in sorted_selected:
+            if item.get("severity") in {"CRITICAL", "HIGH"}:
+                measured += [html.escape(str(item.get("translated_title") or item.get("title") or "Новость")),
+                             html.escape(reaction_text(item.get("market_reaction"))), ""]
+    factors = report.get("factors") or []
+    if factors:
+        breadth_line = "Широта — движение других рынков за весь период."
+        if any(not f.get("horizon_from_ai") for f in factors):
+            breadth_line += " Горизонт без AI принят как разовый."
+        measured += ["⚡ <b>Факторы по влиянию</b>", breadth_line]
+        for factor in factors:
+            measured += [html.escape(factor["text"]), f"⚡ Влияние: {factor['score']:g}", ""]
 
     lines = [
         "📰 <b>AI News Analysis</b>",
@@ -278,13 +313,13 @@ def _build_news_period_report_text(
         html.escape(period_label),
         "",
         "📊 <b>Проанализировано:</b>",
-        f"• {news_count} новостей",
+        f"• {plural_news(news_count)}",
         *([f"• Качество данных: {html.escape(quality_line)}"] if quality_line else []),
         "",
         "🕒 <b>Время анализа:</b>",
-        f"{analyzed_at.strftime('%d.%m.%Y %H:%M')} GMT+5",
+        f"{analyzed_at.strftime('%d.%m.%Y %H:%M')} GMT{'+' if analyzed_offset >= 0 else ''}{analyzed_offset}",
         "",
-        "🤖 AI собрал и проанализировал все важные новости, влияющие на рынок золота (XAUUSD).",
+        "🤖 Отчёт по отобранным новостям, влияющим на рынок золота (XAUUSD).",
         "",
         "━━━━━━━━━━━━━━━━━━━━━━",
         "",
@@ -304,6 +339,7 @@ def _build_news_period_report_text(
         "",
         "━━━━━━━━━━━━━━━━━━━━━━",
         "",
+        *measured,
         "🧠 <b>Общий анализ новостей</b>",
         html.escape(str(report.get("general_analysis") or "Недостаточно данных для развёрнутого анализа.")),
         "",

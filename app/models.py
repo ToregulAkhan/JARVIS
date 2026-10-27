@@ -115,6 +115,7 @@ class GoldNewsCache(Base):
     relevant_to_gold = Column(Boolean, nullable=False)
     severity = Column(String(10), nullable=True)
     translated_title = Column(Text, nullable=True)
+    expected_direction = Column(String(7), nullable=True)
     processed_at = Column(DateTime, default=_utc_now)
 
     news = relationship("News")

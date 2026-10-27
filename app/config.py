@@ -174,7 +174,7 @@ class Settings:
     RSS_FEEDS = [
         "https://www.investing.com/rss/news.rss",
         "https://www.forexlive.com/feed/",
-        "https://feeds.reuters.com/reuters/businessNews",
+        "https://www.federalreserve.gov/feeds/press_monetary.xml",
         # FXStreet: реалтайм-новости по forex/commodities, включая XAU/USD напрямую.
         # cointelegraph убран - это крипта, не релевантна для золота, только шум.
         "https://www.fxstreet.com/rss",
@@ -212,7 +212,7 @@ class Settings:
         os.getenv("PERIOD_REPORT_CONTEXT_BUDGET_CHARS", "24000")
     )
     # Было 1500 — развёрнутый разбор физически не влезал и JSON обрезался.
-    PERIOD_REPORT_MAX_TOKENS: int = int(os.getenv("PERIOD_REPORT_MAX_TOKENS", "6000"))
+    PERIOD_REPORT_MAX_TOKENS: int = int(os.getenv("PERIOD_REPORT_MAX_TOKENS", "8000"))
 
     # ---------------- Интервал (для опционального планировщика) ----------------
 

@@ -12,7 +12,8 @@ def _check_gold_cache(db, news_id: int) -> GoldNewsCache | None:
 
 
 def _save_gold_cache(
-    db, news_id: int, relevant: bool, severity: str, translated_title: str | None
+    db, news_id: int, relevant: bool, severity: str, translated_title: str | None,
+    expected_direction: str | None = None,
 ) -> None:
     """Persist AI result so the same headline is never sent to the AI twice."""
     from app.models import _utc_now as _model_utc_now
@@ -21,6 +22,8 @@ def _save_gold_cache(
         existing.relevant_to_gold = relevant
         existing.severity = severity
         existing.translated_title = translated_title
+        if expected_direction in {"UP", "DOWN", "NEUTRAL"}:
+            existing.expected_direction = expected_direction
         existing.processed_at = _model_utc_now()
     else:
         db.add(GoldNewsCache(
@@ -28,6 +31,7 @@ def _save_gold_cache(
             relevant_to_gold=relevant,
             severity=severity,
             translated_title=translated_title,
+            expected_direction=expected_direction if expected_direction in {"UP", "DOWN", "NEUTRAL"} else None,
         ))
     db.commit()
 

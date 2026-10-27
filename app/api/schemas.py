@@ -17,7 +17,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.trade_validation import TradeInput, Price, Cash, Volume
-from app.ai_schemas import AssetReport, PeriodReport
+from app.ai_schemas import AssetReport, PeriodReport, PeriodFactor
 
 
 class COTReportResponse(BaseModel):
@@ -206,6 +206,10 @@ class SelectedNewsItem(BaseModel):
     link: Optional[str] = None
     severity: Optional[str] = None
     published_at: Optional[datetime] = None
+    news_id: Optional[int] = None
+    expected_direction: Optional[Literal["UP", "DOWN", "NEUTRAL"]] = None
+    source_tier: Optional[str] = None
+    market_reaction: Optional[dict[str, Any]] = None
 
 
 class NewsDataQuality(BaseModel):
@@ -216,10 +220,22 @@ class NewsDataQuality(BaseModel):
     headline_only: int = Field(ge=0)
 
 
+class ScoredNewsFactor(PeriodFactor):
+    score: Optional[float] = None
+    reaction_points: Optional[int] = None
+    breadth: Optional[int] = None
+    breadth_scope: Optional[str] = None
+    horizon_from_ai: Optional[bool] = None
+
+
 class NewsPeriodReport(PeriodReport):
     """AI report plus source metadata calculated by the server."""
 
     data_quality: Optional[NewsDataQuality] = None
+    factors: list[ScoredNewsFactor] = Field(default_factory=list)
+    cross_asset: Optional[dict[str, Any]] = None
+    technical_period: Optional[dict[str, Any]] = None
+    numeric_validation: Optional[str] = None
 
 
 class NewsPeriodResponse(BaseModel):

@@ -1,0 +1,33 @@
+{
+  "reports": [
+    {
+      "period_hours": 24,
+      "copy_used": true,
+      "ai_key_available": true,
+      "ai_calls": 59,
+      "classification_calls": 57,
+      "available_news": 145,
+      "oldest": "2026-10-26 23:43:11",
+      "newest": "2026-10-27 18:22:26",
+      "selected_count": 14,
+      "numeric_validation": "sanitized"
+    }
+  ],
+  "us10y": {
+    "ticker": "^TNX",
+    "status": "ok",
+    "hours": 24,
+    "requested_start": "2026-10-26T18:33:20.511632+00:00",
+    "requested_end": "2026-10-27T18:33:20.511632+00:00",
+    "unit": "bp",
+    "start_at": "2026-10-26T18:20:00+00:00",
+    "end_at": "2026-10-27T18:20:00+00:00",
+    "start_price": 4.98199987411499,
+    "last_price": 4.98799991607666,
+    "change": 0.6,
+    "high": 5.006999969482422,
+    "low": 4.9720001220703125,
+    "range_position_pct": 45.71,
+    "significant": false
+  }
+}

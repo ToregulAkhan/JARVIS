@@ -18,6 +18,7 @@ from app.ai_schemas import (
     PatternSignature,
     PeriodReport,
     SimilarSituation,
+    normalize_period_report_payload,
 )
 
 
@@ -185,8 +186,14 @@ class TestPeriodReport:
     def test_bad_sentiment_rejected(self):
         _assert_invalid(PeriodReport, dict(self.valid, sentiment="EXTREME"))
 
-    def test_main_reasons_too_short_rejected(self):
-        _assert_invalid(PeriodReport, dict(self.valid, main_reasons=["Только одно"]))
+    def test_main_reasons_minimum_is_one(self):
+        # Lowered from 3: remove_unsupported_sentences no longer pads with
+        # meta-statements, so the schema must accept whatever survives review.
+        r = PeriodReport.model_validate(dict(self.valid, main_reasons=["Только одно"]))
+        assert r.main_reasons == ["Только одно"]
+
+    def test_main_reasons_empty_rejected(self):
+        _assert_invalid(PeriodReport, dict(self.valid, main_reasons=[]))
 
     def test_main_reasons_too_long_rejected(self):
         _assert_invalid(PeriodReport, dict(self.valid, main_reasons=list("ABCDEF")))
@@ -325,6 +332,85 @@ class TestSimilarSituation:
 
     def test_extra_keys_rejected(self):
         _assert_invalid(SimilarSituation, dict(self.valid, extra="no"))
+
+
+# ---------------------------------------------------------------------------
+# normalize_period_report_payload — enum typo tolerance
+# ---------------------------------------------------------------------------
+
+
+class TestNormalizePeriodReportPayload:
+    def test_horizon_typo_corrected(self):
+        raw = {"factors": [{"text": "x", "horizon": "tend_confimation"}]}
+        result = normalize_period_report_payload(raw)
+        assert result["factors"][0]["horizon"] == "trend_confirmation"
+
+    def test_horizon_unrecognizable_falls_back_to_none(self):
+        raw = {"factors": [{"text": "x", "horizon": "completely_made_up_value"}]}
+        result = normalize_period_report_payload(raw)
+        assert result["factors"][0]["horizon"] is None
+
+    def test_horizon_absent_key_left_untouched(self):
+        raw = {"factors": [{"text": "x"}]}
+        result = normalize_period_report_payload(raw)
+        assert "horizon" not in result["factors"][0]
+
+    def test_reaction_type_and_polarity_typos_corrected(self):
+        raw = {"factors": [{"text": "x", "reaction_type": "consistant", "polarity": "positiv"}]}
+        result = normalize_period_report_payload(raw)
+        assert result["factors"][0]["reaction_type"] == "consistent"
+        assert result["factors"][0]["polarity"] == "positive"
+
+    def test_sentiment_typo_corrected(self):
+        raw = {"sentiment": "bullish "}
+        result = normalize_period_report_payload(raw)
+        assert result["sentiment"] == "BULLISH"
+
+    def test_sentiment_missing_inferred_from_factor_polarity(self):
+        raw = {"factors": [{"text": "a", "polarity": "negative"}, {"text": "b", "polarity": "negative"},
+                            {"text": "c", "polarity": "positive"}]}
+        result = normalize_period_report_payload(raw)
+        assert result["sentiment"] == "BEARISH"
+
+    def test_sentiment_missing_inferred_from_technical_change(self):
+        raw = {"factors": []}
+        result = normalize_period_report_payload(raw, technical={"change_pct": 1.5})
+        assert result["sentiment"] == "BULLISH"
+
+    def test_sentiment_missing_no_signal_defaults_neutral(self):
+        raw = {"factors": []}
+        result = normalize_period_report_payload(raw, technical={"change_pct": 0.01})
+        assert result["sentiment"] == "NEUTRAL"
+
+    def test_sentiment_vs_technical_typo_corrected(self):
+        raw = {"sentiment": "NEUTRAL", "sentiment_vs_technical": "alined"}
+        result = normalize_period_report_payload(raw)
+        assert result["sentiment_vs_technical"] == "ALIGNED"
+
+    def test_sentiment_vs_technical_missing_defaults_unknown(self):
+        raw = {"sentiment": "NEUTRAL"}
+        result = normalize_period_report_payload(raw)
+        assert result["sentiment_vs_technical"] == "UNKNOWN"
+
+    def test_missing_list_and_text_fields_defaulted_so_validation_proceeds(self):
+        raw = {"sentiment": "NEUTRAL"}
+        result = normalize_period_report_payload(raw)
+        assert result["main_reasons"] == []
+        assert result["positive_factors"] == []
+        assert result["negative_factors"] == []
+        assert result["general_analysis"] == ""
+
+    def test_normalized_payload_then_validates_successfully(self):
+        raw = {
+            "main_reasons": ["Единственная причина."],
+            "sentiment": "bullish",
+            "factors": [{"text": "DXY укрепился.", "news_ids": [1], "horizon": "tend_confimation",
+                         "reaction_type": "consistant", "polarity": "positiv"}],
+        }
+        normalized = normalize_period_report_payload(raw, technical={"change_pct": 0.5})
+        report = PeriodReport.model_validate(normalized)
+        assert report.sentiment == "BULLISH"
+        assert report.factors[0].horizon == "trend_confirmation"
 
 
 if __name__ == "__main__":

@@ -34,7 +34,12 @@ from app.ai_analyzer import (
     synthesize_asset_report,
     synthesize_news_period_report,
     classify_gold_news_item,
+    classify_gold_news_direction,
+    _looks_russian,
+    _translate_text_to_russian_if_english,
 )
+from app.news_market_context import get_news_market_context
+from app.news_sources import source_tier
 from app.gold_news_cache import _check_gold_cache, _save_gold_cache
 from app.article_fetcher import fetch_article_text
 from app.assets import all_tickers, get_asset, is_relevant_to_asset, normalize_ticker
@@ -300,6 +305,53 @@ async def async_get_technical_summary(asset: str):
     return await run_blocking(_sync_get_technical_summary, asset)
 
 
+async def _backfill_selected_directions(db, selected):
+    """Query only missing directions for the selected CRITICAL/HIGH headlines."""
+    for item in selected:
+        if item.get("severity") not in {"CRITICAL", "HIGH"} or item.get("expected_direction") in {"UP", "DOWN", "NEUTRAL"}:
+            continue
+        try:
+            direction = await run_blocking(classify_gold_news_direction, item.get("title") or "")
+            if direction in {"UP", "DOWN", "NEUTRAL"}:
+                item["expected_direction"] = direction
+                cached = _check_gold_cache(db, item["news_id"])
+                if cached is not None:
+                    cached.expected_direction = direction
+                    db.commit()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Direction backfill unavailable: %s", type(exc).__name__)
+
+
+async def _backfill_selected_translations(db, selected):
+    """Re-translate selected CRITICAL/HIGH headlines whose cached translated_title
+    was never actually translated (the fast model echoed the English title back)."""
+    for item in selected:
+        if item.get("severity") not in {"CRITICAL", "HIGH"} or _looks_russian(item.get("translated_title")):
+            continue
+        source_title = item.get("title") or item.get("translated_title") or ""
+        if not source_title:
+            continue
+        try:
+            translated = await run_blocking(
+                _translate_text_to_russian_if_english, source_title,
+                label="gold_news_translation_backfill",
+            )
+            if translated and _looks_russian(translated):
+                item["translated_title"] = translated
+                cached = _check_gold_cache(db, item["news_id"])
+                if cached is not None:
+                    cached.translated_title = translated
+                    db.commit()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Translation backfill unavailable: %s", type(exc).__name__)
+
+
 async def async_send_signals_to_telegram(signals: list, db, asset: str | None = None) -> None:
     """send_signals_to_telegram does synchronous `requests.post` calls (Telegram
     HTTP API) plus, for each strong signal, a synchronous RSI chart render —
@@ -341,6 +393,38 @@ async def async_portfolio_summary(db, asset: str = "XAUUSD", days: int = 30) -> 
 # report rather than an error.
 
 
+def _entry_source(entry):
+    item = entry[2]
+    source = item.get("source") if isinstance(item, dict) else getattr(item, "source", None)
+    return source or ""
+
+
+def _cap_source_share(pool):
+    """One RSS feed covering the same event from 5 angles should not crowd out
+    everything else. Caps the most frequent source at <=50% of the final
+    (already time-sorted) selection — but only when a different source of the
+    same importance is actually present; with one source there is no
+    alternative to diversify into, so nothing is dropped. The cap is the count
+    of every OTHER source combined (not a fixed share of the original pool),
+    since capping against the original size can still leave the dominant
+    source above 50% once its own excess is removed."""
+    sources = [_entry_source(e) for e in pool]
+    distinct = set(sources)
+    if len(pool) < 2 or len(distinct) < 2:
+        return pool
+    counts = {s: sources.count(s) for s in distinct}
+    dominant = max(counts, key=counts.get)
+    limit = len(pool) - counts[dominant]  # everyone else, combined
+    capped, seen = [], 0
+    for entry, source in zip(pool, sources):
+        if source == dominant:
+            seen += 1
+            if seen > limit:
+                continue
+        capped.append(entry)
+    return capped
+
+
 def select_news_for_period(items: list[dict], hours: int) -> list[dict]:
     """Select the most relevant Gold news items for a given time window."""
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
@@ -352,7 +436,7 @@ def select_news_for_period(items: list[dict], hours: int) -> list[dict]:
         if published_at is None:
             return None
         if published_at.tzinfo is not None:
-            published_at = published_at.replace(tzinfo=None)
+            published_at = published_at.astimezone(timezone.utc).replace(tzinfo=None)
 
         relevant_to_gold = (item.get("relevant_to_gold", True) if isinstance(item, dict)
                             else getattr(item, "relevant_to_gold", True))
@@ -384,21 +468,21 @@ def select_news_for_period(items: list[dict], hours: int) -> list[dict]:
         if not pool:
             pool = [entry for entry in normalized if entry[1] in {"HIGH", "MEDIUM", "CRITICAL"}]
         pool.sort(key=lambda entry: entry[0], reverse=True)
-        return [item for _, _, item in pool]
+        return [item for _, _, item in _cap_source_share(pool)]
 
     critical = [entry for entry in within_window if entry[1] == "CRITICAL"]
     if not critical:
         critical = [entry for entry in normalized if entry[1] == "CRITICAL"]
     if critical:
         critical.sort(key=lambda entry: entry[0], reverse=True)
-        return [item for _, _, item in critical]
+        return [item for _, _, item in _cap_source_share(critical)]
 
     # Нет ни одной CRITICAL — fallback на HIGH, чтобы не возвращать пусто
     high = [entry for entry in within_window if entry[1] == "HIGH"]
     if not high:
         high = [entry for entry in normalized if entry[1] == "HIGH"]
     high.sort(key=lambda entry: entry[0], reverse=True)
-    return [item for _, _, item in high]
+    return [item for _, _, item in _cap_source_share(high)]
 
 
 def _aggregate_fallback(items: list[dict]) -> dict:
@@ -602,6 +686,24 @@ async def _enrich_selected_with_article_text(db: Session, selected: list[dict]) 
     return selected
 
 
+def _stratify_by_published_day(news_items):
+    """Round-robin across calendar days (oldest day first, newest-within-day
+    first as the tiebreak) instead of a flat chronological list — see the
+    comment at its call site in async_generate_news_period_report."""
+    buckets: dict = {}
+    for item in news_items:
+        published = getattr(item, "published_at", None)
+        day = published.date() if published else None
+        buckets.setdefault(day, []).append(item)
+    columns = [buckets[day] for day in sorted(buckets, key=lambda d: (d is None, d))]
+    result = []
+    for row in range(max(len(column) for column in columns)):
+        for column in columns:
+            if row < len(column):
+                result.append(column[row])
+    return result
+
+
 @database_unit
 async def async_generate_news_period_report(db: Session, hours: int = 24) -> dict:
     """Generate a single Gold-news summary for a selected period."""
@@ -622,14 +724,40 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
         720: 900,
     }
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
-    query = db.query(News).filter(News.archived_at.is_(None), News.published_at >= cutoff).order_by(News.published_at.desc())
     limit = _PERIOD_QUERY_LIMITS.get(hours, 300)
-    if hasattr(query, "limit"):
-        query = query.limit(limit)
-    news_items = query.all()
+    base_filter = (News.archived_at.is_(None), News.published_at >= cutoff)
+    total_count = db.query(News).filter(*base_filter).count()
+    if total_count <= limit:
+        news_items = db.query(News).filter(*base_filter).order_by(News.published_at.desc()).all()
+    else:
+        # A flat "ORDER BY published_at DESC LIMIT N" silently drops the OLDER
+        # half of a long period once candidates exceed the cap — a 30-day
+        # window with >900 candidates would only ever see its newest ~15 days.
+        # Fetch a proportional share per calendar day instead, so every day in
+        # the window gets representation in the candidate pool regardless of
+        # how article-heavy the most recent days were.
+        days = max(1, hours // 24)
+        per_day = max(1, limit // days)
+        news_items = []
+        for day in range(days):
+            day_start = cutoff + timedelta(days=day)
+            day_end = day_start + timedelta(days=1)
+            news_items.extend(
+                db.query(News)
+                .filter(News.archived_at.is_(None), News.published_at >= day_start, News.published_at < day_end)
+                .order_by(News.published_at.desc())
+                .limit(per_day)
+                .all()
+            )
 
     if not news_items:
         return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    # Classify in a round-robin across calendar days (not strictly newest-first):
+    # if an AI classification budget runs out partway through, it should have
+    # touched every day in the window by then, not exhausted itself on the
+    # single most recent day first.
+    news_items = _stratify_by_published_day(news_items)
 
     # Network classification is offloaded; the AI adapter shares a process-wide
     # limit. Cache operations run on the DB-owning worker, not the server loop.
@@ -646,6 +774,7 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
                     "source": item.source,
                     "link": item.link,
                     "severity": cached.severity or "HIGH",
+                    "expected_direction": getattr(cached, "expected_direction", None),
                     "published_at": item.published_at,
                     # RSS-описание: первый уровень fallback’а, если полный текст
                     # статьи вытянуть не удалось.
@@ -662,6 +791,7 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
                 result.get("relevant_to_gold", False),
                 result.get("severity") or "HIGH",
                 result.get("translated_title"),
+                expected_direction=result.get("expected_direction"),
             )
         if not result.get("relevant_to_gold"):
             return None
@@ -672,6 +802,7 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
             "source": item.source,
             "link": item.link,
             "severity": result.get("severity") or "HIGH",
+            "expected_direction": result.get("expected_direction"),
             "published_at": item.published_at,
             "summary": getattr(item, "summary", None),
         }
@@ -685,6 +816,11 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     selected = select_news_for_period(classified, hours)
     if not selected:
         return {"empty": True, "message": "Новостей за выбранный период не найдено."}
+
+    await _backfill_selected_directions(db, selected)
+    await _backfill_selected_translations(db, selected)
+    for item in selected:
+        item["source_tier"] = source_tier(item.get("link"), item.get("source"))
 
     # For long periods (15d/30d), also fetch calendar events from the archive
     calendar_events = None
@@ -721,22 +857,23 @@ async def async_generate_news_period_report(db: Session, hours: int = 24) -> dic
     # итогового отобранного списка (десятки, а не сотни кандидатов).
     selected = await _enrich_selected_with_article_text(db, selected)
 
-    # The period-report prompt has always documented an optional "technical"
-    # block for comparing the news narrative against actual price action, but
-    # nothing was ever fetching or passing it — the model only ever saw the
-    # narrative side. Best-effort: a missing technical snapshot degrades to
-    # sentiment_vs_technical="UNKNOWN" rather than breaking the report.
-    technical: dict | None = None
+    # One shared hourly history per ticker; the dashboard summary stays separate.
+    technical = {"status": "unavailable", "hours": hours}
+    cross_asset = {}
     try:
-        technical = await async_get_technical_summary("XAUUSD")
+        context = await run_blocking(get_news_market_context, selected, hours)
+        selected = context["news_items"]
+        technical = context["technical"]
+        cross_asset = context["cross_asset"]
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        logger.warning("Technical summary unavailable for period report: %s", exc)
+        logger.warning("Market context unavailable for period report: %s", type(exc).__name__)
 
     report = await run_blocking(
         synthesize_news_period_report,
         selected, asset="XAUUSD", calendar_events=calendar_events, technical=technical,
+        cross_asset=cross_asset,
     )
     return {
         "empty": False,
