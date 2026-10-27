@@ -354,15 +354,13 @@ def select_news_for_period(items: list[dict], hours: int) -> list[dict]:
         if published_at.tzinfo is not None:
             published_at = published_at.replace(tzinfo=None)
 
-        relevant_to_gold = getattr(item, "relevant_to_gold", True)
-        if relevant_to_gold is None and isinstance(item, dict):
-            relevant_to_gold = item.get("relevant_to_gold", True)
+        relevant_to_gold = (item.get("relevant_to_gold", True) if isinstance(item, dict)
+                            else getattr(item, "relevant_to_gold", True))
         if not relevant_to_gold:
             return None
 
-        severity = getattr(item, "severity", "HIGH")
-        if severity is None and isinstance(item, dict):
-            severity = item.get("severity", "HIGH")
+        severity = (item.get("severity", "HIGH") if isinstance(item, dict)
+                    else getattr(item, "severity", "HIGH"))
         severity = severity or "HIGH"
         if severity not in {"CRITICAL", "HIGH", "MEDIUM"}:
             severity = "HIGH"

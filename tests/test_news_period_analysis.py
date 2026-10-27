@@ -57,6 +57,18 @@ def test_select_news_for_period_falls_back_to_high_when_no_critical_exist():
     assert [item.id for item in selected] == [1]
 
 
+@pytest.mark.parametrize("hours,expected", [(24, [1, 2, 3]), (120, [1]), (360, [1]), (720, [1])])
+def test_selector_reads_dictionary_severity_and_relevance(hours, expected):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    items = [dict(id=i, published_at=now - timedelta(hours=i), severity=severity,
+                  relevant_to_gold=i != 4)
+             for i, severity in enumerate(["CRITICAL", "HIGH", "MEDIUM", "CRITICAL"], 1)]
+    assert [n["id"] for n in async_helpers.select_news_for_period(items, hours)] == expected
+    without_critical = [n for n in items if n["severity"] != "CRITICAL"]
+    if hours > 24:
+        assert [n["id"] for n in async_helpers.select_news_for_period(without_critical, hours)] == [2]
+
+
 def test_synthesize_news_period_report_falls_back_when_ai_unavailable(monkeypatch):
     monkeypatch.setattr(ai_analyzer, "_call_completion", lambda *args, **kwargs: None)
 
