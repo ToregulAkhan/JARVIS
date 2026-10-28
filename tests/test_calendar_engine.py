@@ -162,6 +162,84 @@ class TestTimezoneConversion:
                     assert results[0]["time"] == "00:00"
                     assert results[0]["event"] == "President Trump Speaks"
 
+    def test_time_utc_field_is_the_real_utc_instant_not_gmt5_relabeled(self):
+        """"time_utc" must be the event's actual UTC instant — NOT the
+        GMT+5 display clock re-stamped as if it were UTC (the bug: a
+        countdown built from "time" by re-stamping it onto UTC silently
+        added +5h to every delta)."""
+        target_tz = timezone(timedelta(hours=5))
+        local_now = datetime(2026, 10, 28, 16, 34, 0, tzinfo=target_tz)
+        with patch("app.calendar_engine.datetime") as mock_dt:
+            def mock_now(tz=None):
+                return local_now if tz == target_tz else datetime.now(tz)
+            mock_dt.now = mock_now
+            mock_dt.fromisoformat = datetime.fromisoformat
+
+            event_data = [
+                {"date": "2026-10-28T14:00:00-04:00", "country": "USD",
+                 "title": "Federal Funds Rate", "impact": "High", "forecast": "", "previous": ""},
+            ]
+            _clear_cache()
+            with patch("requests.get") as mock_get:
+                mock_get.return_value = _make_response(event_data)
+                with patch("app.calendar_engine.time.monotonic", return_value=3000.0):
+                    results = get_today_events(offset_hours=5)
+
+        assert len(results) == 1
+        assert results[0]["time"] == "23:00"  # GMT+5 display clock
+        assert results[0]["time_utc"] == datetime(2026, 10, 28, 18, 0, 0, tzinfo=timezone.utc)
+
+    def test_time_utc_correct_before_us_dst_fallback(self):
+        """DST ends in the US on 2026-11-01 (EDT -04:00 -> EST -05:00).
+        Before the switch, the feed's NY offset is still -04:00 — the
+        UTC conversion must use that, not a stale assumption."""
+        target_tz = timezone(timedelta(hours=5))
+        local_now = datetime(2026, 10, 31, 12, 0, 0, tzinfo=target_tz)
+        with patch("app.calendar_engine.datetime") as mock_dt:
+            def mock_now(tz=None):
+                return local_now if tz == target_tz else datetime.now(tz)
+            mock_dt.now = mock_now
+            mock_dt.fromisoformat = datetime.fromisoformat
+
+            event_data = [
+                {"date": "2026-10-31T14:00:00-04:00", "country": "USD",
+                 "title": "Federal Funds Rate", "impact": "High", "forecast": "", "previous": ""},
+            ]
+            _clear_cache()
+            with patch("requests.get") as mock_get:
+                mock_get.return_value = _make_response(event_data)
+                with patch("app.calendar_engine.time.monotonic", return_value=4000.0):
+                    results = get_today_events(offset_hours=5)
+
+        assert len(results) == 1
+        assert results[0]["time_utc"] == datetime(2026, 10, 31, 18, 0, 0, tzinfo=timezone.utc)
+
+    def test_time_utc_correct_after_us_dst_fallback(self):
+        """After 2026-11-01, the feed's NY offset becomes -05:00 (EST) —
+        the same wall-clock hour now maps to a DIFFERENT UTC instant than
+        it would have under EDT; the conversion must follow the feed's
+        own offset, not a hardcoded one."""
+        target_tz = timezone(timedelta(hours=5))
+        local_now = datetime(2026, 11, 2, 12, 0, 0, tzinfo=target_tz)
+        with patch("app.calendar_engine.datetime") as mock_dt:
+            def mock_now(tz=None):
+                return local_now if tz == target_tz else datetime.now(tz)
+            mock_dt.now = mock_now
+            mock_dt.fromisoformat = datetime.fromisoformat
+
+            event_data = [
+                {"date": "2026-11-02T13:00:00-05:00", "country": "USD",
+                 "title": "Federal Funds Rate", "impact": "High", "forecast": "", "previous": ""},
+            ]
+            _clear_cache()
+            with patch("requests.get") as mock_get:
+                mock_get.return_value = _make_response(event_data)
+                with patch("app.calendar_engine.time.monotonic", return_value=5000.0):
+                    results = get_today_events(offset_hours=5)
+
+        assert len(results) == 1
+        assert results[0]["time_utc"] == datetime(2026, 11, 2, 18, 0, 0, tzinfo=timezone.utc)
+
 
 # ---------------------------------------------------------------------------
 # Cache tests

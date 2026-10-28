@@ -564,36 +564,37 @@ def _find_order_blocks(
 
 
 def _news_risk_block() -> str:
-    """Return formatted news risk string using calendar_engine cache."""
+    """Return formatted news risk string using calendar_engine cache.
+
+    Countdown math MUST happen entirely in UTC, on both sides, using the
+    event's real aware timestamp ("time_utc") — never by re-stamping the
+    display-only local "HH:MM" string onto "now"'s date (that silently
+    added the user's +5h offset to every countdown, and also broke
+    around local-midnight-crossing events)."""
     try:
         events = get_today_events(min_importance="high", allowed_currencies={"USD"})
         if not events:
             return "No High Impact News"
 
         now = pd.Timestamp.now(tz="UTC")
+        offset_hours = settings.USER_TIMEZONE_OFFSET_HOURS
         lines: list[str] = []
         for e in events:
-            evt_time = e.get("time", "")
-            if not evt_time:
-                continue
-            try:
-                evt_dt = pd.Timestamp.now(tz="UTC").replace(
-                    hour=int(evt_time.split(":")[0]),
-                    minute=int(evt_time.split(":")[1]),
-                )
-            except Exception:
+            evt_dt = e.get("time_utc")
+            if evt_dt is None:
                 continue
 
-            delta = (evt_dt - now).total_seconds()
+            delta = (pd.Timestamp(evt_dt) - now).total_seconds()
             if delta < 0:
-                lines.append(f"🔴 {e['event']} ({e['country']}) — started")
+                lines.append(f"🔴 {e['event']} ({e['country']}) — началось")
             else:
                 hours = int(delta // 3600)
                 minutes = int((delta % 3600) // 60)
                 # Only show if in the next 12 hours
                 if hours < 12:
                     lines.append(
-                        f"🔴 {e['event']} ({e['country']}) — in {hours}h {minutes}m"
+                        f"🔴 {e['event']} ({e['country']}) — через {hours}ч {minutes}м "
+                        f"({e['time']} GMT{offset_hours:+d})"
                     )
 
         return "\n".join(lines) if lines else "No High Impact News"

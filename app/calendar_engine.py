@@ -387,8 +387,10 @@ def get_today_events(
     Returns
     -------
     list[dict]
-        Each dict has keys: time (local HH:MM), country (Russian name),
-        currency, event, importance, forecast, previous.
+        Each dict has keys: time (local HH:MM), time_utc (aware UTC
+        datetime — for any countdown/"time until" math; "time" is
+        display-only local wall clock, never for arithmetic), country
+        (Russian name), currency, event, importance, forecast, previous.
         Returns an empty list on any error.
     """
     data = _fetch_calendar_raw(CALENDAR_URL)
@@ -432,6 +434,7 @@ def get_today_events(
         result.append(
             {
                 "time": local_dt.strftime("%H:%M"),
+                "time_utc": dt_feed.astimezone(timezone.utc),
                 "country": _country_name_ru(currency, title),
                 "currency": currency,
                 "event": title,
