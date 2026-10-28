@@ -204,6 +204,16 @@ def test_main_ai_payload_has_no_leaked_english_labels_and_carries_position(monke
     assert "buy_liquidity" not in payload and "sell_liquidity" not in payload
     assert "ликвидность сверху" in payload and "ликвидность снизу" in payload
 
+    # Every non-SMC English KEY name is Russian too — "alignment" leaked
+    # verbatim into a live summary's prose. OB/FVG/confluence/premium_
+    # discount keep their SMC-exempt English keys.
+    for english_key in ("price", "structures_with_recency", "alignment", "momentum",
+                        "divergence", "verdict", "data_source", "zones", "scenarios"):
+        assert english_key not in payload, f"English key leaked: {english_key}"
+    for russian_key in ("цена", "структуры_по_тф", "согласованность ТФ", "импульс",
+                        "дивергенция", "вердикт", "источник_данных", "зоны", "сценарии"):
+        assert russian_key in payload, f"missing Russian key: {russian_key}"
+
 
 def test_get_market_analysis_service_strips_events_and_stays_json_serializable():
     """app/api/service.py:get_market_analysis_service already strips the

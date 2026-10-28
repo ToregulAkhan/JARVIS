@@ -1551,9 +1551,13 @@ STRICT RULES:
   similar. Every claim you make must follow DIRECTLY from a specific
   field in the JSON above.
 - You MUST mention the nearest resistance zone AND the nearest support
-  zone from "zones" (resistance_above[0] / support_below[0]), and what a
+  zone from "зоны" (resistance_above[0] / support_below[0]), and what a
   break of EACH one would mean structurally (using the matching
-  scenario's trigger from "scenarios" if one exists for that direction).
+  scenario's trigger from "сценарии" if one exists for that direction).
+- Every scenario's "trigger" already states the exact direction (выше/
+  ниже) and price. If you restate a trigger, copy that direction
+  EXACTLY — never flip it (a bullish trigger is a close ABOVE its price,
+  a bearish one is a close BELOW its price; do not swap them).
 - "bullish_ob"/"bearish_ob"/"bullish_fvg"/"bearish_fvg" each already
   carry a "position" field ("выше цены"/"ниже цены"/"цена внутри")
   computed by code. If you state where one sits relative to price, you
@@ -1562,7 +1566,7 @@ STRICT RULES:
   words — do NOT also echo the literal "position" value again in
   parentheses right after (e.g. never write "... внутри уровня (цена
   внутри)...").
-- "scenarios" lists every scenario with its own probability_pct. Only
+- "сценарии" lists every scenario with its own probability_pct. Only
   the scenario with the SINGLE HIGHEST probability_pct may be called
   "вероятен"/"вероятное"/etc. (any word sharing the root "вероятн"). If
   you mention any OTHER scenario, call it "возможен (N%)" using ITS OWN
@@ -1601,36 +1605,6 @@ def _find_forbidden_word(sentence: str) -> str | None:
     return None
 
 
-def _sanitize_summary(summary: str, fallback: str) -> str:
-    """Safety net: drop only the SENTENCE containing a forbidden word, not
-    the whole summary — one stray word among 5 sentences shouldn't throw
-    away the other 4. SMC terms that legitimately contain "buy"/"sell"
-    ("buy-side liquidity", "Buy Stops") are never flagged (see
-    _ALLOWED_LIQUIDITY_PATTERNS). Falls back entirely only if fewer than
-    2 sentences remain after dropping — and only when something was
-    actually dropped, so a short-but-clean summary is never penalized
-    just for being short."""
-    sentences = re.split(r"(?<=[.!?])\s+", summary.strip())
-    kept: list[str] = []
-    dropped_any = False
-    for sentence in sentences:
-        word = _find_forbidden_word(sentence)
-        if word:
-            logger.warning(
-                "AI market_analysis summary: dropping sentence for forbidden word '%s': %r",
-                word, sentence,
-            )
-            dropped_any = True
-            continue
-        kept.append(sentence)
-
-    if not dropped_any:
-        return summary
-    if len(kept) < 2:
-        return fallback
-    return " ".join(kept)
-
-
 _CONFLUENCE_LEAK_PHRASES = ("недостаток информации", "не хватает информации", "нехватка информации")
 
 
@@ -1648,14 +1622,15 @@ def _strip_confluence_leak(text: str) -> str:
 
 
 _DIRECTION_WORD_RE = re.compile(r"\b(над|под|выше|ниже)\b", re.IGNORECASE)
-_DIRECTION_OPPOSITE = {"над": "под", "под": "над", "выше": "ниже", "ниже": "выше"}
 
 
 def _known_ranges_with_position(data: dict) -> list[tuple[float, float, str]]:
     """Every (low, high, "above"/"below") triple from the OB/FVG/zone
     ranges in an AI payload, skipping any whose price sits INSIDE the
-    range (position would be ambiguous, nothing to verify)."""
-    current_price = data.get("price")
+    range (position would be ambiguous, nothing to verify). Accepts
+    either the main payload's Russian-keyed "цена"/"зоны" or the
+    scenarios payload's "price"/"zones" — both feed this same check."""
+    current_price = data.get("цена", data.get("price"))
     if current_price is None:
         return []
     out: list[tuple[float, float, str]] = []
@@ -1669,7 +1644,7 @@ def _known_ranges_with_position(data: dict) -> list[tuple[float, float, str]]:
         if lo <= current_price <= hi:
             continue
         out.append((lo, hi, "above" if lo > current_price else "below"))
-    zones = data.get("zones") or {}
+    zones = data.get("зоны", data.get("zones")) or {}
     for group in ("resistance_above", "support_below"):
         for z in zones.get(group, []):
             r = _parse_range(z.get("range"))
@@ -1682,31 +1657,73 @@ def _known_ranges_with_position(data: dict) -> list[tuple[float, float, str]]:
     return out
 
 
-def _fix_position_claims(text: str, data: dict) -> str:
-    """Safety net: for every known range, if the text states the WRONG
-    direction word near its mention (e.g. "над ценой" for a range that's
-    actually below price), swap in the correct opposite word. Catches the
-    model getting above/below backwards despite the explicit "position"
-    field in the payload."""
+def _sentence_has_wrong_position_claim(sentence: str, data: dict) -> bool:
+    """True if `sentence` states the WRONG direction word near a known
+    range's mention (e.g. "над ценой" for a range that's actually below
+    price) — the model getting above/below backwards despite the
+    explicit "position" field in the payload. Swapping just the word
+    used to risk leaving a sentence that still asserts something false
+    nearby (e.g. a wrong trigger implication) — the whole sentence is
+    dropped instead (see _drop_flawed_sentences)."""
     for lo, hi, position in _known_ranges_with_position(data):
         pattern = re.compile(rf"{lo:.2f}".replace(".", r"\.") + r"\s*[-–—]\s*" + rf"{hi:.2f}".replace(".", r"\."))
-        for m in pattern.finditer(text):
-            window_start = m.end()
-            window = text[window_start:window_start + 60]
+        for m in pattern.finditer(sentence):
+            window = sentence[m.end():m.end() + 60]
             dm = _DIRECTION_WORD_RE.search(window)
             if not dm:
                 continue
             word_lower = dm.group(0).lower()
             claimed = "above" if word_lower in ("над", "выше") else "below"
-            if claimed == position:
+            if claimed != position:
+                return True
+    return False
+
+
+_TRIGGER_DIRECTION_WORD_RE = re.compile(r"(выше|ниже)\s*(\d+(?:[.,]\d+)?)", re.IGNORECASE)
+_TRIGGER_CONTEXT_WORDS_RE = re.compile(r"закрыти\w*|пробо\w*", re.IGNORECASE)
+
+
+def _payload_scenarios(payload: dict) -> list[dict]:
+    """The scenarios list, whether under the main payload's Russian
+    "сценарии" or the scenarios payload's "scenarios" key."""
+    return payload.get("сценарии", payload.get("scenarios")) or []
+
+
+def _scenario_trigger_directions(payload: dict) -> dict[float, str]:
+    """price -> correct "выше"/"ниже", read directly from every
+    scenario's own trigger text in the payload (e.g. "закрытие 4H/D1
+    выше 4075.10" -> {4075.10: "выше"})."""
+    truth: dict[float, str] = {}
+    for s in _payload_scenarios(payload):
+        trigger = s.get("trigger") or ""
+        for m in _TRIGGER_DIRECTION_WORD_RE.finditer(trigger):
+            try:
+                price = round(float(m.group(2).replace(",", ".")), 2)
+            except ValueError:
                 continue
-            replacement = _DIRECTION_OPPOSITE[word_lower]
-            if dm.group(0)[0].isupper():
-                replacement = replacement.capitalize()
-            abs_start = window_start + dm.start()
-            abs_end = window_start + dm.end()
-            text = text[:abs_start] + replacement + text[abs_end:]
-    return text
+            truth[price] = m.group(1).lower()
+    return truth
+
+
+def _sentence_has_wrong_trigger_direction(sentence: str, payload: dict) -> bool:
+    """True if `sentence` describes a закрытие/пробой "выше"/"ниже" some
+    price that CONTRADICTS that price's direction in a scenario's own
+    trigger (e.g. a bullish trigger says "выше 4075.10" but the sentence
+    claims the bullish scenario needs a close BELOW 4075.10)."""
+    if not _TRIGGER_CONTEXT_WORDS_RE.search(sentence):
+        return False
+    truth = _scenario_trigger_directions(payload)
+    if not truth:
+        return False
+    for m in _TRIGGER_DIRECTION_WORD_RE.finditer(sentence):
+        try:
+            price = round(float(m.group(2).replace(",", ".")), 2)
+        except ValueError:
+            continue
+        correct = truth.get(price)
+        if correct and correct != m.group(1).lower():
+            return True
+    return False
 
 
 _POSITION_PAREN_RE = re.compile(r"\s*\((цена внутри|выше цены|ниже цены)\)", re.IGNORECASE)
@@ -1752,13 +1769,11 @@ def _ai_summarize(data: dict, fallback: str) -> str:
     except Exception:
         return fallback
 
-    summary = _sanitize_summary(summary, fallback)
+    summary = _strip_confluence_leak(summary)
+    summary = _drop_flawed_sentences(summary, fallback, data)
     if summary == fallback:
         return fallback
-    summary = _strip_confluence_leak(summary)
-    summary = _fix_position_claims(summary, data)
     summary = _strip_duplicate_position_tag(summary)
-    summary = _fix_non_top_probability_wording(summary, data)
     return summary
 
 
@@ -1794,6 +1809,8 @@ STRICT RULES:
 - Only the scenario with the SINGLE HIGHEST probability_pct may be called
   "вероятен" or "наиболее вероятен". If you mention any OTHER scenario,
   call it "возможен (N%)" using ITS OWN probability_pct — never "вероятен".
+- If you reference a trigger's direction (выше/ниже), copy it EXACTLY
+  from that scenario's own "trigger" field — never flip it.
 - Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
   FVG, confluence, BOS, CHoCH, premium/discount, liquidity.
 - Max 2 sentences.
@@ -1912,16 +1929,10 @@ _SCENARIO_NAME_KEYWORDS = [
 ]
 
 
-def _fix_non_top_probability_wording(text: str, payload: dict) -> str:
-    """Safety net: "вероятен"/"вероятное"/"наиболее вероятен" (any form
-    sharing the "вероятн" root) may only describe the scenario with the
-    single highest probability_pct — if the model attaches it to any
-    OTHER scenario (identified by its name's keywords, including
-    synonyms like "диапазон" for the range scenario), replace it with
-    "возможен (N%)" using that scenario's own probability."""
-    scenarios = payload.get("scenarios") or []
+def _non_top_scenario_synonyms(payload: dict) -> list[tuple[tuple[str, ...], int]]:
+    scenarios = _payload_scenarios(payload)
     if not scenarios:
-        return text
+        return []
     max_prob = max(s["probability_pct"] for s in scenarios)
     non_top = []
     for s in scenarios:
@@ -1932,17 +1943,69 @@ def _fix_non_top_probability_wording(text: str, payload: dict) -> str:
             if lead_word in name_lower:
                 non_top.append((synonyms, s["probability_pct"]))
                 break
+    return non_top
 
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    fixed = []
+
+def _sentence_overstates_non_top_probability(sentence: str, payload: dict) -> bool:
+    """True if `sentence` uses a "вероятен"/"вероятное"/... word (any
+    form sharing the "вероят" root, excluding the neutral noun
+    "вероятность") while naming a scenario OTHER than the single
+    highest-probability one (identified by its name's keywords,
+    including synonyms like "диапазон" for the range scenario). Only
+    the top scenario may be called likely — everything else must be
+    "возможен (N%)"."""
+    if not _PROBABLE_WORD_RE.search(sentence):
+        return False
+    low = sentence.lower()
+    for synonyms, _prob in _non_top_scenario_synonyms(payload):
+        if any(w in low for w in synonyms):
+            return True
+    return False
+
+
+def _sentence_violation(sentence: str, data: dict) -> str | None:
+    """Reason to drop `sentence` from an AI summary, or None if it's
+    clean. Checked as ONE pass so an uncertain edge case (e.g. a
+    sentence that's both wordy AND wrong) is only ever dropped once,
+    and the "fall back if too few sentences survive" rule in
+    _drop_flawed_sentences sees the true combined effect of every
+    check, not each one's own partial view."""
+    word = _find_forbidden_word(sentence)
+    if word:
+        return f"forbidden word '{word}'"
+    if _sentence_has_wrong_position_claim(sentence, data):
+        return "wrong above/below claim"
+    if _sentence_has_wrong_trigger_direction(sentence, data):
+        return "wrong scenario trigger direction"
+    if _sentence_overstates_non_top_probability(sentence, data):
+        return "overstated non-top scenario probability"
+    return None
+
+
+def _drop_flawed_sentences(text: str, fallback: str, data: dict) -> str:
+    """Drop every sentence that fails ANY check in _sentence_violation —
+    never patch a flawed sentence in place (a word-swap can leave the
+    REST of the sentence still asserting something wrong, e.g. "возможен
+    (23%) остаётся пробой вниз" misattributing a drop to the range
+    scenario's probability). Falls back entirely only if fewer than 2
+    sentences remain, and only when something was actually dropped, so a
+    short-but-clean summary is never penalized for being short."""
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    kept: list[str] = []
+    dropped_any = False
     for sentence in sentences:
-        low = sentence.lower()
-        for synonyms, prob in non_top:
-            if any(w in low for w in synonyms) and _PROBABLE_WORD_RE.search(sentence):
-                sentence = _PROBABLE_WORD_RE.sub(f"возможен ({prob}%)", sentence, count=1)
-                low = sentence.lower()
-        fixed.append(sentence)
-    return " ".join(fixed)
+        reason = _sentence_violation(sentence, data)
+        if reason:
+            logger.warning("AI market_analysis summary: dropping sentence (%s): %r", reason, sentence)
+            dropped_any = True
+            continue
+        kept.append(sentence)
+
+    if not dropped_any:
+        return text
+    if len(kept) < 2:
+        return fallback
+    return " ".join(kept)
 
 
 def _ai_describe_scenarios(payload: dict, current_price: float, fallback: str) -> str:
@@ -1962,7 +2025,7 @@ def _ai_describe_scenarios(payload: dict, current_price: float, fallback: str) -
     except Exception:
         return fallback
 
-    summary = _sanitize_summary(summary, fallback)
+    summary = _drop_flawed_sentences(summary, fallback, payload)
     if summary == fallback:
         return fallback
 
@@ -1972,7 +2035,7 @@ def _ai_describe_scenarios(payload: dict, current_price: float, fallback: str) -
             "number — using fallback"
         )
         return fallback
-    return _fix_non_top_probability_wording(summary, payload)
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -2112,18 +2175,19 @@ def _build_market_analysis_impl() -> dict:
         "unknown"
     )
     ai_payload = {
-        "price": round(current_price, 2),
-        # Field VALUES are already Russian (same translations Telegram
-        # uses) so the model has no English labels to accidentally copy
-        # verbatim into a Russian summary — only the SMC/ICT terms it's
-        # explicitly told to keep English (OB/FVG/confluence) stay as-is.
-        "structures_with_recency": {
+        # Keys (not just values) are Russian too, except the SMC/ICT
+        # terms the prompt explicitly allows in English (OB, FVG,
+        # confluence, premium/discount) — a plain descriptive English
+        # key like "alignment" has no SMC exemption and the model WILL
+        # echo it verbatim into otherwise-Russian prose.
+        "цена": round(current_price, 2),
+        "структуры_по_тф": {
             tf: f"{_structure_label_ru(structures[tf])} ({_recency_ru(recency[tf])})" for tf in structures
         },
-        "alignment": _alignment_text_ru(alignment_text),
+        "согласованность ТФ": _alignment_text_ru(alignment_text),
         "premium_discount": _PREMIUM_DISCOUNT_RU.get(premium_discount, premium_discount),
-        "momentum": _MOMENTUM_RU.get(momentum_label, momentum_label),
-        "divergence": _divergence_label_ru(divergence_text) if divergence_text else "дивергенция не обнаружена",
+        "импульс": _MOMENTUM_RU.get(momentum_label, momentum_label),
+        "дивергенция": _divergence_label_ru(divergence_text) if divergence_text else "дивергенция не обнаружена",
         "confluence": confluence_text or "confluence не обнаружен",
         # "position" is computed by code — "выше цены"/"ниже цены"/"цена
         # внутри" — so the model never has to (and can't get backwards).
@@ -2136,13 +2200,13 @@ def _build_market_analysis_impl() -> dict:
         # echo back as if they were a trading instruction.
         "ликвидность сверху": buy_liq,
         "ликвидность снизу": sell_liq,
-        "verdict": _verdict_label_ru(verdict_label),
-        "data_source": data_source,
+        "вердикт": _verdict_label_ru(verdict_label),
+        "источник_данных": data_source,
         # Without these the model never sees the zones/scenarios at all —
         # it can only restate structure/momentum/confluence and stays
         # silent about the actual nearby levels (follow-up item 1).
-        "zones": _nearest_zones_for_ai(zones_data["zones"], current_price, zones_data["atr"]),
-        "scenarios": _scenarios_for_ai(scenarios),
+        "зоны": _nearest_zones_for_ai(zones_data["zones"], current_price, zones_data["atr"]),
+        "сценарии": _scenarios_for_ai(scenarios),
     }
     fallback_summary = (
         "Недостаточно данных для развёрнутого технического заключения — "
