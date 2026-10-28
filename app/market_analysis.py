@@ -1645,15 +1645,23 @@ def _known_ranges_with_position(data: dict) -> list[tuple[float, float, str]]:
             continue
         out.append((lo, hi, "above" if lo > current_price else "below"))
     zones = data.get("зоны", data.get("zones")) or {}
-    for group in ("resistance_above", "support_below"):
-        for z in zones.get(group, []):
-            r = _parse_range(z.get("range"))
-            if not r:
-                continue
-            lo, hi = min(r), max(r)
-            if lo <= current_price <= hi:
-                continue
-            out.append((lo, hi, "above" if lo > current_price else "below"))
+    # Two different shapes feed this: the main payload's "зоны" is a
+    # dict grouped {"resistance_above": [...], "support_below": [...]}
+    # (_nearest_zones_for_ai); the scenarios payload's "zones" is a flat
+    # list (_scenarios_ai_payload) — both just need their member dicts'
+    # "range" field.
+    zone_dicts = (
+        [z for group in ("resistance_above", "support_below") for z in zones.get(group, [])]
+        if isinstance(zones, dict) else zones
+    )
+    for z in zone_dicts:
+        r = _parse_range(z.get("range"))
+        if not r:
+            continue
+        lo, hi = min(r), max(r)
+        if lo <= current_price <= hi:
+            continue
+        out.append((lo, hi, "above" if lo > current_price else "below"))
     return out
 
 

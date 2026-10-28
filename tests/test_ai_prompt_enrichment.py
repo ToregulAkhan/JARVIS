@@ -197,6 +197,19 @@ def test_sentence_has_wrong_position_claim_accepts_russian_keyed_payload():
     assert _sentence_has_wrong_position_claim("FVG (4044.00-4053.97) над ценой.", data) is True
 
 
+def test_sentence_has_wrong_position_claim_handles_list_shaped_scenarios_zones():
+    """Regression: a live crash — the scenarios payload's "zones" is a
+    FLAT LIST (_scenarios_ai_payload), unlike the main payload's "зоны"/
+    "zones" dict grouped by resistance_above/support_below
+    (_nearest_zones_for_ai). Must not raise."""
+    payload = {
+        "price": 4056.2,
+        "zones": [{"range": "4098.87-4120.89", "type": "resistance", "strength": "сильная", "reason": "x"}],
+    }
+    assert _sentence_has_wrong_position_claim("Зона (4098.87-4120.89) находится под ценой.", payload) is True
+    assert _sentence_has_wrong_position_claim("Зона (4098.87-4120.89) находится над ценой.", payload) is False
+
+
 def test_drop_flawed_sentences_removes_wrong_position_sentence_entirely():
     data = {"price": 4056.2, "bearish_fvg": {"range": "4044.00-4053.97", "position": "ниже цены"}}
     text = (
