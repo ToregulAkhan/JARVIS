@@ -43,7 +43,7 @@ def test_cluster_zones_merges_close_swings_and_weights_higher_tf():
         {"price": 2401.0, "type": "high", "tf": "Daily", "time": 2},
         {"price": 2450.0, "type": "low", "tf": "4H", "time": 3},
     ]
-    zones = _cluster_zones(points, current_price=2420.0, atr=1.0, tolerance_pct=0.003)
+    zones = _cluster_zones(points, current_price=2420.0, atr=3.0, tolerance_pct=0.003)
     assert len(zones) == 2
     merged = next(z for z in zones if z["touches"] == 2)
     assert merged["timeframe"] == "Daily"  # Daily (weight 2) outranks 4H (weight 1)
@@ -885,50 +885,81 @@ def test_merge_overlapping_zones_reclassifies_strength_not_just_max():
 
 
 # ---------------------------------------------------------------------------
-# Merged zone width capped at 1xATR(D1): zones that would combine into
-# something wider than that are almost certainly two different real
-# levels, not one — keep them separate instead of merging.
+# Width cap at 0.5xATR(D1) (not 1x — a $72 ATR makes a $52-wide cluster
+# 0.7xATR, already implausible as one level): wider clusters/merges are
+# split at their largest internal price gap instead.
 # ---------------------------------------------------------------------------
 
 
-def test_merge_overlapping_zones_respects_atr_width_cap():
-    """Two overlapping zones whose merge would exceed 1xATR(D1) stay
-    separate; the overlapping sliver goes to whichever has more events."""
-    zone_a = _zone(100.0, 103.0, "Daily", "support", touches=5)  # 5 events
-    zone_b = _zone(102.0, 106.0, "4H", "support", touches=1)  # 1 event
-    # Combined width would be 100.0-106.0 = 6.0, well over atr=2.0.
-    merged = _merge_overlapping_zones([zone_a, zone_b], atr=2.0)
-    assert len(merged) == 2
-    ordered = sorted(merged, key=lambda z: z["low"])
-    # zone_a (more events) keeps the overlap; zone_b's low edge is pushed
-    # out past zone_a's high so they no longer touch.
-    assert ordered[0]["low"] == 100.0 and ordered[0]["high"] == 103.0
-    assert ordered[1]["low"] == 103.0 and ordered[1]["high"] == 106.0
+def test_cluster_zones_splits_wide_cluster_at_largest_price_gap():
+    """The exact shape of a real reported case: a $52-wide run of swings
+    at ATR=72 (0.7xATR — too wide for one level) must split at its
+    biggest internal gap into two zones each <= 0.5xATR ($36), with
+    touches distributed correctly (3 + 2 = 5, not lost or duplicated)."""
+    points = [
+        {"price": 3955.40, "type": "low", "tf": "Weekly", "time": 1},
+        {"price": 3959.69, "type": "low", "tf": "Weekly", "time": 2},
+        {"price": 3975.83, "type": "low", "tf": "Daily", "time": 3},
+        {"price": 3995.78, "type": "low", "tf": "Daily", "time": 4},
+        {"price": 4007.87, "type": "low", "tf": "Daily", "time": 5},
+    ]
+    # current_price high enough that the 0.3%-of-price tolerance (60)
+    # exceeds 0.5xATR (36) — otherwise the tolerance pass itself would
+    # already cap cluster width at 0.5xATR and never exercise the split.
+    zones = _cluster_zones(points, current_price=20000.0, atr=72.0, tolerance_pct=0.003)
+    assert len(zones) == 2
+    ordered = sorted(zones, key=lambda z: z["low"])
+    assert ordered[0]["high"] - ordered[0]["low"] <= 36.0 + 1e-9
+    assert ordered[1]["high"] - ordered[1]["low"] <= 36.0 + 1e-9
     assert ordered[0]["high"] <= ordered[1]["low"]
+    assert ordered[0]["touches"] == 3  # 3955.40, 3959.69, 3975.83
+    assert ordered[1]["touches"] == 2  # 3995.78, 4007.87
+    assert ordered[0]["touches"] + ordered[1]["touches"] == 5
 
 
-def test_merge_overlapping_zones_width_cap_gives_overlap_to_more_events_side():
-    """Same shape, but this time the zone with MORE events is the second
-    (higher) one — it must keep the overlap regardless of merge order."""
-    zone_a = _zone(100.0, 103.0, "Daily", "support", touches=1)
-    zone_b = _zone(102.0, 106.0, "4H", "support", touches=5)
-    merged = _merge_overlapping_zones([zone_a, zone_b], atr=2.0)
+def test_cluster_zones_leaves_narrow_cluster_unsplit():
+    """A $20-wide cluster at ATR=72 (well under the $36 cap) stays one
+    zone — the split only kicks in once the cap is actually exceeded."""
+    points = [
+        {"price": 4000.0, "type": "low", "tf": "Daily", "time": 1},
+        {"price": 4010.0, "type": "low", "tf": "Daily", "time": 2},
+        {"price": 4020.0, "type": "low", "tf": "Daily", "time": 3},
+    ]
+    zones = _cluster_zones(points, current_price=20000.0, atr=72.0, tolerance_pct=0.003)
+    assert len(zones) == 1
+    assert zones[0]["touches"] == 3
+
+
+def test_merge_overlapping_zones_splits_over_wide_merge_at_largest_gap():
+    """Two overlapping zones whose merge would exceed 0.5xATR split at
+    their pooled events' largest price gap instead of merging into one
+    over-wide zone — touches split 2/1 (not lost or double-counted), and
+    confluences/retested are inherited (unioned) onto both resulting
+    zones since that's zone-level evidence this function can't re-derive
+    per sub-group."""
+    t0 = pd.Timestamp("2024-01-01", tz="UTC")
+    events_a = [
+        {"type": "low", "price": 100.5, "time": t0, "tfs": {"Daily"}},
+        {"type": "low", "price": 101.0, "time": t0 + pd.Timedelta(days=10), "tfs": {"Daily"}},
+    ]
+    events_b = [
+        {"type": "low", "price": 139.0, "time": t0 + pd.Timedelta(days=20), "tfs": {"4H"}},
+    ]
+    zone_a = _zone(100.0, 102.0, "Daily", "support", touches=2, events=events_a)
+    zone_a["confluences"] = ["EMA50"]
+    zone_a["retested"] = True
+    zone_b = _zone(101.0, 140.0, "4H", "support", touches=1, events=events_b)
+
+    merged = _merge_overlapping_zones([zone_a, zone_b], atr=72.0)  # max_width = 36
     assert len(merged) == 2
     ordered = sorted(merged, key=lambda z: z["low"])
-    assert ordered[0]["low"] == 100.0 and ordered[0]["high"] == 102.0
-    assert ordered[1]["low"] == 102.0 and ordered[1]["high"] == 106.0
-
-
-def test_merge_overlapping_zones_drops_fully_swallowed_zone_under_width_cap():
-    """If the lower-event zone is fully CONTAINED within the higher-event
-    zone's range once the overlap is resolved, it has no room left and
-    must be dropped entirely rather than becoming a zero/negative-width
-    zone."""
-    zone_a = _zone(100.0, 110.0, "Daily", "support", touches=5)  # wide, many events
-    zone_b = _zone(102.0, 104.0, "4H", "support", touches=1)  # fully inside zone_a
-    merged = _merge_overlapping_zones([zone_a, zone_b], atr=2.0)
-    assert len(merged) == 1
-    assert merged[0]["low"] == 100.0 and merged[0]["high"] == 110.0
+    assert ordered[0]["high"] - ordered[0]["low"] <= 36.0 + 1e-9
+    assert ordered[1]["high"] - ordered[1]["low"] <= 36.0 + 1e-9
+    assert ordered[0]["touches"] == 2
+    assert ordered[1]["touches"] == 1
+    # Zone-level evidence (confluences/retested) is inherited onto both.
+    assert ordered[0]["confluences"] == ["EMA50"] and ordered[1]["confluences"] == ["EMA50"]
+    assert ordered[0]["retested"] is True and ordered[1]["retested"] is True
 
 
 def test_merge_overlapping_zones_width_cap_skipped_without_atr():

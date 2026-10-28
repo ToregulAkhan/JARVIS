@@ -699,6 +699,68 @@ def _dedup_zone_events(items: list[dict]) -> list[dict]:
     return events
 
 
+# A zone wider than this (as a fraction of ATR(D1)) almost certainly spans
+# two distinct real levels, not one — e.g. an ATR of $72 makes a $52-wide
+# cluster/merge candidate (0.7xATR) implausible as a single level. Applied
+# both when clustering raw swing points (_cluster_zones) and when
+# considering whether to merge two already-built zones
+# (_merge_overlapping_zones).
+_MAX_ZONE_WIDTH_ATR = 0.5
+
+
+def _split_cluster_by_gap(items: list[dict], max_width: float, price_key: str = "price") -> list[list[dict]]:
+    """Recursively split `items` at the single LARGEST price gap between
+    consecutive (by `price_key`) items, repeating on each half until every
+    resulting group spans <= max_width. A group of 0 or 1 items is always
+    within any positive limit."""
+    if not items:
+        return []
+    prices = [it[price_key] for it in items]
+    lo, hi = min(prices), max(prices)
+    if hi - lo <= max_width or len(items) <= 1:
+        return [items]
+
+    ordered = sorted(items, key=lambda it: it[price_key])
+    best_gap = -1.0
+    split_at = 1
+    for i in range(1, len(ordered)):
+        gap = ordered[i][price_key] - ordered[i - 1][price_key]
+        if gap > best_gap:
+            best_gap = gap
+            split_at = i
+    left, right = ordered[:split_at], ordered[split_at:]
+    return _split_cluster_by_gap(left, max_width, price_key) + _split_cluster_by_gap(right, max_width, price_key)
+
+
+def _zone_from_events(events: list[dict], confluences: list[str], retested: bool, min_width: float | None) -> dict:
+    """Build a zone dict straight from a group of events — used when
+    _merge_overlapping_zones splits an over-wide merge candidate back into
+    separate zones. `confluences`/`retested` are inherited (unioned) from
+    whichever original zone(s) the events came from, since that's a
+    zone-level property computed from OB/FVG/EMA data this function
+    doesn't have access to."""
+    prices = [e["price"] for e in events]
+    lo, hi = min(prices), max(prices)
+    if min_width and hi - lo < min_width:
+        pad = (min_width - (hi - lo)) / 2
+        lo, hi = lo - pad, hi + pad
+    tfs: set[str] = set()
+    for e in events:
+        tfs |= set(e["tfs"])
+    timeframes = sorted(tfs, key=lambda t: -_ZONE_TF_WEIGHT.get(t, 0))
+    timeframe = timeframes[0] if timeframes else "1H"
+    types = {e["type"] for e in events}
+    zone_type = "resistance" if types == {"high"} else "support" if types == {"low"} else "mixed"
+    zone = {
+        "low": lo, "high": hi, "mid": (lo + hi) / 2,
+        "touches": len(events), "timeframe": timeframe, "timeframes": timeframes,
+        "type": zone_type, "tf_confirmations": len(timeframes), "_events": events,
+        "retested": retested, "confluences": confluences,
+    }
+    zone["strength"], zone["reason"] = _classify_zone_strength(zone, confluences)
+    return zone
+
+
 def _atr(df: pd.DataFrame, period: int = 14) -> float | None:
     if df is None or len(df) < period + 1:
         return None
@@ -775,13 +837,18 @@ def _cluster_zones(
     larger) into ranged S/R zones. Zones narrower than 0.3xATR are padded
     symmetrically to that minimum width — a single-touch cluster otherwise
     collapses to a zero-width point, which is neither a realistic "zone"
-    nor drawable (item 7)."""
+    nor drawable (item 7). Zones wider than _MAX_ZONE_WIDTH_ATR x ATR are
+    split at their largest internal price gap (recursively) — the
+    tolerance-chaining above compares each point to the cluster's ANCHOR,
+    not a running width cap, so a long run of swings can still chain into
+    a cluster spanning multiple ATRs; this is the actual width cap."""
     if not points:
         return []
     tol_pct = current_price * tolerance_pct
     tol_atr = 0.5 * atr if atr else 0.0
     tol = max(tol_pct, tol_atr)
     min_width = 0.3 * atr if atr else current_price * 0.0008
+    max_width = _MAX_ZONE_WIDTH_ATR * atr if atr else None
 
     pts = sorted(points, key=lambda p: p["price"])
     clusters: list[list[dict]] = []
@@ -794,6 +861,12 @@ def _cluster_zones(
             clusters[-1].append(p)
         else:
             clusters.append([p])
+
+    if max_width:
+        split_clusters: list[list[dict]] = []
+        for cluster in clusters:
+            split_clusters.extend(_split_cluster_by_gap(cluster, max_width))
+        clusters = split_clusters
 
     zones: list[dict] = []
     for cluster in clusters:
@@ -979,16 +1052,19 @@ def _merge_overlapping_zones(zones: list[dict], atr: float | None = None) -> lis
     share most of its events shouldn't keep an inflated strength computed
     back when the two zones looked separate.
 
-    Exception: if the merged range would be wider than 1xATR(D1), the two
-    overlapping zones are almost certainly DIFFERENT real levels that just
-    happen to touch, not the same one — merging them would produce a zone
-    too wide to be a useful S/R level. Instead they're kept separate, and
-    the sliver where they overlap is resolved to whichever zone has more
-    events (the trimmed-away zone's boundary moves to stop touching the
-    other's), rather than merging into one over-wide zone.
+    Exception: if the merged range would be wider than _MAX_ZONE_WIDTH_ATR
+    x ATR(D1), the two overlapping zones are almost certainly DIFFERENT
+    real levels that just happen to touch, not one — merging them would
+    produce a zone too wide to be a useful S/R level. Instead, the two
+    zones' events are pooled and split at their largest internal price
+    gap (the same _split_cluster_by_gap used when first clustering raw
+    swing points), producing however many zones that split calls for,
+    each within the width cap.
     """
     if not zones:
         return []
+    max_width = _MAX_ZONE_WIDTH_ATR * atr if atr else None
+    min_width = 0.3 * atr if atr else None
     ordered = sorted((dict(z) for z in zones), key=lambda z: z["low"])
     merged: list[dict] = [ordered[0]]
     for z in ordered[1:]:
@@ -997,22 +1073,13 @@ def _merge_overlapping_zones(zones: list[dict], atr: float | None = None) -> lis
             merged.append(z)
             continue
 
-        if atr and (max(last["high"], z["high"]) - min(last["low"], z["low"])) > atr:
-            if len(z.get("_events", [])) > len(last.get("_events", [])):
-                new_high = min(last["high"], z["low"])
-                if new_high <= last["low"]:
-                    merged[-1] = z  # `last` was fully inside z's kept range
-                else:
-                    last["high"] = new_high
-                    last["mid"] = (last["low"] + last["high"]) / 2
-                    merged.append(z)
-            else:
-                new_low = max(z["low"], last["high"])
-                if new_low < z["high"]:
-                    z["low"] = new_low
-                    z["mid"] = (z["low"] + z["high"]) / 2
-                    merged.append(z)
-                # else: z was fully inside last's kept range — drop it
+        if max_width and (max(last["high"], z["high"]) - min(last["low"], z["low"])) > max_width:
+            pooled = _dedup_zone_events(last.get("_events", []) + z.get("_events", []))
+            confluences = sorted(set(last.get("confluences", [])) | set(z.get("confluences", [])))
+            retested = bool(last.get("retested")) or bool(z.get("retested"))
+            merged.pop()
+            for group in _split_cluster_by_gap(pooled, max_width):
+                merged.append(_zone_from_events(group, confluences, retested, min_width))
             continue
 
         last["low"] = min(last["low"], z["low"])
