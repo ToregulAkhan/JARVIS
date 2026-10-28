@@ -426,6 +426,25 @@ def _parse_range(range_str: str | None) -> tuple[float, float] | None:
         return None
 
 
+def _position_ru(range_str: str | None, current_price: float) -> str | None:
+    """Where a range sits relative to price, computed by CODE so the AI
+    never has to (and can't get backwards) — "выше цены" / "ниже цены" /
+    "цена внутри"."""
+    r = _parse_range(range_str)
+    if not r:
+        return None
+    lo, hi = min(r), max(r)
+    if lo <= current_price <= hi:
+        return "цена внутри"
+    return "выше цены" if lo > current_price else "ниже цены"
+
+
+def _ob_fvg_for_ai(range_str: str | None, current_price: float) -> dict | None:
+    if not range_str:
+        return None
+    return {"range": range_str, "position": _position_ru(range_str, current_price)}
+
+
 def _ranges_overlap_or_close(
     a: tuple[float, float], b: tuple[float, float], current_price: float, tolerance_pct: float = 0.005
 ) -> bool:
@@ -1513,11 +1532,17 @@ STRICT RULES:
   zone from "zones" (resistance_above[0] / support_below[0]), and what a
   break of EACH one would mean structurally (using the matching
   scenario's trigger from "scenarios" if one exists for that direction).
-- Do NOT draw conclusions about the STRENGTH of a future move from the
-  mere absence of confluence — absence of confluence is just missing
-  information, not evidence of weakness.
+- "bullish_ob"/"bearish_ob"/"bullish_fvg"/"bearish_fvg" each already
+  carry a "position" field ("выше цены"/"ниже цены"/"цена внутри")
+  computed by code. If you state where one sits relative to price, you
+  MUST use that exact "position" value — never infer it yourself from
+  the numbers, you WILL get it backwards.
+- NEVER use the absence of confluence as evidence that a future move
+  will be weak.
 - Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
-  FVG, confluence, BOS, CHoCH, premium/discount, liquidity.
+  FVG, confluence, BOS, CHoCH, premium/discount, liquidity. Every other
+  word must be Russian — the JSON's field VALUES are already in Russian,
+  use them as given.
 - Do NOT mention: Entry, Stop Loss, Take Profit, Buy, Sell, Signal, Confidence.
 - This is a structural/technical read only, NOT a trading signal.
 - Max 5 sentences.
@@ -1543,6 +1568,84 @@ def _sanitize_summary(summary: str, fallback: str) -> str:
     return summary
 
 
+_CONFLUENCE_LEAK_PHRASES = ("недостаток информации", "не хватает информации", "нехватка информации")
+
+
+def _strip_confluence_leak(text: str) -> str:
+    """Safety net: if the model echoes the "absence of confluence is just
+    missing information" reasoning verbatim instead of just applying it,
+    drop that whole sentence — it's an obviously meta remark, not an
+    actual technical read."""
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = [
+        s for s in sentences
+        if not ("confluence" in s.lower() and any(p in s.lower() for p in _CONFLUENCE_LEAK_PHRASES))
+    ]
+    return " ".join(kept).strip()
+
+
+_DIRECTION_WORD_RE = re.compile(r"\b(над|под|выше|ниже)\b", re.IGNORECASE)
+_DIRECTION_OPPOSITE = {"над": "под", "под": "над", "выше": "ниже", "ниже": "выше"}
+
+
+def _known_ranges_with_position(data: dict) -> list[tuple[float, float, str]]:
+    """Every (low, high, "above"/"below") triple from the OB/FVG/zone
+    ranges in an AI payload, skipping any whose price sits INSIDE the
+    range (position would be ambiguous, nothing to verify)."""
+    current_price = data.get("price")
+    if current_price is None:
+        return []
+    out: list[tuple[float, float, str]] = []
+    for key in ("bullish_ob", "bearish_ob", "bullish_fvg", "bearish_fvg"):
+        item = data.get(key)
+        rng = item.get("range") if isinstance(item, dict) else item
+        r = _parse_range(rng)
+        if not r:
+            continue
+        lo, hi = min(r), max(r)
+        if lo <= current_price <= hi:
+            continue
+        out.append((lo, hi, "above" if lo > current_price else "below"))
+    zones = data.get("zones") or {}
+    for group in ("resistance_above", "support_below"):
+        for z in zones.get(group, []):
+            r = _parse_range(z.get("range"))
+            if not r:
+                continue
+            lo, hi = min(r), max(r)
+            if lo <= current_price <= hi:
+                continue
+            out.append((lo, hi, "above" if lo > current_price else "below"))
+    return out
+
+
+def _fix_position_claims(text: str, data: dict) -> str:
+    """Safety net: for every known range, if the text states the WRONG
+    direction word near its mention (e.g. "над ценой" for a range that's
+    actually below price), swap in the correct opposite word. Catches the
+    model getting above/below backwards despite the explicit "position"
+    field in the payload."""
+    for lo, hi, position in _known_ranges_with_position(data):
+        pattern = re.compile(rf"{lo:.2f}".replace(".", r"\.") + r"\s*[-–—]\s*" + rf"{hi:.2f}".replace(".", r"\."))
+        for m in pattern.finditer(text):
+            window_start = m.end()
+            window = text[window_start:window_start + 60]
+            dm = _DIRECTION_WORD_RE.search(window)
+            if not dm:
+                continue
+            word_lower = dm.group(0).lower()
+            claimed = "above" if word_lower in ("над", "выше") else "below"
+            if claimed == position:
+                continue
+            replacement = _DIRECTION_OPPOSITE[word_lower]
+            if dm.group(0)[0].isupper():
+                replacement = replacement.capitalize()
+            abs_start = window_start + dm.start()
+            abs_end = window_start + dm.end()
+            text = text[:abs_start] + replacement + text[abs_end:]
+    return text
+
+
 def _ai_summarize(data: dict, fallback: str) -> str:
     from app.ai_analyzer import _call_completion
 
@@ -1557,9 +1660,15 @@ def _ai_summarize(data: dict, fallback: str) -> str:
     try:
         obj = json.loads(text.replace("```json", "").replace("```", "").strip())
         summary = obj.get("summary", "") or fallback
-        return _sanitize_summary(summary, fallback)
     except Exception:
         return fallback
+
+    summary = _sanitize_summary(summary, fallback)
+    if summary == fallback:
+        return fallback
+    summary = _strip_confluence_leak(summary)
+    summary = _fix_position_claims(summary, data)
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -1591,6 +1700,9 @@ pick one of them as "the main one" — say they are equally likely instead
 STRICT RULES:
 - Do NOT mention: Entry, Stop Loss, Take Profit, Buy, Sell, Signal, Confidence.
 - Any number you mention MUST be copied from the JSON above.
+- Only the scenario with the SINGLE HIGHEST probability_pct may be called
+  "вероятен" or "наиболее вероятен". If you mention any OTHER scenario,
+  call it "возможен (N%)" using ITS OWN probability_pct — never "вероятен".
 - Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
   FVG, confluence, BOS, CHoCH, premium/discount, liquidity.
 - Max 2 sentences.
@@ -1695,6 +1807,42 @@ def _validate_scenario_numbers(text: str, payload: dict, current_price: float) -
     return True
 
 
+_PROBABLE_WORD_RE = re.compile(r"наиболее\s+вероятен|вероятен", re.IGNORECASE)
+_SCENARIO_KEYWORDS = ("бычий", "медвежий", "боковик", "альтернативный")
+
+
+def _fix_non_top_probability_wording(text: str, payload: dict) -> str:
+    """Safety net: "вероятен"/"наиболее вероятен" may only describe the
+    scenario with the single highest probability_pct — if the model
+    attaches that word to any OTHER scenario (identified by its name's
+    bias keyword), replace it with "возможен (N%)" using that scenario's
+    own probability."""
+    scenarios = payload.get("scenarios") or []
+    if not scenarios:
+        return text
+    max_prob = max(s["probability_pct"] for s in scenarios)
+    non_top = []
+    for s in scenarios:
+        if s["probability_pct"] == max_prob:
+            continue
+        name_lower = s["name"].lower()
+        for keyword in _SCENARIO_KEYWORDS:
+            if keyword in name_lower:
+                non_top.append((keyword, s["probability_pct"]))
+                break
+
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    fixed = []
+    for sentence in sentences:
+        low = sentence.lower()
+        for keyword, prob in non_top:
+            if keyword in low and _PROBABLE_WORD_RE.search(sentence):
+                sentence = _PROBABLE_WORD_RE.sub(f"возможен ({prob}%)", sentence, count=1)
+                low = sentence.lower()
+        fixed.append(sentence)
+    return " ".join(fixed)
+
+
 def _ai_describe_scenarios(payload: dict, current_price: float, fallback: str) -> str:
     from app.ai_analyzer import _call_completion
 
@@ -1722,7 +1870,7 @@ def _ai_describe_scenarios(payload: dict, current_price: float, fallback: str) -
             "number — using fallback"
         )
         return fallback
-    return summary
+    return _fix_non_top_probability_wording(summary, payload)
 
 
 # ---------------------------------------------------------------------------
@@ -1863,21 +2011,27 @@ def _build_market_analysis_impl() -> dict:
     )
     ai_payload = {
         "price": round(current_price, 2),
+        # Field VALUES are already Russian (same translations Telegram
+        # uses) so the model has no English labels to accidentally copy
+        # verbatim into a Russian summary — only the SMC/ICT terms it's
+        # explicitly told to keep English (OB/FVG/confluence) stay as-is.
         "structures_with_recency": {
-            tf: f"{structures[tf]} (shifted {recency[tf]} candles ago)" for tf in structures
+            tf: f"{_structure_label_ru(structures[tf])} ({_recency_ru(recency[tf])})" for tf in structures
         },
-        "alignment": alignment_text,
-        "premium_discount": premium_discount,
-        "momentum": momentum_label,
-        "divergence": divergence_text or "No divergence detected",
-        "confluence": confluence_text or "No significant confluence detected",
-        "bullish_ob": bull_ob,
-        "bearish_ob": bear_ob,
-        "bullish_fvg": bull_fvg,
-        "bearish_fvg": bear_fvg,
+        "alignment": _alignment_text_ru(alignment_text),
+        "premium_discount": _PREMIUM_DISCOUNT_RU.get(premium_discount, premium_discount),
+        "momentum": _MOMENTUM_RU.get(momentum_label, momentum_label),
+        "divergence": _divergence_label_ru(divergence_text) if divergence_text else "дивергенция не обнаружена",
+        "confluence": confluence_text or "confluence не обнаружен",
+        # "position" is computed by code — "выше цены"/"ниже цены"/"цена
+        # внутри" — so the model never has to (and can't get backwards).
+        "bullish_ob": _ob_fvg_for_ai(bull_ob, current_price),
+        "bearish_ob": _ob_fvg_for_ai(bear_ob, current_price),
+        "bullish_fvg": _ob_fvg_for_ai(bull_fvg, current_price),
+        "bearish_fvg": _ob_fvg_for_ai(bear_fvg, current_price),
         "buy_liquidity": buy_liq,
         "sell_liquidity": sell_liq,
-        "verdict": verdict_label,
+        "verdict": _verdict_label_ru(verdict_label),
         "data_source": data_source,
         # Without these the model never sees the zones/scenarios at all —
         # it can only restate structure/momentum/confluence and stays

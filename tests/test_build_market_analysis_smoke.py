@@ -164,6 +164,42 @@ def test_build_market_analysis_zones_have_tf_confirmations_and_internal_events()
         assert zone["touches"] == len(zone["_events"])
 
 
+_LEAKED_ENGLISH_LABELS = [
+    "Discount Zone", "Premium Zone", "Equilibrium",
+    "Strong Bullish", "Weak Bullish", "Strong Bearish", "Weak Bearish",
+    "Bullish Trend", "Bearish Trend", "Bullish Pullback", "Bearish Pullback",
+    "Better to Wait", "Conditions Favorable", "Favorable Bias",
+]
+
+
+def test_main_ai_payload_has_no_leaked_english_labels_and_carries_position(monkeypatch):
+    """The main AI-summary payload must carry Russian labels (the same
+    translations Telegram shows), not the internal English ones, AND each
+    OB/FVG range must carry a code-computed "position" field so the model
+    never has to guess above/below itself."""
+    import json
+
+    captured = {}
+
+    def _capture(data, fallback):
+        captured["data"] = data
+        return fallback
+
+    monkeypatch.setattr(ma, "_ai_summarize", _capture)
+    ma.build_market_analysis()
+
+    payload = captured["data"]
+    dumped = json.dumps(payload, ensure_ascii=False)
+    for label in _LEAKED_ENGLISH_LABELS:
+        assert label not in dumped, f"leaked English label: {label}"
+
+    for key in ("bullish_ob", "bearish_ob", "bullish_fvg", "bearish_fvg"):
+        item = payload.get(key)
+        if item is not None:
+            assert set(item.keys()) == {"range", "position"}
+            assert item["position"] in ("выше цены", "ниже цены", "цена внутри")
+
+
 def test_get_market_analysis_service_strips_events_and_stays_json_serializable():
     """app/api/service.py:get_market_analysis_service already strips the
     internal "_charts_data" dict before returning (it holds raw

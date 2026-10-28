@@ -36,5 +36,7 @@ def test_build_uses_impulse_zone(monkeypatch, price, label):
     monkeypatch.setattr(ma, "_ai_summarize", summarize)
     result = ma.build_market_analysis()
     assert result["premium_discount"] == label
-    assert payloads[0]["premium_discount"] == label
+    # The AI payload carries the Russian translation (same one Telegram
+    # shows), not the internal English label — see _PREMIUM_DISCOUNT_RU.
+    assert payloads[0]["premium_discount"] == ma._PREMIUM_DISCOUNT_RU[label]
     assert result["asset"] == "XAUUSD"

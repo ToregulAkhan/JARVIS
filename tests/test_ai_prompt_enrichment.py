@@ -12,9 +12,14 @@ from __future__ import annotations
 from app.market_analysis import (
     _build_ai_prompt,
     _build_scenarios_prompt,
+    _fix_non_top_probability_wording,
+    _fix_position_claims,
     _main_scenario_summary_ru,
     _nearest_zones_for_ai,
+    _ob_fvg_for_ai,
+    _position_ru,
     _scenarios_for_ai,
+    _strip_confluence_leak,
 )
 
 
@@ -108,3 +113,130 @@ def test_main_scenario_summary_reports_tie_instead_of_picking_one():
 
 def test_main_scenario_summary_empty_scenarios():
     assert _main_scenario_summary_ru([]) == "Сценарии недоступны — ориентируйтесь на зоны выше."
+
+
+# ---------------------------------------------------------------------------
+# Position relative to price, computed by code — the AI never infers it
+# (and can't get it backwards).
+# ---------------------------------------------------------------------------
+
+
+def test_position_ru_above_below_inside():
+    assert _position_ru("4044.00-4053.97", current_price=4056.2) == "ниже цены"
+    assert _position_ru("4060.00-4070.00", current_price=4056.2) == "выше цены"
+    assert _position_ru("4050.00-4060.00", current_price=4056.2) == "цена внутри"
+    assert _position_ru(None, current_price=4056.2) is None
+
+
+def test_ob_fvg_for_ai_carries_range_and_position():
+    assert _ob_fvg_for_ai(None, 4056.2) is None
+    out = _ob_fvg_for_ai("4044.00-4053.97", 4056.2)
+    assert out == {"range": "4044.00-4053.97", "position": "ниже цены"}
+
+
+def test_fix_position_claims_corrects_wrong_direction_word():
+    """Regression for a live report: a bearish FVG at 4044.00-4053.97 with
+    price at 4056.2 is BELOW price, but the model wrote "над ценой"."""
+    data = {"price": 4056.2, "bearish_fvg": {"range": "4044.00-4053.97", "position": "ниже цены"}}
+    text = "Медвежий FVG (4044.00-4053.97) находится над ценой, что ограничивает рост."
+    fixed = _fix_position_claims(text, data)
+    assert "под ценой" in fixed
+    assert "над ценой" not in fixed
+
+
+def test_fix_position_claims_leaves_correct_claims_untouched():
+    data = {"price": 4056.2, "bearish_fvg": {"range": "4044.00-4053.97", "position": "ниже цены"}}
+    text = "Медвежий FVG (4044.00-4053.97) находится под ценой."
+    assert _fix_position_claims(text, data) == text
+
+
+def test_fix_position_claims_skips_ambiguous_range_containing_price():
+    """Price sits INSIDE the range — nothing to correct either way."""
+    data = {"price": 4056.2, "bearish_fvg": {"range": "4050.00-4060.00", "position": "цена внутри"}}
+    text = "FVG (4050.00-4060.00) сейчас над ценой, хотя цена внутри него."
+    assert _fix_position_claims(text, data) == text
+
+
+def test_fix_position_claims_covers_zones_resistance_and_support():
+    data = {
+        "price": 4056.2,
+        "zones": {
+            "resistance_above": [{"range": "4098.87-4120.89", "strength": "сильная", "distance": "+$42.7 (+1.0%)"}],
+            "support_below": [{"range": "4020.89-4035.54", "strength": "сильная", "distance": "-$20.7 (-0.5%)"}],
+        },
+    }
+    text = "Зона сопротивления (4098.87-4120.89) находится под ценой, а зона поддержки (4020.89-4035.54) — над ценой."
+    fixed = _fix_position_claims(text, data)
+    assert "(4098.87-4120.89) находится над ценой" in fixed
+    assert "(4020.89-4035.54) — под ценой" in fixed
+
+
+# ---------------------------------------------------------------------------
+# Confluence-absence instruction leak: dropped, not left as a meta remark.
+# ---------------------------------------------------------------------------
+
+
+def test_strip_confluence_leak_removes_leaked_sentence():
+    text = (
+        "Цена в Premium без confluence. "
+        "Отсутствие confluence — это лишь недостаток информации, а не признак слабости. "
+        "Следующая цель — пробой сопротивления."
+    )
+    fixed = _strip_confluence_leak(text)
+    assert "недостаток информации" not in fixed
+    assert "Следующая цель — пробой сопротивления." in fixed
+
+
+def test_strip_confluence_leak_keeps_normal_confluence_mentions():
+    text = "Confluence отсутствует на этом уровне, что требует дополнительного подтверждения."
+    assert _strip_confluence_leak(text) == text
+
+
+# ---------------------------------------------------------------------------
+# Probability wording: only the top scenario may be "вероятен".
+# ---------------------------------------------------------------------------
+
+
+def test_fix_non_top_probability_wording_demotes_non_top_scenario():
+    payload = {
+        "scenarios": [
+            {"name": "Бычий сценарий", "probability_pct": 45},
+            {"name": "Медвежий сценарий", "probability_pct": 25},
+        ]
+    }
+    text = "Медвежий сценарий наиболее вероятен на этом уровне."
+    fixed = _fix_non_top_probability_wording(text, payload)
+    assert "возможен (25%)" in fixed
+    assert "вероятен" not in fixed.lower()
+
+
+def test_fix_non_top_probability_wording_leaves_top_scenario_untouched():
+    payload = {
+        "scenarios": [
+            {"name": "Бычий сценарий", "probability_pct": 45},
+            {"name": "Медвежий сценарий", "probability_pct": 25},
+        ]
+    }
+    text = "Бычий сценарий наиболее вероятен на этом уровне."
+    assert _fix_non_top_probability_wording(text, payload) == text
+
+
+def test_fix_non_top_probability_wording_no_scenarios_is_noop():
+    assert _fix_non_top_probability_wording("любой текст вероятен", {"scenarios": []}) == "любой текст вероятен"
+
+
+# ---------------------------------------------------------------------------
+# Prompt text carries the new rules.
+# ---------------------------------------------------------------------------
+
+
+def test_build_ai_prompt_instructs_using_position_field():
+    prompt = _build_ai_prompt({"price": 4017.72})
+    assert '"position"' in prompt
+    assert "never infer it yourself" in prompt.lower() or "get it backwards" in prompt.lower()
+
+
+def test_build_scenarios_prompt_instructs_probability_wording():
+    prompt = _build_scenarios_prompt({"price": 4017.72, "scenarios": []})
+    assert "возможен (N%)" in prompt
+    assert "наиболее вероятен" in prompt.lower()
