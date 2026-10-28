@@ -9,6 +9,8 @@ arbitrarily.
 """
 from __future__ import annotations
 
+import re
+
 from app.market_analysis import (
     _build_ai_prompt,
     _build_scenarios_prompt,
@@ -18,6 +20,7 @@ from app.market_analysis import (
     _nearest_zones_for_ai,
     _ob_fvg_for_ai,
     _position_ru,
+    _sanitize_summary,
     _scenarios_for_ai,
     _strip_confluence_leak,
 )
@@ -240,3 +243,70 @@ def test_build_scenarios_prompt_instructs_probability_wording():
     prompt = _build_scenarios_prompt({"price": 4017.72, "scenarios": []})
     assert "возможен (N%)" in prompt
     assert "наиболее вероятен" in prompt.lower()
+
+
+# ---------------------------------------------------------------------------
+# _sanitize_summary: drop only the offending sentence, not the whole
+# summary; SMC liquidity terms ("buy-side", "Buy Stops") are never
+# mistaken for a "buy"/"sell" trading call.
+# ---------------------------------------------------------------------------
+
+
+def test_sanitize_summary_allows_buy_side_liquidity():
+    summary = "Buy-side liquidity 4060 остаётся непротестированной. Структура остаётся бычьей выше 4035."
+    assert _sanitize_summary(summary, "fallback") == summary
+
+
+def test_sanitize_summary_allows_sell_side_liquidity_and_stops():
+    summary = "Sell-side liquidity ниже 3990 не выбрана. Buy Stops выше 4040 остаются актуальными."
+    assert _sanitize_summary(summary, "fallback") == summary
+
+
+def test_sanitize_summary_allows_russian_liquidity_of_buyers_sellers():
+    summary = "Ликвидность покупателей выше, ликвидность продавцов ниже текущей цены."
+    assert _sanitize_summary(summary, "fallback") == summary
+
+
+def test_sanitize_summary_drops_only_the_offending_sentence():
+    summary = "Структура бычья на Daily. Buy now at 4050 перед пробоем. Momentum поддерживает рост."
+    fixed = _sanitize_summary(summary, "fallback")
+    assert fixed != "fallback"
+    assert "Buy now" not in fixed
+    assert "Структура бычья на Daily." in fixed
+    assert "Momentum поддерживает рост." in fixed
+
+
+def test_sanitize_summary_five_sentences_one_forbidden_keeps_four():
+    summary = (
+        "Первое предложение про структуру. "
+        "Второе предложение про momentum. "
+        "Купи сейчас, входи в buy, пока не поздно. "
+        "Четвёртое предложение про зоны. "
+        "Пятое предложение про сценарии."
+    )
+    fixed = _sanitize_summary(summary, "fallback")
+    assert fixed != "fallback"
+    assert len(re.split(r"(?<=[.!?])\s+", fixed)) == 4
+    assert "входи" not in fixed.lower()
+
+
+def test_sanitize_summary_falls_back_when_too_few_sentences_survive():
+    summary = "Купи сейчас. Сигнал на вход очевиден."
+    assert _sanitize_summary(summary, "fallback") == "fallback"
+
+
+def test_sanitize_summary_short_clean_summary_is_not_penalized():
+    """A short summary with NOTHING forbidden must pass through as-is —
+    the <2-sentences fallback only applies after something was dropped."""
+    summary = "Структура нейтральна, ждём подтверждения."
+    assert _sanitize_summary(summary, "fallback") == summary
+
+
+def test_sanitize_summary_still_catches_bare_sell_and_entry():
+    summary = "Sell здесь уместен. Momentum поддерживает рост. Зона рядом с ценой."
+    fixed = _sanitize_summary(summary, "fallback")
+    assert "Sell здесь уместен." not in fixed
+
+    summary2 = "Entry по рынку возможен здесь. Momentum поддерживает рост. Зона рядом с ценой."
+    fixed2 = _sanitize_summary(summary2, "fallback")
+    assert "Entry по рынку возможен здесь." not in fixed2

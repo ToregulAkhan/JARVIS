@@ -199,6 +199,11 @@ def test_main_ai_payload_has_no_leaked_english_labels_and_carries_position(monke
             assert set(item.keys()) == {"range", "position"}
             assert item["position"] in ("выше цены", "ниже цены", "цена внутри")
 
+    # Keyed in Russian so the prompt never contains a literal "buy"/
+    # "sell" the model could echo back as if it were a trading call.
+    assert "buy_liquidity" not in payload and "sell_liquidity" not in payload
+    assert "ликвидность сверху" in payload and "ликвидность снизу" in payload
+
 
 def test_get_market_analysis_service_strips_events_and_stays_json_serializable():
     """app/api/service.py:get_market_analysis_service already strips the

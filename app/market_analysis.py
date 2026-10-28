@@ -67,12 +67,34 @@ from app.technical_analysis import calculate_rsi
 
 logger = logging.getLogger(__name__)
 
-# Words that must NEVER appear in the Verdict or AI summary — this feature
-# is explicitly not a trading signal (that's what AI Analysis is for).
-_FORBIDDEN_SIGNAL_WORDS = [
-    "entry", "stop loss", "stop-loss", "take profit", "take-profit",
-    "buy ", "buy.", "buy,", " sell ", "sell.", "sell,",
-    "signal", "confidence",
+# Phrases that must NEVER appear in the Verdict or AI summary — this
+# feature is explicitly not a trading signal (that's what AI Analysis is
+# for). Word-boundary regexes, not bare substrings — a bare "buy"/"sell"
+# substring check also matches inside legitimate SMC terms like
+# "buy-side liquidity" or "Buy Stops", which _ALLOWED_LIQUIDITY_PATTERNS
+# below masks out before this list is checked.
+_FORBIDDEN_SIGNAL_PATTERNS = [
+    re.compile(r"\bentry\b", re.IGNORECASE),
+    re.compile(r"\bstop[\s-]?loss\b", re.IGNORECASE),
+    re.compile(r"\btake[\s-]?profit\b", re.IGNORECASE),
+    re.compile(r"\bsignal\b", re.IGNORECASE),
+    re.compile(r"\bconfidence\b", re.IGNORECASE),
+    re.compile(r"\bbuy\b", re.IGNORECASE),
+    re.compile(r"\bsell\b", re.IGNORECASE),
+    re.compile(r"вход\w*", re.IGNORECASE),
+    re.compile(r"покупай\w*", re.IGNORECASE),
+    re.compile(r"продавай\w*", re.IGNORECASE),
+]
+
+# SMC terminology that legitimately contains "buy"/"sell" and must NOT be
+# flagged as a trading call — masked out before the forbidden-word check.
+_ALLOWED_LIQUIDITY_PATTERNS = [
+    re.compile(r"\bbuy[\s-]side\b", re.IGNORECASE),
+    re.compile(r"\bsell[\s-]side\b", re.IGNORECASE),
+    re.compile(r"\bbuy\s+stops?\b", re.IGNORECASE),
+    re.compile(r"\bsell\s+stops?\b", re.IGNORECASE),
+    re.compile(r"ликвидность\s+покупателей", re.IGNORECASE),
+    re.compile(r"ликвидность\s+продавцов", re.IGNORECASE),
 ]
 
 _STRUCTURE_RECENCY_MAX_LOOKBACK = 60
@@ -1555,17 +1577,49 @@ Return exactly:
 Do not add anything else."""
 
 
+def _mask_allowed_liquidity_terms(text: str) -> str:
+    for pattern in _ALLOWED_LIQUIDITY_PATTERNS:
+        text = pattern.sub(lambda m: "x" * len(m.group(0)), text)
+    return text
+
+
+def _find_forbidden_word(sentence: str) -> str | None:
+    masked = _mask_allowed_liquidity_terms(sentence)
+    for pattern in _FORBIDDEN_SIGNAL_PATTERNS:
+        m = pattern.search(masked)
+        if m:
+            return m.group(0)
+    return None
+
+
 def _sanitize_summary(summary: str, fallback: str) -> str:
-    """Safety net: strip/replace the summary if forbidden signal words slip in."""
-    lowered = summary.lower()
-    for word in _FORBIDDEN_SIGNAL_WORDS:
-        if word.strip() in lowered:
+    """Safety net: drop only the SENTENCE containing a forbidden word, not
+    the whole summary — one stray word among 5 sentences shouldn't throw
+    away the other 4. SMC terms that legitimately contain "buy"/"sell"
+    ("buy-side liquidity", "Buy Stops") are never flagged (see
+    _ALLOWED_LIQUIDITY_PATTERNS). Falls back entirely only if fewer than
+    2 sentences remain after dropping — and only when something was
+    actually dropped, so a short-but-clean summary is never penalized
+    just for being short."""
+    sentences = re.split(r"(?<=[.!?])\s+", summary.strip())
+    kept: list[str] = []
+    dropped_any = False
+    for sentence in sentences:
+        word = _find_forbidden_word(sentence)
+        if word:
             logger.warning(
-                "AI market_analysis summary contained forbidden word '%s' — using fallback",
-                word.strip(),
+                "AI market_analysis summary: dropping sentence for forbidden word '%s': %r",
+                word, sentence,
             )
-            return fallback
-    return summary
+            dropped_any = True
+            continue
+        kept.append(sentence)
+
+    if not dropped_any:
+        return summary
+    if len(kept) < 2:
+        return fallback
+    return " ".join(kept)
 
 
 _CONFLUENCE_LEAK_PHRASES = ("недостаток информации", "не хватает информации", "нехватка информации")
@@ -2029,8 +2083,11 @@ def _build_market_analysis_impl() -> dict:
         "bearish_ob": _ob_fvg_for_ai(bear_ob, current_price),
         "bullish_fvg": _ob_fvg_for_ai(bull_fvg, current_price),
         "bearish_fvg": _ob_fvg_for_ai(bear_fvg, current_price),
-        "buy_liquidity": buy_liq,
-        "sell_liquidity": sell_liq,
+        # Keyed in Russian (not "buy_liquidity"/"sell_liquidity") so the
+        # model has no "buy"/"sell" words in the prompt to pick up and
+        # echo back as if they were a trading instruction.
+        "ликвидность сверху": buy_liq,
+        "ликвидность снизу": sell_liq,
         "verdict": _verdict_label_ru(verdict_label),
         "data_source": data_source,
         # Without these the model never sees the zones/scenarios at all —
