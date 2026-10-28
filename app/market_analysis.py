@@ -1558,7 +1558,16 @@ STRICT RULES:
   carry a "position" field ("выше цены"/"ниже цены"/"цена внутри")
   computed by code. If you state where one sits relative to price, you
   MUST use that exact "position" value — never infer it yourself from
-  the numbers, you WILL get it backwards.
+  the numbers, you WILL get it backwards. State it ONCE in your own
+  words — do NOT also echo the literal "position" value again in
+  parentheses right after (e.g. never write "... внутри уровня (цена
+  внутри)...").
+- "scenarios" lists every scenario with its own probability_pct. Only
+  the scenario with the SINGLE HIGHEST probability_pct may be called
+  "вероятен"/"вероятное"/etc. (any word sharing the root "вероятн"). If
+  you mention any OTHER scenario, call it "возможен (N%)" using ITS OWN
+  probability_pct — never "вероятен", even indirectly (e.g. do not call
+  a non-top scenario's outcome "вероятное продолжение").
 - NEVER use the absence of confluence as evidence that a future move
   will be weak.
 - Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
@@ -1700,6 +1709,32 @@ def _fix_position_claims(text: str, data: dict) -> str:
     return text
 
 
+_POSITION_PAREN_RE = re.compile(r"\s*\((цена внутри|выше цены|ниже цены)\)", re.IGNORECASE)
+_POSITION_PAREN_SYNONYMS = {
+    "цена внутри": ("внутри",),
+    "выше цены": ("выше цены", "над ценой"),
+    "ниже цены": ("ниже цены", "под ценой"),
+}
+
+
+def _strip_duplicate_position_tag(text: str) -> str:
+    """Safety net: if the model already stated a range's position in
+    words (e.g. "...находится внутри уровня...") and then ALSO echoes the
+    payload's literal "position" value in parentheses right after
+    ("...внутри уровня (цена внутри)..."), drop the redundant
+    parenthetical — it's not new information, just the model quoting its
+    input back. Only strips when the position was genuinely already
+    expressed nearby; a standalone "(цена внутри)" with nothing else
+    saying so is left alone."""
+    def _maybe_strip(m: re.Match) -> str:
+        tag = m.group(1).lower()
+        preceding = text[max(0, m.start() - 60):m.start()].lower()
+        synonyms = _POSITION_PAREN_SYNONYMS.get(tag, ())
+        return "" if any(s in preceding for s in synonyms) else m.group(0)
+
+    return _POSITION_PAREN_RE.sub(_maybe_strip, text)
+
+
 def _ai_summarize(data: dict, fallback: str) -> str:
     from app.ai_analyzer import _call_completion
 
@@ -1722,6 +1757,8 @@ def _ai_summarize(data: dict, fallback: str) -> str:
         return fallback
     summary = _strip_confluence_leak(summary)
     summary = _fix_position_claims(summary, data)
+    summary = _strip_duplicate_position_tag(summary)
+    summary = _fix_non_top_probability_wording(summary, data)
     return summary
 
 
@@ -1861,16 +1898,27 @@ def _validate_scenario_numbers(text: str, payload: dict, current_price: float) -
     return True
 
 
-_PROBABLE_WORD_RE = re.compile(r"наиболее\s+вероятен|вероятен", re.IGNORECASE)
-_SCENARIO_KEYWORDS = ("бычий", "медвежий", "боковик", "альтернативный")
+_PROBABLE_WORD_RE = re.compile(r"(наиболее\s+)?вероят(?!ност)\w*", re.IGNORECASE)
+
+# Every word that could plausibly point at a given scenario, keyed by the
+# word that appears in its own name (so matching isn't limited to the
+# single first word — "сохранение диапазона" is the range scenario too,
+# even though its name leads with "Боковик").
+_SCENARIO_NAME_KEYWORDS = [
+    ("бычий", ("бычий",)),
+    ("медвежий", ("медвежий",)),
+    ("боковик", ("боковик", "диапазон")),
+    ("альтернативный", ("альтернативный", "разворот")),
+]
 
 
 def _fix_non_top_probability_wording(text: str, payload: dict) -> str:
-    """Safety net: "вероятен"/"наиболее вероятен" may only describe the
-    scenario with the single highest probability_pct — if the model
-    attaches that word to any OTHER scenario (identified by its name's
-    bias keyword), replace it with "возможен (N%)" using that scenario's
-    own probability."""
+    """Safety net: "вероятен"/"вероятное"/"наиболее вероятен" (any form
+    sharing the "вероятн" root) may only describe the scenario with the
+    single highest probability_pct — if the model attaches it to any
+    OTHER scenario (identified by its name's keywords, including
+    synonyms like "диапазон" for the range scenario), replace it with
+    "возможен (N%)" using that scenario's own probability."""
     scenarios = payload.get("scenarios") or []
     if not scenarios:
         return text
@@ -1880,17 +1928,17 @@ def _fix_non_top_probability_wording(text: str, payload: dict) -> str:
         if s["probability_pct"] == max_prob:
             continue
         name_lower = s["name"].lower()
-        for keyword in _SCENARIO_KEYWORDS:
-            if keyword in name_lower:
-                non_top.append((keyword, s["probability_pct"]))
+        for lead_word, synonyms in _SCENARIO_NAME_KEYWORDS:
+            if lead_word in name_lower:
+                non_top.append((synonyms, s["probability_pct"]))
                 break
 
     sentences = re.split(r"(?<=[.!?])\s+", text)
     fixed = []
     for sentence in sentences:
         low = sentence.lower()
-        for keyword, prob in non_top:
-            if keyword in low and _PROBABLE_WORD_RE.search(sentence):
+        for synonyms, prob in non_top:
+            if any(w in low for w in synonyms) and _PROBABLE_WORD_RE.search(sentence):
                 sentence = _PROBABLE_WORD_RE.sub(f"возможен ({prob}%)", sentence, count=1)
                 low = sentence.lower()
         fixed.append(sentence)

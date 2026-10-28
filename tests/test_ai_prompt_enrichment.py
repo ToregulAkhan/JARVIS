@@ -23,6 +23,7 @@ from app.market_analysis import (
     _sanitize_summary,
     _scenarios_for_ai,
     _strip_confluence_leak,
+    _strip_duplicate_position_tag,
 )
 
 
@@ -310,3 +311,70 @@ def test_sanitize_summary_still_catches_bare_sell_and_entry():
     summary2 = "Entry по рынку возможен здесь. Momentum поддерживает рост. Зона рядом с ценой."
     fixed2 = _sanitize_summary(summary2, "fallback")
     assert "Entry по рынку возможен здесь." not in fixed2
+
+
+# ---------------------------------------------------------------------------
+# _fix_non_top_probability_wording must catch ANY "вероятн*" word form
+# (not just the exact "вероятен"), and recognize scenario synonyms (e.g.
+# "диапазон" for the range scenario), including on the MAIN summary.
+# ---------------------------------------------------------------------------
+
+
+def test_fix_non_top_probability_wording_catches_adjective_form_and_range_synonym():
+    """Regression: a live report's main summary said 'вероятное сохранение
+    диапазона' while the top scenario was bearish (49%) and the range
+    scenario was only 23% — "вероятное" (not "вероятен") describing the
+    range scenario via its "диапазон" synonym must still get demoted."""
+    payload = {
+        "scenarios": [
+            {"name": "Бычий сценарий", "probability_pct": 15},
+            {"name": "Медвежий сценарий", "probability_pct": 49},
+            {"name": "Боковик (диапазон)", "probability_pct": 23},
+            {"name": "Альтернативный сценарий (разворот от HTF-зоны)", "probability_pct": 13},
+        ]
+    }
+    text = "Боковики на 1H/15M указывают на вероятное сохранение диапазона до пробоя."
+    fixed = _fix_non_top_probability_wording(text, payload)
+    assert "возможен (23%)" in fixed
+    assert "вероятное" not in fixed.lower()
+
+
+def test_fix_non_top_probability_wording_does_not_touch_neutral_probability_noun():
+    """"вероятность" (the noun, "probability") is not a claim that a
+    SPECIFIC scenario is likely — must be left alone even near a
+    non-top scenario's keyword, or the sentence would be mangled."""
+    payload = {
+        "scenarios": [
+            {"name": "Медвежий сценарий", "probability_pct": 49},
+            {"name": "Боковик (диапазон)", "probability_pct": 23},
+        ]
+    }
+    text = "Это повышает вероятность реакции у границ диапазона."
+    assert _fix_non_top_probability_wording(text, payload) == text
+
+
+# ---------------------------------------------------------------------------
+# Don't echo the literal "position" payload value in parentheses right
+# after it's already been stated in words.
+# ---------------------------------------------------------------------------
+
+
+def test_strip_duplicate_position_tag_removes_redundant_echo():
+    text = "Цена находится внутри медвежьего FVG (цена внутри), что ограничивает движение."
+    fixed = _strip_duplicate_position_tag(text)
+    assert "(цена внутри)" not in fixed
+    assert "Цена находится внутри медвежьего FVG, что ограничивает движение." == fixed
+
+
+def test_strip_duplicate_position_tag_leaves_standalone_tag_when_not_echoed():
+    """If the text never said the position in words nearby, the
+    parenthetical IS the only info — must not be stripped."""
+    text = "Медвежий FVG 4044.00-4053.97 (цена внутри) заслуживает внимания."
+    assert _strip_duplicate_position_tag(text) == text
+
+
+def test_strip_duplicate_position_tag_handles_above_and_below():
+    text = "OB находится выше цены (выше цены), а зона поддержки — ниже цены (ниже цены)."
+    fixed = _strip_duplicate_position_tag(text)
+    assert "(выше цены)" not in fixed
+    assert "(ниже цены)" not in fixed
