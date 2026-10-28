@@ -210,6 +210,29 @@ def test_sentence_has_wrong_position_claim_handles_list_shaped_scenarios_zones()
     assert _sentence_has_wrong_position_claim("Зона (4098.87-4120.89) находится над ценой.", payload) is False
 
 
+def test_sentence_has_wrong_position_claim_ignores_unrelated_triggers_nearby():
+    """Regression: a live false positive — "...поддержкой 4020.89-
+    4035.54, при этом закрытие ВЫШЕ 4075.10..." got flagged as a wrong
+    claim about the SUPPORT zone (4020.89-4035.54, correctly "below"),
+    because "выше" happened to fall within the scan window even though
+    it actually describes an unrelated trigger price (4075.10), not the
+    support zone at all. Only a direction word immediately followed by
+    "цены"/"ценой" counts as a position claim."""
+    data = {
+        "price": 4050.0,
+        "zones": {
+            "resistance_above": [{"range": "4060.45-4075.10"}],
+            "support_below": [{"range": "4020.89-4035.54"}],
+        },
+    }
+    sentence = (
+        "Цена зажата между ближайшим сопротивлением 4060.45-4075.10 и ближайшей поддержкой "
+        "4020.89-4035.54, при этом закрытие выше 4075.10 активирует бычий сценарий (21%), "
+        "а закрытие ниже 4020.89 — медвежий (32%)."
+    )
+    assert _sentence_has_wrong_position_claim(sentence, data) is False
+
+
 def test_drop_flawed_sentences_removes_wrong_position_sentence_entirely():
     data = {"price": 4056.2, "bearish_fvg": {"range": "4044.00-4053.97", "position": "ниже цены"}}
     text = (

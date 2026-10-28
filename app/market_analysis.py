@@ -1622,6 +1622,11 @@ def _strip_confluence_leak(text: str) -> str:
 
 
 _DIRECTION_WORD_RE = re.compile(r"\b(над|под|выше|ниже)\b", re.IGNORECASE)
+# Stricter than _DIRECTION_WORD_RE: only matches a direction word that's
+# actually describing position relative to PRICE ("над ценой", "выше
+# текущей цены") — not a bare над/под/выше/ниже that happens to precede
+# some OTHER number nearby (e.g. a scenario trigger's own price).
+_POSITION_DIRECTION_RE = re.compile(r"\b(над|под|выше|ниже)\s+(?:текущей\s+)?цен\w*", re.IGNORECASE)
 
 
 def _known_ranges_with_position(data: dict) -> list[tuple[float, float, str]]:
@@ -1666,21 +1671,26 @@ def _known_ranges_with_position(data: dict) -> list[tuple[float, float, str]]:
 
 
 def _sentence_has_wrong_position_claim(sentence: str, data: dict) -> bool:
-    """True if `sentence` states the WRONG direction word near a known
-    range's mention (e.g. "над ценой" for a range that's actually below
-    price) — the model getting above/below backwards despite the
-    explicit "position" field in the payload. Swapping just the word
-    used to risk leaving a sentence that still asserts something false
-    nearby (e.g. a wrong trigger implication) — the whole sentence is
-    dropped instead (see _drop_flawed_sentences)."""
+    """True if `sentence` states the WRONG direction word right next to
+    "цены"/"ценой" near a known range's mention (e.g. "над ценой" for a
+    range that's actually below price) — the model getting above/below
+    backwards despite the explicit "position" field in the payload.
+    Requires the direction word to be immediately followed by "цен..."
+    (not a 60-char window scan for ANY над/под/выше/ниже) — a looser
+    scan previously picked up an UNRELATED trigger's direction word
+    ("...поддержкой 4020.89-4035.54, при этом закрытие ВЫШЕ 4075.10...")
+    and wrongly attributed it to this range. Swapping just the word used
+    to risk leaving a sentence that still asserts something false nearby
+    — the whole sentence is dropped instead (see _drop_flawed_sentences).
+    """
     for lo, hi, position in _known_ranges_with_position(data):
         pattern = re.compile(rf"{lo:.2f}".replace(".", r"\.") + r"\s*[-–—]\s*" + rf"{hi:.2f}".replace(".", r"\."))
         for m in pattern.finditer(sentence):
             window = sentence[m.end():m.end() + 60]
-            dm = _DIRECTION_WORD_RE.search(window)
+            dm = _POSITION_DIRECTION_RE.search(window)
             if not dm:
                 continue
-            word_lower = dm.group(0).lower()
+            word_lower = dm.group(1).lower()
             claimed = "above" if word_lower in ("над", "выше") else "below"
             if claimed != position:
                 return True
