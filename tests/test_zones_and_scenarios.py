@@ -7,6 +7,8 @@ alignment (item 4), and the vulnerable-zone distance filter (item 7).
 """
 from __future__ import annotations
 
+import itertools
+
 import pandas as pd
 
 from app.market_analysis import (
@@ -16,6 +18,7 @@ from app.market_analysis import (
     _classify_zone_strength,
     _cluster_zones,
     _collect_zone_points,
+    _dedup_zone_events,
     _fmt_target,
     _format_zone_line,
     _format_zones_scenarios_block,
@@ -272,11 +275,32 @@ def test_scenario_probabilities_sum_to_100_with_four_scenarios():
 # ---------------------------------------------------------------------------
 
 
-def _zone(low, high, tf, zone_type, touches=2, strength="средняя"):
+_zone_call_counter = itertools.count()
+
+
+def _zone(low, high, tf, zone_type, touches=2, strength="средняя", tf_confirmations=1, events=None):
+    """`events` defaults to `touches` distinct, widely-spaced synthetic
+    events (so _merge_overlapping_zones's re-dedup doesn't accidentally
+    collapse them) — callers that only care about the plain `touches`
+    number (scoring, formatting) never need to pass it explicitly. Each
+    call gets its own far-apart time window (via the counter) so two
+    unrelated _zone() calls never land in the same bucket by accident."""
+    if events is None:
+        ev_type = "low" if zone_type == "support" else "high"
+        base = pd.Timestamp("2000-01-01", tz="UTC") + pd.Timedelta(days=1000 * next(_zone_call_counter))
+        events = [
+            {
+                "type": ev_type, "price": (low + high) / 2,
+                "time": base + pd.Timedelta(days=30 * i),
+                "tfs": {tf},
+            }
+            for i in range(touches)
+        ]
     return {
         "low": low, "high": high, "mid": (low + high) / 2,
-        "timeframe": tf, "type": zone_type, "touches": touches,
+        "timeframe": tf, "timeframes": [tf], "type": zone_type, "touches": touches,
         "strength": strength, "reason": "test",
+        "tf_confirmations": tf_confirmations, "_events": events,
     }
 
 
@@ -696,3 +720,193 @@ def test_build_scenarios_bullish_targets_match_live_report_numbers():
     bull = next(s for s in scenarios if s["bias"] == "bullish")
     assert bull["target1"] == 4060.59
     assert bull["target2"] == 4098.87
+
+
+# ---------------------------------------------------------------------------
+# Honest touch counting: one real event seen on several TFs is ONE touch,
+# not one-per-TF (the original ask behind this change).
+# ---------------------------------------------------------------------------
+
+
+def test_dedup_zone_events_collapses_one_reversal_seen_on_three_tfs():
+    """A single reversal visible as a swing high on Daily, 4H AND 1H (all
+    on the same calendar day) must count as ONE event, with
+    tf_confirmations=3 recording that it was confirmed on 3 timeframes."""
+    day = pd.Timestamp("2024-03-04", tz="UTC")
+    items = [
+        {"type": "high", "price": 4110.0, "time": day, "tfs": {"Daily"}},
+        {"type": "high", "price": 4110.5, "time": day + pd.Timedelta(hours=8), "tfs": {"4H"}},
+        {"type": "high", "price": 4109.8, "time": day + pd.Timedelta(hours=14), "tfs": {"1H"}},
+    ]
+    events = _dedup_zone_events(items)
+    assert len(events) == 1
+    assert events[0]["tfs"] == {"Daily", "4H", "1H"}
+    assert events[0]["price"] == 4110.5  # extreme (max) for a high
+
+
+def test_cluster_zones_single_reversal_on_three_tfs_has_touches_one_tf_confirmations_three():
+    day = pd.Timestamp("2024-03-04", tz="UTC")
+    points = [
+        {"price": 4110.0, "type": "high", "tf": "Daily", "time": day},
+        {"price": 4110.5, "type": "high", "tf": "4H", "time": day + pd.Timedelta(hours=8)},
+        {"price": 4109.8, "type": "high", "tf": "1H", "time": day + pd.Timedelta(hours=14)},
+    ]
+    zones = _cluster_zones(points, current_price=4050.0, atr=5.0, tolerance_pct=0.003)
+    assert len(zones) == 1
+    z = zones[0]
+    assert z["touches"] == 1
+    assert z["tf_confirmations"] == 3
+
+
+def test_dedup_zone_events_keeps_separate_day_touches_apart():
+    """Three genuinely separate visits to the same level, days apart, each
+    confirmed on 2 TFs — must stay 3 distinct touches, not collapse just
+    because they share a price/level."""
+    d0 = pd.Timestamp("2024-03-04", tz="UTC")
+    items = []
+    for i, d in enumerate([d0, d0 + pd.Timedelta(days=10), d0 + pd.Timedelta(days=20)]):
+        items.append({"type": "low", "price": 100.0 - i * 0.1, "time": d, "tfs": {"Daily"}})
+        items.append({"type": "low", "price": 100.0 - i * 0.1, "time": d + pd.Timedelta(hours=2), "tfs": {"4H"}})
+    events = _dedup_zone_events(items)
+    assert len(events) == 3
+    all_tfs = {tf for e in events for tf in e["tfs"]}
+    assert all_tfs == {"Daily", "4H"}
+
+
+def test_dedup_zone_events_does_not_chain_through_a_weekly_point():
+    """Regression: a pairwise/transitive merge ('merge if close enough to
+    an already-merged event') lets a single Weekly point glue together
+    Daily touches that are genuinely unrelated, because the merged event
+    inherits the Weekly's wide tolerance. Monday + Thursday + the
+    following Tuesday dailies, plus one Weekly point, must NOT all
+    collapse into a single event."""
+    mon = pd.Timestamp("2024-03-04", tz="UTC")
+    thu = pd.Timestamp("2024-03-07", tz="UTC")
+    next_tue = pd.Timestamp("2024-03-12", tz="UTC")
+    items = [
+        {"type": "high", "price": 2500.0, "time": mon, "tfs": {"Daily"}},
+        {"type": "high", "price": 2500.1, "time": thu, "tfs": {"Daily"}},
+        {"type": "high", "price": 2499.9, "time": next_tue, "tfs": {"Daily"}},
+        {"type": "high", "price": 2500.2, "time": mon, "tfs": {"Weekly"}},
+    ]
+    events = _dedup_zone_events(items)
+    assert len(events) >= 2, "must not collapse into a single event"
+
+
+def test_dedup_zone_events_never_merges_high_with_low():
+    """A flip candle that is both a swing high and a swing low at the same
+    timestamp is TWO events, never one."""
+    t = pd.Timestamp("2024-03-04", tz="UTC")
+    items = [
+        {"type": "high", "price": 4110.0, "time": t, "tfs": {"Daily"}},
+        {"type": "low", "price": 4090.0, "time": t, "tfs": {"Daily"}},
+    ]
+    events = _dedup_zone_events(items)
+    assert len(events) == 2
+    assert {e["type"] for e in events} == {"high", "low"}
+
+
+def test_dedup_zone_events_merges_naive_and_tz_aware_times_of_the_same_day():
+    """Twelve Data hands back naive timestamps meaning UTC; yfinance can
+    hand back tz-aware ones. The SAME real touch must dedup regardless of
+    which one it came in as."""
+    naive = pd.Timestamp("2024-03-04 02:00")  # no tz -> treated as UTC
+    aware = pd.Timestamp("2024-03-04 10:00", tz="UTC")
+    items = [
+        {"type": "high", "price": 2500.0, "time": naive, "tfs": {"Daily"}},
+        {"type": "high", "price": 2501.0, "time": aware, "tfs": {"4H"}},
+    ]
+    events = _dedup_zone_events(items)
+    assert len(events) == 1
+    assert events[0]["price"] == 2501.0
+    assert events[0]["tfs"] == {"Daily", "4H"}
+
+
+def test_dedup_zone_events_does_not_bucket_non_timestamp_placeholder_times():
+    """Synthetic callers (and any other code) that pass plain ints as
+    "time" placeholders must get one event per point, not accidental
+    merging — ints must never be interpreted as real candle opens."""
+    items = [
+        {"type": "high", "price": 2500.0, "time": 1, "tfs": {"Daily"}},
+        {"type": "high", "price": 2500.0, "time": 1, "tfs": {"4H"}},
+    ]
+    events = _dedup_zone_events(items)
+    assert len(events) == 2
+
+
+def test_merge_overlapping_zones_shared_event_is_not_double_counted():
+    """Two overlapping zones that both happen to include the SAME
+    underlying touch (e.g. a cluster boundary split it across both) must
+    not count that touch twice after merging."""
+    t0 = pd.Timestamp("2024-01-01", tz="UTC")
+    shared = t0 + pd.Timedelta(days=10)
+    events_a = [
+        {"type": "low", "price": 100.0, "time": t0, "tfs": {"Daily"}},
+        {"type": "low", "price": 100.0, "time": shared, "tfs": {"Daily"}},
+    ]
+    events_b = [
+        {"type": "low", "price": 103.0, "time": shared, "tfs": {"4H"}},
+        {"type": "low", "price": 103.0, "time": t0 + pd.Timedelta(days=20), "tfs": {"4H"}},
+    ]
+    zone_a = _zone(100.0, 105.0, "Daily", "support", touches=2, strength="слабая", events=events_a)
+    zone_b = _zone(103.0, 108.0, "4H", "support", touches=2, strength="слабая", events=events_b)
+
+    merged = _merge_overlapping_zones([zone_a, zone_b])
+    assert len(merged) == 1
+    assert merged[0]["touches"] == 3  # t0, shared, t0+20d — not 4
+    assert merged[0]["tf_confirmations"] == 2  # {Daily, 4H}
+
+
+# ---------------------------------------------------------------------------
+# Strength: tf_confirmations>=3 bonus, gated on touches>=2 (one event seen
+# on 3 TFs simultaneously is still just one touch, not a strong level).
+# ---------------------------------------------------------------------------
+
+
+def test_classify_zone_strength_single_event_on_three_tfs_is_not_strong():
+    zone = {"touches": 1, "timeframe": "Weekly", "tf_confirmations": 3, "retested": False}
+    strength, _ = _classify_zone_strength(zone, confluences=[])
+    assert strength != "сильная"
+
+
+def test_classify_zone_strength_three_events_on_three_tfs_gets_bonus():
+    zone_without_bonus = {"touches": 3, "timeframe": "4H", "tf_confirmations": 1, "retested": False}
+    zone_with_bonus = {"touches": 3, "timeframe": "4H", "tf_confirmations": 3, "retested": False}
+    strength_without, _ = _classify_zone_strength(zone_without_bonus, confluences=[])
+    strength_with, reason_with = _classify_zone_strength(zone_with_bonus, confluences=[])
+    ladder = ["слабая", "средняя", "сильная"]
+    assert ladder.index(strength_with) == ladder.index(strength_without) + 1
+    assert "3+" in reason_with
+
+
+# ---------------------------------------------------------------------------
+# "N ТФ" display segment: shown only when tf_confirmations >= 2.
+# ---------------------------------------------------------------------------
+
+
+def test_format_zone_line_shows_tf_confirmations_when_two_or_more():
+    zone = _zone(4098.87, 4120.89, "Daily", "resistance", touches=4, strength="сильная", tf_confirmations=3)
+    line = _format_zone_line(zone, 4018.0, is_reversal=False)
+    assert "3 ТФ" in line
+
+
+def test_format_zone_line_hides_tf_confirmations_when_one():
+    zone = _zone(4098.87, 4120.89, "Daily", "resistance", touches=4, strength="сильная", tf_confirmations=1)
+    line = _format_zone_line(zone, 4018.0, is_reversal=False)
+    assert "ТФ" not in line
+
+
+# ---------------------------------------------------------------------------
+# Internal "_events" must never leak out of the public zone shape.
+# ---------------------------------------------------------------------------
+
+
+def test_cluster_zones_events_field_is_internal_only():
+    points = [
+        {"price": 2400.0, "type": "high", "tf": "Daily", "time": pd.Timestamp("2024-03-04", tz="UTC")},
+    ]
+    zones = _cluster_zones(points, current_price=2420.0, atr=1.0, tolerance_pct=0.003)
+    assert "_events" in zones[0]  # present internally...
+    public = {k: v for k, v in zones[0].items() if not k.startswith("_")}
+    import json
+    json.dumps(public)  # ...but a stripped copy must be plain-JSON-serializable

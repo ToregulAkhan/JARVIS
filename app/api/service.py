@@ -811,6 +811,11 @@ def get_market_analysis_service(asset: str = "XAUUSD") -> dict:
     analysis = build_market_analysis()
     chart_4h_bytes, chart_d1_bytes = generate_market_analysis_chart(analysis)
     analysis.pop("_charts_data", None)
+    # Internal per-zone event list (used by _merge_overlapping_zones to
+    # re-dedup touches) holds pd.Timestamp/set values — must not leak into
+    # the JSON response (same reasoning as "_charts_data" above).
+    for _zone in analysis.get("zones", []):
+        _zone.pop("_events", None)
 
     import base64
     chart_4h_b64 = base64.b64encode(chart_4h_bytes).decode("ascii") if chart_4h_bytes else ""

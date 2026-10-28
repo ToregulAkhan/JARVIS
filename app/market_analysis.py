@@ -34,8 +34,10 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import BytesIO
+
+import numpy as np
 
 import matplotlib
 
@@ -605,6 +607,97 @@ _TF_PROB_WEIGHT = {"Weekly": 3.0, "Daily": 2.5, "4H": 2.0, "1H": 1.0, "15M": 0.5
 # not separate touches.
 _SAME_TOUCH_CANDLE_GAP = 7
 
+# Maps a zone's timeframe label to the candle-floor frequency used to
+# bucket swing times into real-world "events" (see _dedup_zone_events).
+_TF_TO_INTERVAL = {"Weekly": "1w", "Daily": "1d", "4H": "4h", "1H": "1h", "15M": "15m"}
+_TF_FLOOR_FREQ = {"Weekly": "7D", "Daily": "1D", "4H": "4H", "1H": "1H", "15M": "15min"}
+
+
+def _to_utc_ts(t) -> pd.Timestamp | None:
+    """Normalize a candle-open time to a tz-aware UTC Timestamp, or None if
+    `t` isn't a real timestamp (e.g. the plain ints synthetic tests use as
+    placeholder "time" values — those must never be bucketed as if they
+    were real candle opens). Naive timestamps are treated as already-UTC,
+    matching _closed_candles()'s convention for Twelve Data."""
+    if not isinstance(t, (pd.Timestamp, np.datetime64, datetime)):
+        return None
+    ts = pd.Timestamp(t)
+    return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+
+
+def _coarsest_tf(tfs) -> str | None:
+    """The timeframe with the LARGEST candle duration among `tfs` — e.g.
+    Weekly is coarser ("senior") than Daily, which is coarser than 4H."""
+    tfs = list(tfs)
+    if not tfs:
+        return None
+    return max(
+        tfs,
+        key=lambda t: _TIMEFRAME_DURATIONS.get(_TF_TO_INTERVAL.get(t, "1d"), timedelta(0)),
+    )
+
+
+def _floor_to_tf(ts: pd.Timestamp, tf: str | None) -> pd.Timestamp:
+    freq = _TF_FLOOR_FREQ.get(tf, "1D")
+    return ts.floor(freq)
+
+
+def _dedup_zone_events(items: list[dict]) -> list[dict]:
+    """
+    Collapse swing points/events that are really the SAME real-world market
+    event into one — e.g. a single reversal visible as a swing on Daily, 4H
+    AND 1H must count as ONE touch, not three.
+
+    `items`: dicts with "type" (high/low), "price", "time", "tfs" (a
+    set/iterable of the contributing timeframe labels).
+
+    Highs and lows are NEVER merged with each other (a flip candle that is
+    both a swing high and a swing low on the same bar is two events, not
+    one). Within one type, every item's time is floored to the start of
+    the candle of the SENIOR (coarsest) timeframe present across the WHOLE
+    group — a single, fixed granularity, not a pairwise/transitive
+    nearest-neighbour chain. A pairwise "merge if close enough" approach
+    lets a single Weekly point glue together two otherwise-unrelated Daily
+    touches a few days apart (A merges with the Weekly point, then a third
+    point merges into THAT merged event because it now inherits the
+    Weekly's wide tolerance) — the fixed single-floor-per-group approach
+    groups by exact bucket equality instead, so it can never chain two
+    buckets together through a third.
+
+    Items whose time isn't a real timestamp (synthetic test placeholders)
+    are never bucketed together — each becomes its own event, preserving
+    pre-dedup touch counts for those cases.
+    """
+    events: list[dict] = []
+    for type_name in ("high", "low"):
+        group = [it for it in items if it["type"] == type_name]
+        if not group:
+            continue
+        all_tfs: set[str] = set()
+        for it in group:
+            all_tfs |= set(it["tfs"])
+        coarse_tf = _coarsest_tf(all_tfs)
+
+        buckets: dict[object, list[dict]] = {}
+        order: list[object] = []
+        for it in group:
+            ts = _to_utc_ts(it["time"])
+            key = _floor_to_tf(ts, coarse_tf) if ts is not None else object()
+            if key not in buckets:
+                buckets[key] = []
+                order.append(key)
+            buckets[key].append(it)
+
+        for key in order:
+            members = buckets[key]
+            price = max(m["price"] for m in members) if type_name == "high" else min(m["price"] for m in members)
+            tfs: set[str] = set()
+            for m in members:
+                tfs |= set(m["tfs"])
+            best = max(members, key=lambda m: max((_ZONE_TF_WEIGHT.get(t, 0) for t in m["tfs"]), default=0))
+            events.append({"type": type_name, "price": price, "time": best["time"], "tfs": tfs})
+    return events
+
 
 def _atr(df: pd.DataFrame, period: int = 14) -> float | None:
     if df is None or len(df) < period + 1:
@@ -713,10 +806,13 @@ def _cluster_zones(
         best_tf = tfs[0] if tfs else "1H"
         types = {c["type"] for c in cluster}
         zone_type = "resistance" if types == {"high"} else "support" if types == {"low"} else "mixed"
+        events = _dedup_zone_events(
+            [{"type": c["type"], "price": c["price"], "time": c["time"], "tfs": {c["tf"]}} for c in cluster]
+        )
         zones.append({
             "low": lo, "high": hi, "mid": (lo + hi) / 2,
-            "touches": len(cluster), "timeframe": best_tf, "timeframes": tfs,
-            "type": zone_type,
+            "touches": len(events), "timeframe": best_tf, "timeframes": tfs,
+            "type": zone_type, "tf_confirmations": len(tfs), "_events": events,
         })
     return zones
 
@@ -827,6 +923,18 @@ def _classify_zone_strength(zone: dict, confluences: list[str]) -> tuple[str, st
     else:
         strength = "слабая"
 
+    # Confirmation bonus: a level seen on 3+ independent timeframes is a
+    # stronger signal than touch count alone captures — but only once it
+    # has genuinely been touched more than once (a single event seen on
+    # 3 TFs simultaneously, e.g. one reversal visible on Daily/4H/1H at
+    # once, is still just one touch and must NOT get bumped to "сильная").
+    ladder = ["слабая", "средняя", "сильная"]
+    if zone.get("tf_confirmations", 0) >= 3 and touches >= 2:
+        idx = ladder.index(strength)
+        if idx < len(ladder) - 1:
+            strength = ladder[idx + 1]
+            reasons.append("подтверждено на 3+ ТФ")
+
     return strength, ", ".join(reasons)
 
 
@@ -863,8 +971,10 @@ def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
     3983.02-4004.58 and 3955.40-3989.10 are the same real level, not two
     independent ones, and showing both breaks the target-chaining logic
     downstream (a "beyond" zone whose near edge sits inside the previous
-    zone's range looks un-beyond-able). Touches are summed, strength takes
-    the stronger of the two, timeframe the higher-weight one.
+    zone's range looks un-beyond-able). Touches are NOT summed (that would
+    double-count any event shared by both zones) — the two zones' events
+    are pooled and re-deduped the same way _cluster_zones does; strength
+    takes the stronger of the two, timeframe the higher-weight one.
     """
     if not zones:
         return []
@@ -878,7 +988,8 @@ def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
         last["low"] = min(last["low"], z["low"])
         last["high"] = max(last["high"], z["high"])
         last["mid"] = (last["low"] + last["high"]) / 2
-        last["touches"] = last["touches"] + z["touches"]
+        last["_events"] = _dedup_zone_events(last.get("_events", []) + z.get("_events", []))
+        last["touches"] = len(last["_events"])
         if _STRENGTH_WEIGHT.get(z.get("strength", ""), 0) > _STRENGTH_WEIGHT.get(last.get("strength", ""), 0):
             last["strength"] = z["strength"]
         if _ZONE_TF_WEIGHT.get(z["timeframe"], 0) > _ZONE_TF_WEIGHT.get(last["timeframe"], 0):
@@ -887,6 +998,7 @@ def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
             set(last.get("timeframes", [])) | set(z.get("timeframes", [])),
             key=lambda t: -_ZONE_TF_WEIGHT.get(t, 0),
         )
+        last["tf_confirmations"] = len(last["timeframes"])
         last["retested"] = bool(last.get("retested")) or bool(z.get("retested"))
         last["type"] = last["type"] if last["type"] == z["type"] else "mixed"
         last["confluences"] = sorted(set(last.get("confluences", [])) | set(z.get("confluences", [])))
@@ -1892,6 +2004,9 @@ def _format_zone_line(
     of a separate section (item 8)."""
     icon = _STRENGTH_ICON.get(z["strength"], "⚪")
     parts = [f"{icon} {z['low']:.2f}–{z['high']:.2f}", _tf_label_ru(z["timeframe"]), _touches_ru(z["touches"])]
+    tf_confirmations = z.get("tf_confirmations", 1)
+    if tf_confirmations >= 2:
+        parts.append(f"{tf_confirmations} ТФ")
     if z.get("retested"):
         parts.append("flip")
     if tags:

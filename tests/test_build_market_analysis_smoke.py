@@ -149,3 +149,34 @@ def test_build_market_analysis_survives_one_timeframe_coming_back_empty(monkeypa
     result = ma.build_market_analysis()
     assert isinstance(result, dict)
     assert result["structures"]["Weekly"] == "Range"
+
+
+def test_build_market_analysis_zones_have_tf_confirmations_and_internal_events():
+    """Every real zone must carry the new tf_confirmations field, plus an
+    internal "_events" list used for honest touch counting — the latter
+    must never be mistaken for public API shape (see the API-level test
+    below, which asserts it's stripped before the JSON response)."""
+    result = ma.build_market_analysis()
+    for zone in result["zones"]:
+        assert "tf_confirmations" in zone
+        assert zone["tf_confirmations"] >= 1
+        assert "_events" in zone
+        assert zone["touches"] == len(zone["_events"])
+
+
+def test_get_market_analysis_service_strips_events_and_stays_json_serializable():
+    """app/api/service.py:get_market_analysis_service already strips the
+    internal "_charts_data" dict before returning (it holds raw
+    DataFrames); it must do the same for each zone's "_events" (it holds
+    pd.Timestamp/set values) — otherwise the JSON response either leaks
+    an internal field or fails to serialize outright."""
+    import json
+
+    from app.api import service as api_service
+
+    result = api_service.get_market_analysis_service("XAUUSD")
+    analysis = result["analysis"]
+    assert "_charts_data" not in analysis
+    for zone in analysis.get("zones", []):
+        assert "_events" not in zone
+    json.dumps(result)  # must not raise (no pd.Timestamp/set leaking through)

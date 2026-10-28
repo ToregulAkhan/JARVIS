@@ -298,6 +298,8 @@
     parts.push((STRENGTH_ICON[z.strength] || "⚪") + " " + fmtPrice(z.low) + "–" + fmtPrice(z.high));
     if (z.timeframe) parts.push(tfLabelRu(z.timeframe));
     parts.push(touchesRu(z.touches));
+    var tfConfirmations = z.tf_confirmations || 1;
+    if (tfConfirmations >= 2) parts.push(tfConfirmations + " ТФ");
     if (z.retested) parts.push("flip");
     if (tags && tags.length) parts = parts.concat(tags);
     parts.push(formatDistanceSegment(zoneDistance(z, currentPrice), currentPrice, atr));
