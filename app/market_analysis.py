@@ -965,7 +965,7 @@ def _tag_vulnerable_and_reversal(
     return vulnerable, reversal
 
 
-def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
+def _merge_overlapping_zones(zones: list[dict], atr: float | None = None) -> list[dict]:
     """
     Collapse overlapping/touching zones into one (item 2) — two zones like
     3983.02-4004.58 and 3955.40-3989.10 are the same real level, not two
@@ -973,8 +973,19 @@ def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
     downstream (a "beyond" zone whose near edge sits inside the previous
     zone's range looks un-beyond-able). Touches are NOT summed (that would
     double-count any event shared by both zones) — the two zones' events
-    are pooled and re-deduped the same way _cluster_zones does; strength
-    takes the stronger of the two, timeframe the higher-weight one.
+    are pooled and re-deduped the same way _cluster_zones does, and
+    strength is RE-CLASSIFIED from that deduped touch count (not just the
+    stronger of the two pre-merge strengths) — a merge that turns out to
+    share most of its events shouldn't keep an inflated strength computed
+    back when the two zones looked separate.
+
+    Exception: if the merged range would be wider than 1xATR(D1), the two
+    overlapping zones are almost certainly DIFFERENT real levels that just
+    happen to touch, not the same one — merging them would produce a zone
+    too wide to be a useful S/R level. Instead they're kept separate, and
+    the sliver where they overlap is resolved to whichever zone has more
+    events (the trimmed-away zone's boundary moves to stop touching the
+    other's), rather than merging into one over-wide zone.
     """
     if not zones:
         return []
@@ -985,13 +996,30 @@ def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
         if z["low"] > last["high"]:
             merged.append(z)
             continue
+
+        if atr and (max(last["high"], z["high"]) - min(last["low"], z["low"])) > atr:
+            if len(z.get("_events", [])) > len(last.get("_events", [])):
+                new_high = min(last["high"], z["low"])
+                if new_high <= last["low"]:
+                    merged[-1] = z  # `last` was fully inside z's kept range
+                else:
+                    last["high"] = new_high
+                    last["mid"] = (last["low"] + last["high"]) / 2
+                    merged.append(z)
+            else:
+                new_low = max(z["low"], last["high"])
+                if new_low < z["high"]:
+                    z["low"] = new_low
+                    z["mid"] = (z["low"] + z["high"]) / 2
+                    merged.append(z)
+                # else: z was fully inside last's kept range — drop it
+            continue
+
         last["low"] = min(last["low"], z["low"])
         last["high"] = max(last["high"], z["high"])
         last["mid"] = (last["low"] + last["high"]) / 2
         last["_events"] = _dedup_zone_events(last.get("_events", []) + z.get("_events", []))
         last["touches"] = len(last["_events"])
-        if _STRENGTH_WEIGHT.get(z.get("strength", ""), 0) > _STRENGTH_WEIGHT.get(last.get("strength", ""), 0):
-            last["strength"] = z["strength"]
         if _ZONE_TF_WEIGHT.get(z["timeframe"], 0) > _ZONE_TF_WEIGHT.get(last["timeframe"], 0):
             last["timeframe"] = z["timeframe"]
         last["timeframes"] = sorted(
@@ -1002,8 +1030,7 @@ def _merge_overlapping_zones(zones: list[dict]) -> list[dict]:
         last["retested"] = bool(last.get("retested")) or bool(z.get("retested"))
         last["type"] = last["type"] if last["type"] == z["type"] else "mixed"
         last["confluences"] = sorted(set(last.get("confluences", [])) | set(z.get("confluences", [])))
-        reasons = [r for r in (last.get("reason"), z.get("reason")) if r]
-        last["reason"] = "; ".join(reasons)
+        last["strength"], last["reason"] = _classify_zone_strength(last, last["confluences"])
     return merged
 
 
@@ -1032,7 +1059,7 @@ def _build_zones(
         z["strength"] = strength
         z["reason"] = reason
 
-    zones = _merge_overlapping_zones(zones)
+    zones = _merge_overlapping_zones(zones, atr)
     zones.sort(key=lambda z: abs(z["mid"] - current_price))
     vulnerable, reversal = _tag_vulnerable_and_reversal(zones, overall_bias, current_price, atr)
 

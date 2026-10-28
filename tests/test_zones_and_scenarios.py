@@ -857,6 +857,90 @@ def test_merge_overlapping_zones_shared_event_is_not_double_counted():
     assert merged[0]["tf_confirmations"] == 2  # {Daily, 4H}
 
 
+def test_merge_overlapping_zones_reclassifies_strength_not_just_max():
+    """Strength after merging must come from _classify_zone_strength on
+    the MERGED zone's actual touches/retested/confluences, not from
+    picking the stronger of the two pre-merge strength labels — combined
+    evidence (more touches AND a flip AND a confluence) can cross into
+    "сильная" even though NEITHER zone alone reached it, which a plain
+    max("слабая", "средняя") could never produce."""
+    t0 = pd.Timestamp("2024-01-01", tz="UTC")
+    events_a = [
+        {"type": "low", "price": 100.0, "time": t0, "tfs": {"Daily"}},
+        {"type": "low", "price": 100.0, "time": t0 + pd.Timedelta(days=10), "tfs": {"Daily"}},
+    ]
+    events_b = [
+        {"type": "low", "price": 100.0, "time": t0 + pd.Timedelta(days=20), "tfs": {"Daily"}},
+        {"type": "low", "price": 100.0, "time": t0 + pd.Timedelta(days=30), "tfs": {"Daily"}},
+    ]
+    zone_a = _zone(100.0, 101.0, "Daily", "support", touches=2, strength="слабая", events=events_a)
+    zone_b = _zone(99.5, 100.5, "Daily", "support", touches=2, strength="средняя", events=events_b)
+    zone_b["retested"] = True
+    zone_b["confluences"] = ["EMA50"]
+
+    merged = _merge_overlapping_zones([zone_a, zone_b])
+    assert len(merged) == 1
+    assert merged[0]["touches"] == 4
+    assert merged[0]["strength"] == "сильная"
+
+
+# ---------------------------------------------------------------------------
+# Merged zone width capped at 1xATR(D1): zones that would combine into
+# something wider than that are almost certainly two different real
+# levels, not one — keep them separate instead of merging.
+# ---------------------------------------------------------------------------
+
+
+def test_merge_overlapping_zones_respects_atr_width_cap():
+    """Two overlapping zones whose merge would exceed 1xATR(D1) stay
+    separate; the overlapping sliver goes to whichever has more events."""
+    zone_a = _zone(100.0, 103.0, "Daily", "support", touches=5)  # 5 events
+    zone_b = _zone(102.0, 106.0, "4H", "support", touches=1)  # 1 event
+    # Combined width would be 100.0-106.0 = 6.0, well over atr=2.0.
+    merged = _merge_overlapping_zones([zone_a, zone_b], atr=2.0)
+    assert len(merged) == 2
+    ordered = sorted(merged, key=lambda z: z["low"])
+    # zone_a (more events) keeps the overlap; zone_b's low edge is pushed
+    # out past zone_a's high so they no longer touch.
+    assert ordered[0]["low"] == 100.0 and ordered[0]["high"] == 103.0
+    assert ordered[1]["low"] == 103.0 and ordered[1]["high"] == 106.0
+    assert ordered[0]["high"] <= ordered[1]["low"]
+
+
+def test_merge_overlapping_zones_width_cap_gives_overlap_to_more_events_side():
+    """Same shape, but this time the zone with MORE events is the second
+    (higher) one — it must keep the overlap regardless of merge order."""
+    zone_a = _zone(100.0, 103.0, "Daily", "support", touches=1)
+    zone_b = _zone(102.0, 106.0, "4H", "support", touches=5)
+    merged = _merge_overlapping_zones([zone_a, zone_b], atr=2.0)
+    assert len(merged) == 2
+    ordered = sorted(merged, key=lambda z: z["low"])
+    assert ordered[0]["low"] == 100.0 and ordered[0]["high"] == 102.0
+    assert ordered[1]["low"] == 102.0 and ordered[1]["high"] == 106.0
+
+
+def test_merge_overlapping_zones_drops_fully_swallowed_zone_under_width_cap():
+    """If the lower-event zone is fully CONTAINED within the higher-event
+    zone's range once the overlap is resolved, it has no room left and
+    must be dropped entirely rather than becoming a zero/negative-width
+    zone."""
+    zone_a = _zone(100.0, 110.0, "Daily", "support", touches=5)  # wide, many events
+    zone_b = _zone(102.0, 104.0, "4H", "support", touches=1)  # fully inside zone_a
+    merged = _merge_overlapping_zones([zone_a, zone_b], atr=2.0)
+    assert len(merged) == 1
+    assert merged[0]["low"] == 100.0 and merged[0]["high"] == 110.0
+
+
+def test_merge_overlapping_zones_width_cap_skipped_without_atr():
+    """No ATR available (very short history) -> fall back to always
+    merging, as before — the cap only applies when ATR is known."""
+    zone_a = _zone(100.0, 103.0, "Daily", "support", touches=5)
+    zone_b = _zone(102.0, 106.0, "4H", "support", touches=1)
+    merged = _merge_overlapping_zones([zone_a, zone_b], atr=None)
+    assert len(merged) == 1
+    assert merged[0]["low"] == 100.0 and merged[0]["high"] == 106.0
+
+
 # ---------------------------------------------------------------------------
 # Strength: tf_confirmations>=3 bonus, gated on touches>=2 (one event seen
 # on 3 TFs simultaneously is still just one touch, not a strong level).
