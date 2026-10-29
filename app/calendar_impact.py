@@ -108,8 +108,66 @@ _STAR_2_KEYWORDS: tuple[str, ...] = (
     "retail sales",
     "ism manufacturing", "ism services", "pmi",
     "jolts",
-    "fed chair", "powell speaks", "fomc member",
 )
+
+
+# ---------------------------------------------------------------------------
+# Combo grouping — several calendar rows that are really ONE release for
+# a trader (Fed Funds Rate + FOMC Statement + FOMC Press Conference; CPI +
+# Core CPI; NFP + Unemployment Rate + Average Hourly Earnings; PCE + Core
+# PCE; PPI + Core PPI) collapse into a single display row in
+# app.market_analysis.build_calendar_impact_block(), instead of repeating
+# the same release several times. The MAIN keyword picks which member's
+# actual/forecast/previous the merged row shows (Core for inflation
+# prints, NFP for the employment report, the rate itself for the Fed).
+# ---------------------------------------------------------------------------
+_COMBO_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "fed_decision": ("federal funds rate", "fed funds rate", "fomc statement", "fomc press conference"),
+    "cpi": ("cpi",),
+    "employment": ("non-farm payrolls", "non farm payrolls", "nfp", "unemployment rate", "average hourly earnings"),
+    "pce": ("pce",),
+    "ppi": ("ppi",),
+}
+_COMBO_MAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "fed_decision": ("federal funds rate", "fed funds rate"),
+    "cpi": ("core cpi",),
+    "employment": ("non-farm payrolls", "non farm payrolls", "nfp"),
+    "pce": ("core pce",),
+    "ppi": ("core ppi",),
+}
+_COMBO_LABELS: dict[str, str] = {
+    "fed_decision": "ФРС: ставка + заявление + пресс-конференция",
+}
+
+
+def combo_key(title: str) -> str | None:
+    """Which combo (if any) this event title belongs to. None means it's
+    shown standalone (GDP, Retail Sales, ISM, JOLTS have no combo)."""
+    title_lower = (title or "").lower()
+    for key, keywords in _COMBO_KEYWORDS.items():
+        if any(keyword in title_lower for keyword in keywords):
+            return key
+    return None
+
+
+def combo_is_main(combo_id: str, title: str) -> bool:
+    """Whether `title` is the "headline" member of its combo — the one
+    whose actual/forecast/previous the merged row displays."""
+    title_lower = (title or "").lower()
+    return any(keyword in title_lower for keyword in _COMBO_MAIN_KEYWORDS.get(combo_id, ()))
+
+
+def combo_label(combo_id: str, member_titles: list[str]) -> str:
+    """Display title for a merged combo row. Fixed wording for fed_decision
+    (its members' raw titles are a less useful "Federal Funds Rate" to a
+    reader); otherwise join the member titles (deduplicated, in order)."""
+    if combo_id in _COMBO_LABELS:
+        return _COMBO_LABELS[combo_id]
+    seen: list[str] = []
+    for title in member_titles:
+        if title not in seen:
+            seen.append(title)
+    return " + ".join(seen)
 
 
 def event_star_level(title: str) -> int:

@@ -25,7 +25,7 @@ from app.calendar_impact import (
     ("ISM Manufacturing PMI", 2),
     ("ISM Services PMI", 2),
     ("JOLTS Job Openings", 2),
-    ("Fed Chair Powell Speaks", 2),
+    ("Fed Chair Powell Speaks", 1),  # dropped from ⭐⭐ — not in the narrowed list
     ("Initial Jobless Claims", 1),
     ("ADP Employment Change", 1),
     ("Consumer Confidence", 1),

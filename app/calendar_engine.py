@@ -561,22 +561,14 @@ def get_today_events(
 # block) — events released in the last `hours_back` + due in the next
 # `hours_forward`, filtered by actual UTC time_utc rather than local date so
 # an event just before/after local midnight is never silently dropped.
+#
+# USD only: a non-USD central bank's rate/statement moves gold only
+# indirectly (through the dollar), which is weak enough that it clutters
+# more than it informs here. The classification code for those events
+# (app.calendar_impact: "main refinancing rate", "boj policy rate", etc. as
+# rate_decision/tone_dependent) is kept — it's just not consulted for THIS
+# window — in case a future AI-summary pass wants it.
 # ---------------------------------------------------------------------------
-
-# Central-bank rate decisions outside the US that count as "high impact"
-# for gold even though their currency isn't USD (ECB/BOJ/PBOC). Matched by
-# currency + a keyword in the title — not by DEFAULT_ALLOWED_CURRENCIES,
-# which is far broader (GBP/CAD/AUD/... for unrelated reasons) and would
-# pull in unrelated medium-relevance events if reused here directly.
-_CENTRAL_BANK_RATE_CURRENCIES = {"EUR", "JPY", "CNY"}
-_CENTRAL_BANK_RATE_KEYWORDS = ("rate", "monetary policy statement", "press conference")
-
-
-def _is_central_bank_rate_event(currency: str, title: str) -> bool:
-    if currency not in _CENTRAL_BANK_RATE_CURRENCIES:
-        return False
-    title_lower = (title or "").lower()
-    return any(keyword in title_lower for keyword in _CENTRAL_BANK_RATE_KEYWORDS)
 
 
 def _collect_window_rows(
@@ -591,13 +583,9 @@ def _collect_window_rows(
             continue
         if not (from_utc <= row["time_utc"] <= to_utc):
             continue
-        is_rate_event = _is_central_bank_rate_event(row["currency"], row["event"])
-        if row["currency"] != "USD" and not is_rate_event:
+        if row["currency"] != "USD":
             continue
-        # A central-bank rate decision is inherently top-tier regardless of
-        # its title's own keywords (ECB's "Main Refinancing Rate" wouldn't
-        # otherwise match the Fed-funds-specific ⭐⭐⭐ keyword list).
-        stars = 3 if is_rate_event else event_star_level(row["event"])
+        stars = event_star_level(row["event"])
         if stars < 2:
             continue
         row["stars"] = stars
@@ -632,9 +620,11 @@ def get_events_in_window(
     db=None,
     now_utc: datetime | None = None,
 ) -> list[dict]:
-    """High-impact USD events (+ ECB/BOJ/PBOC rate decisions) released in
-    the last `hours_back` hours or due within the next `hours_forward`
-    hours, sorted by time_utc ascending.
+    """Our own ⭐⭐⭐/⭐⭐ "important" USD events (see
+    app.calendar_impact.event_star_level) released in the last
+    `hours_back` hours or due within the next `hours_forward` hours,
+    sorted by time_utc ascending. Other currencies (ECB/BOJ/PBOC/...) are
+    never included — see the module comment above _collect_window_rows().
 
     Uses the same 20-minute calendar cache as get_today_events() /
     get_week_events() (_fetch_calendar_raw), EXCEPT: if some event in the

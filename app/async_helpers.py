@@ -1197,15 +1197,19 @@ async def _fill_calendar_actuals_from_news(
     async def _work() -> None:
         nonlocal ai_calls_used
         for ev in pending:
+            # The REAL ForexFactory title (e.g. "Core CPI m/m"), never the
+            # combo's display label ("CPI m/m + Core CPI m/m") — see the
+            # "event_title" comment in build_calendar_impact_block().
+            real_title = ev.get("event_title", ev["title"])
             result = await run_blocking(
-                extract_actual_from_news, ev["title"], ev["currency"], ev["forecast"], ev["previous"], news_items,
+                extract_actual_from_news, real_title, ev["currency"], ev["forecast"], ev["previous"], news_items,
             )
             if result is None and ai_calls_used < _CALENDAR_ACTUALS_MAX_AI_CALLS:
-                candidates = await run_blocking(filter_candidate_news, ev["title"], ev["currency"], news_items)
+                candidates = await run_blocking(filter_candidate_news, real_title, ev["currency"], news_items)
                 if candidates:
                     ai_calls_used += 1
                     result = await run_blocking(
-                        ai_extract_actual, ev["title"], ev["currency"], ev["forecast"], ev["previous"], candidates,
+                        ai_extract_actual, real_title, ev["currency"], ev["forecast"], ev["previous"], candidates,
                     )
             if result is None:
                 continue
@@ -1216,12 +1220,12 @@ async def _fill_calendar_actuals_from_news(
 
             event_time_utc = datetime.fromisoformat(ev["time_utc"])
             await run_blocking(
-                persist_actual, db, ev["currency"], ev["title"], event_time_utc, "High",
+                persist_actual, db, ev["currency"], real_title, event_time_utc, "High",
                 ev["forecast"], ev["previous"], ev["country"], result["actual"], result["source"],
                 result["source_title"],
             )
 
-            verdict = verdict_for_event(ev["title"], result["actual"], ev["forecast"], ev["previous"], ev["currency"])
+            verdict = verdict_for_event(real_title, result["actual"], ev["forecast"], ev["previous"], ev["currency"])
             ev["verdict_emoji"] = verdict["emoji"]
             ev["verdict_text"] = verdict["text"]
             ev["mechanism"] = verdict["mechanism"]

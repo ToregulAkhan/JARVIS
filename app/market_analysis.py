@@ -2114,7 +2114,7 @@ def _reaction_for_event(
     return None
 
 
-_CALENDAR_EVENTS_MAX = 6
+_CALENDAR_EVENTS_MAX = 5
 
 
 def _select_top_events(rows: list[dict], now_utc: datetime, limit: int = _CALENDAR_EVENTS_MAX) -> list[dict]:
@@ -2127,12 +2127,53 @@ def _select_top_events(rows: list[dict], now_utc: datetime, limit: int = _CALEND
     return selected
 
 
+def _merge_combo_rows(rows: list[dict]) -> list[dict]:
+    """Collapse combo members (see app.calendar_impact.combo_key — Fed
+    Funds Rate + FOMC Statement + FOMC Press Conference; CPI + Core CPI;
+    NFP + Unemployment Rate + Average Hourly Earnings; PCE + Core PCE;
+    PPI + Core PPI) into ONE row each, applied BEFORE _select_top_events()
+    so the 5-row cap counts a combo as a single row, not 2-3. A combo with
+    only one member present in the window is left standalone (nothing to
+    merge with)."""
+    from app.calendar_impact import combo_is_main, combo_key, combo_label
+
+    groups: dict[str, list[dict]] = {}
+    standalone: list[dict] = []
+    for row in rows:
+        key = combo_key(row["event"])
+        if key:
+            groups.setdefault(key, []).append(row)
+        else:
+            standalone.append(row)
+
+    merged: list[dict] = []
+    for combo_id, members in groups.items():
+        if len(members) < 2:
+            standalone.extend(members)
+            continue
+        members = sorted(members, key=lambda r: r["time_utc"])
+        main = next((m for m in members if combo_is_main(combo_id, m["event"])), members[0])
+        merged_row = dict(main)
+        merged_row["display_title"] = combo_label(combo_id, [m["event"] for m in members])
+        merged_row["stars"] = max(m["stars"] for m in members)
+        merged.append(merged_row)
+
+    for row in standalone:
+        row.setdefault("display_title", row["event"])
+
+    result = standalone + merged
+    result.sort(key=lambda r: r["time_utc"])
+    return result
+
+
 def _group_simultaneous_events(events: list[dict]) -> None:
     """Events releasing at the EXACT same timestamp (e.g. CPI and Core CPI)
-    share one price move — mutates `events` in place: every member of a
-    group gets the SAME reaction object (with shared_news_count set to the
-    group size, which reaction_text()-style formatting already knows how
-    to render), and the first member additionally gets "group_verdict" —
+    share one price move — mutates `events` in place: every AVAILABLE
+    member of a group (verdict known, regardless of whether ITS OWN
+    measure_reaction() call happened to succeed) gets the SAME reaction
+    object (with shared_news_count set to the group size, which
+    reaction_text()-style formatting already knows how to render), and the
+    first member additionally gets "group_verdict" —
     the single verdict emoji if every NUMERICALLY-VERDICTED member agrees,
     else None (mixed). Tone-dependent members (FOMC/ECB/BOJ statements and
     press conferences — "⚪ зависит от тона", no number to compare) never
@@ -2150,7 +2191,14 @@ def _group_simultaneous_events(events: list[dict]) -> None:
         if shared_reaction is not None:
             shared_reaction = {**shared_reaction, "shared_news_count": len(group)}
             for entry in group:
-                if entry.get("reaction") is not None:
+                # Backfill the shared reaction onto every member whose
+                # verdict IS known (available), even if ITS OWN
+                # measure_reaction() call happened to come back empty —
+                # it's the same price move either way. Members still
+                # waiting on a fact ("факт ещё не доступен") correctly
+                # keep reaction=None; showing a reaction under an
+                # unavailable verdict would be inconsistent.
+                if entry.get("available"):
                     entry["reaction"] = shared_reaction
         participants = [e for e in group if e.get("verdict_emoji") and e.get("polarity") != "tone_dependent"]
         if len(participants) < 2:
@@ -2165,20 +2213,28 @@ def build_calendar_impact_block(
     db, m15_frame: pd.DataFrame | None = None, h1_frame: pd.DataFrame | None = None,
     now_utc: datetime | None = None, offset_hours: int | None = None,
 ) -> dict:
-    """Our own ⭐⭐⭐/⭐⭐ "important events" (see app.calendar_impact.event_star_level
-    — NOT ForexFactory's inconsistent High/Medium tag), released in the last
-    24h or due in the next 36h, capped at _CALENDAR_EVENTS_MAX, each with a
-    code-computed verdict (released) or a pre-release hint (not yet
-    released), plus gold's measured reaction where available. Simultaneous
-    releases (same exact timestamp) share one reaction + a combined verdict
-    when they agree. Pure/sync — safe to run via run_blocking from the
-    async orchestrator in app/async_helpers.py.
+    """Our own ⭐⭐⭐/⭐⭐ USD-only "important events" (see
+    app.calendar_impact.event_star_level — NOT ForexFactory's inconsistent
+    High/Medium tag; non-USD central banks are excluded entirely, their
+    dollar-mediated effect on gold is too weak to earn a row here), released
+    in the last 24h or due in the next 7 days, combo-merged (Fed rate +
+    statement + press conference; CPI + Core CPI; employment report;
+    PCE + Core PCE; PPI + Core PPI each become ONE row) and capped at
+    _CALENDAR_EVENTS_MAX, each with a code-computed verdict (released) or a
+    pre-release hint (not yet released), plus gold's measured reaction
+    where available. Simultaneous releases that AREN'T part of the same
+    combo (a rare coincidence) still share one reaction + a combined
+    verdict when they agree. Pure/sync — safe to run via run_blocking from
+    the async orchestrator in app/async_helpers.py.
     """
     now_utc = now_utc or datetime.now(timezone.utc)
     offset_hours = offset_hours if offset_hours is not None else settings.USER_TIMEZONE_OFFSET_HOURS
     target_tz = timezone(timedelta(hours=offset_hours))
 
-    rows = get_events_in_window(hours_back=24, hours_forward=36, offset_hours=offset_hours, db=db, now_utc=now_utc)
+    rows = get_events_in_window(
+        hours_back=24, hours_forward=24 * 7, offset_hours=offset_hours, db=db, now_utc=now_utc,
+    )
+    rows = _merge_combo_rows(rows)
     rows = _select_top_events(rows, now_utc)
 
     events = []
@@ -2186,7 +2242,14 @@ def build_calendar_impact_block(
         released = row["time_utc"] <= now_utc
         local_dt = row["time_utc"].astimezone(target_tz)
         entry = {
-            "title": row["event"],
+            "title": row.get("display_title", row["event"]),
+            # The REAL ForexFactory title of the combo's main member — used
+            # for classification/news-extraction/archive persistence later
+            # (app/async_helpers.py:_fill_calendar_actuals_from_news), never
+            # for display: "CPI m/m + Core CPI m/m" isn't a real calendar
+            # title and wouldn't match either the keyword classifier or the
+            # EconomicEvent archive's dedup_key scheme.
+            "event_title": row["event"],
             "country": row["country"],
             "currency": row["currency"],
             "stars": row["stars"],
@@ -2227,6 +2290,12 @@ def build_calendar_impact_block(
             )
         events.append(entry)
 
+    # A bare "⚪ зависит от тона" row with no fact adds nothing on its own —
+    # in practice this only happens if a combo's statement/press-conference
+    # member ends up alone in the window (its rate/main sibling fell
+    # outside it), since normal combo members never surface standalone.
+    events = [e for e in events if not (e["released"] and e.get("polarity") == "tone_dependent" and not e["actual"])]
+
     _group_simultaneous_events(events)
 
     feed_status = calendar_feed_status()
@@ -2253,24 +2322,32 @@ def _format_surprise_ru(surprise: dict | None) -> str | None:
 
 
 def _plural_events_ru(count: int) -> str:
+    """Genitive case — this is always used after "для" ("для N событий"),
+    which takes genitive singular for 1 ("события") and genitive PLURAL
+    for everything else, including 2-4 ("двух/трёх/четырёх событий"), not
+    the nominative-plural "события" that count-agreement normally uses."""
     count = int(count)
-    mod100 = count % 100
-    mod10 = count % 10
-    if 11 <= mod100 <= 14:
-        word = "событий"
-    elif mod10 == 1:
-        word = "событие"
-    elif 2 <= mod10 <= 4:
+    if count % 10 == 1 and count % 100 != 11:
         word = "события"
     else:
         word = "событий"
     return f"{count} {word}"
 
 
+def _format_reaction_hours_ru(hours: float) -> str:
+    if hours < 1:
+        return f"{round(hours * 60)}м"
+    if float(hours).is_integer():
+        return f"{int(hours)}ч"
+    return f"{hours:g}ч"
+
+
 def _format_calendar_reaction_line(reaction: dict | None) -> str | None:
     if not reaction or reaction.get("status") != "ok":
         return None
-    changes = " / ".join(f"{w['change_pct']:+.2f}% за {w['hours']}ч" for w in reaction["windows"])
+    changes = " / ".join(
+        f"{w['change_pct']:+.2f}% за {_format_reaction_hours_ru(w['hours'])}" for w in reaction["windows"]
+    )
     label = REACTION_LABELS.get(reaction.get("reaction_type"), "нет данных")
     line = f"📊 Реакция золота: {changes} · {label}"
     shared = reaction.get("shared_news_count", 1)

@@ -63,7 +63,10 @@ def test_window_includes_released_24h_back_and_due_36h_forward(monkeypatch):
     assert titles == ["NFP Just released", "NFP Due soon"]
 
 
-def test_window_filters_importance_currency_and_central_bank_rates(monkeypatch):
+def test_window_filters_importance_and_is_usd_only(monkeypatch):
+    """Non-USD events (ECB/BOJ/other central banks) are never included —
+    gold's dollar-mediated reaction to them is weak enough to be noise in
+    this window, even when ForexFactory tags them "High"."""
     now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
     feed = [
         _item(now + timedelta(hours=1), country="USD", title="Medium USD thing", impact="Medium"),
@@ -77,7 +80,7 @@ def test_window_filters_importance_currency_and_central_bank_rates(monkeypatch):
 
     rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
     titles = {r["event"] for r in rows}
-    assert titles == {"ECB Interest Rate Decision", "BOJ Press Conference", "NFP"}
+    assert titles == {"NFP"}
 
 
 def test_window_uses_kazakhstan_local_time_for_display(monkeypatch):

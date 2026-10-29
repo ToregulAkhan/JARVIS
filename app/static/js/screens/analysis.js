@@ -190,15 +190,19 @@
     inverse: "обратная реакция", unknown: "нет ожидаемого направления", neutral: "нейтральное ожидание"
   };
 
-  // Russian pluralization "событие/события/событий" — mirrors _plural_events_ru.
+  // Genitive case — mirrors _plural_events_ru: always used after "для"
+  // ("для N событий"), which takes genitive singular for 1 ("события")
+  // and genitive PLURAL for everything else, including 2-4 ("событий"),
+  // not the nominative-plural "события" count-agreement normally uses.
   function pluralEventsRu(count) {
     count = Number(count);
-    var mod100 = count % 100, mod10 = count % 10, word;
-    if (mod100 >= 11 && mod100 <= 14) word = "событий";
-    else if (mod10 === 1) word = "событие";
-    else if (mod10 >= 2 && mod10 <= 4) word = "события";
-    else word = "событий";
+    var word = (count % 10 === 1 && count % 100 !== 11) ? "события" : "событий";
     return count + " " + word;
+  }
+
+  function formatReactionHoursRu(hours) {
+    if (hours < 1) return Math.round(hours * 60) + "м";
+    return (Number.isInteger(hours) ? hours : hours) + "ч";
   }
 
   var STAR_EMOJI = { 3: "⭐⭐⭐", 2: "⭐⭐" };
@@ -238,7 +242,7 @@
       }
       if (ev.reaction && ev.reaction.status === "ok" && ev.reaction.windows && ev.reaction.windows.length) {
         var changes = ev.reaction.windows.map(function (w) {
-          return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + w.hours + "ч";
+          return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + formatReactionHoursRu(w.hours);
         }).join(" / ");
         var label = REACTION_LABELS_RU[ev.reaction.reaction_type] || "нет данных";
         var reactionLine = "   📊 Реакция золота: " + changes + " · " + label;

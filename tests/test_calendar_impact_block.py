@@ -147,16 +147,32 @@ def test_select_top_events_prioritizes_three_star_then_closeness():
     assert titles == sorted(titles, key=lambda t: next(r["time_utc"] for r in rows if r["event"] == t))
 
 
-def test_build_calendar_impact_block_caps_at_six_events(monkeypatch):
+def test_build_calendar_impact_block_caps_at_five_events(monkeypatch):
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
-    rows = [_row(f"NFP #{i}", 3, now + timedelta(hours=i)) for i in range(10)]
+    # Distinct, non-combo titles (GDP has no combo definition) so the cap
+    # is exercised on 10 independent rows, not collapsed by combo-merging.
+    rows = [_row(f"GDP #{i}", 3, now + timedelta(hours=i)) for i in range(10)]
     monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
-    assert len(block["events"]) == 6
+    assert len(block["events"]) == 5
 
 
-def test_simultaneous_events_share_reaction_and_agree_on_combined_verdict(monkeypatch):
+def test_build_calendar_impact_block_uses_24h_back_7d_forward_window(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    mock_window = MagicMock(return_value=[])
+    monkeypatch.setattr(ma, "get_events_in_window", mock_window)
+
+    ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+
+    assert mock_window.call_args.kwargs["hours_back"] == 24
+    assert mock_window.call_args.kwargs["hours_forward"] == 24 * 7
+
+
+def test_cpi_and_core_cpi_merge_into_one_combo_row(monkeypatch):
+    """CPI + Core CPI release at the same minute on ForexFactory — they
+    must collapse into ONE row, showing Core CPI's own fact/forecast
+    (inflation combos prefer Core) and a single reaction."""
     released_at = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
     now = released_at + timedelta(hours=5)
     rows = [
@@ -168,14 +184,123 @@ def test_simultaneous_events_share_reaction_and_agree_on_combined_verdict(monkey
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
     events = block["events"]
-    assert len(events) == 2
-    # Both above forecast -> both 🔴 -> the group agrees.
-    assert events[0]["verdict_emoji"] == "🔴"
-    assert events[1]["verdict_emoji"] == "🔴"
-    assert events[0]["reaction"] is events[1]["reaction"]
-    assert events[0]["reaction"]["shared_news_count"] == 2
+    assert len(events) == 1
+    ev = events[0]
+    assert ev["title"] == "CPI m/m + Core CPI m/m"
+    # Core CPI's own figures (0.4% vs 0.2% forecast), not plain CPI's.
+    assert ev["actual"] == "0.4%"
+    assert ev["forecast"] == "0.2%"
+    assert ev["verdict_emoji"] == "🔴"  # 0.4 > 0.2 forecast -> higher_bad -> 🔴
+    assert ev["reaction"] is not None
+
+
+def test_fed_decision_combo_merges_rate_statement_and_press_conference(monkeypatch):
+    rate_time = datetime(2026, 10, 28, 18, 0, tzinfo=timezone.utc)
+    presser_time = rate_time + timedelta(minutes=30)
+    now = rate_time + timedelta(hours=5)
+    rows = [
+        _row("Federal Funds Rate", 3, rate_time, forecast="4.50%", previous="4.25%", actual="4.50%"),
+        _row("FOMC Statement", 3, rate_time, forecast="", previous="", actual=""),
+        _row("FOMC Press Conference", 3, presser_time, forecast="", previous="", actual=""),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    events = block["events"]
+    assert len(events) == 1
+    ev = events[0]
+    assert ev["title"] == "ФРС: ставка + заявление + пресс-конференция"
+    assert ev["actual"] == "4.50%"
+    assert ev["verdict_emoji"] == "🔴"  # hike -> bad for gold (USD/Fed polarity)
+    assert ev["time_utc"] == rate_time.isoformat()  # anchored on the rate, not the (later) press conference
+
+
+def test_employment_report_combo_merges_on_nfp(monkeypatch):
+    t = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [
+        _row("Non-Farm Payrolls", 3, t, forecast="150K", previous="142K", actual="200K"),
+        _row("Unemployment Rate", 3, t, forecast="4.1%", previous="4.0%", actual="4.5%"),
+        _row("Average Hourly Earnings m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.2%"),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    events = block["events"]
+    assert len(events) == 1
+    assert events[0]["actual"] == "200K"  # NFP's own figure, not Unemployment Rate's or AHE's
+    assert events[0]["forecast"] == "150K"
+
+
+def test_combo_with_single_member_present_stays_standalone(monkeypatch):
+    """If only Core PCE is in the window (PCE itself fell outside it), it's
+    shown as its own row — nothing to merge with."""
+    t = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [_row("Core PCE Price Index m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.4%")]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert block["events"][0]["title"] == "Core PCE Price Index m/m"
+
+
+def test_bare_tone_dependent_entry_without_a_fact_is_dropped_entirely(monkeypatch):
+    """A tone-dependent event that ends up alone (its rate/main sibling
+    fell outside the window) carries no fact and no useful verdict — it
+    must not appear as its own row at all, per the "no bare зависит от
+    тона line" rule."""
+    t = datetime(2026, 10, 29, 12, 15, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [_row("FOMC Press Conference", 3, t, forecast="", previous="", actual="")]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert block["events"] == []
+
+
+def test_group_simultaneous_events_excludes_tone_dependent_from_combined_verdict():
+    """Direct unit test of the grouping safety net (same-exact-timestamp,
+    non-combo events): a tone-dependent member must never count towards
+    the combined verdict, even if (hypothetically) it carried a
+    verdict_emoji — only the real numeric participants matter."""
+    shared_time = "2026-10-29T12:15:00+00:00"
+    events = [
+        {"released": True, "available": True, "time_utc": shared_time, "verdict_emoji": "🔴",
+         "polarity": "higher_bad", "reaction": {"status": "ok", "windows": []}},
+        {"released": True, "available": True, "time_utc": shared_time, "verdict_emoji": "🔴",
+         "polarity": "higher_bad", "reaction": None},
+        # Hypothetical tone-dependent member that somehow carries an emoji —
+        # must still be excluded from the agreement check.
+        {"released": True, "available": True, "time_utc": shared_time, "verdict_emoji": "⚪",
+         "polarity": "tone_dependent", "reaction": None},
+    ]
+    ma._group_simultaneous_events(events)
     assert events[0]["group_verdict"] == {"size": 2, "emoji": "🔴"}
-    assert "group_verdict" not in events[1]
+    assert events[0]["reaction"]["shared_news_count"] == 3
+
+
+def test_group_backfills_shared_reaction_onto_available_member_with_no_own_reaction():
+    """Live bug: three events released at the same minute (Core PCE, GDP,
+    GDP Price Index) — the third had a known verdict but its OWN
+    measure_reaction() call came back empty, so it silently showed NO
+    reaction at all even though its siblings did. Any AVAILABLE member
+    must receive the group's shared reaction, not just members whose own
+    computation happened to succeed."""
+    shared_time = "2026-10-29T12:30:00+00:00"
+    shared = {"status": "ok", "windows": [{"hours": 1, "change_pct": 0.5}]}
+    events = [
+        {"released": True, "available": True, "time_utc": shared_time,
+         "verdict_emoji": "🔴", "polarity": "higher_bad", "reaction": shared},
+        {"released": True, "available": True, "time_utc": shared_time,
+         "verdict_emoji": "🔴", "polarity": "higher_bad", "reaction": None},
+        {"released": True, "available": False, "time_utc": shared_time,
+         "verdict_emoji": None, "polarity": "higher_bad", "reaction": None},
+    ]
+    ma._group_simultaneous_events(events)
+    assert events[1]["reaction"] is events[0]["reaction"]
+    assert events[1]["reaction"]["shared_news_count"] == 3
+    # The still-unavailable member (no fact yet) correctly gets nothing.
+    assert events[2]["reaction"] is None
 
 
 def test_simultaneous_events_with_mixed_verdicts_have_no_combined_emoji(monkeypatch):
@@ -193,12 +318,12 @@ def test_simultaneous_events_with_mixed_verdicts_have_no_combined_emoji(monkeypa
     assert block["events"][0]["group_verdict"] == {"size": 2, "emoji": None}
 
 
-def test_tone_dependent_member_excluded_from_group_verdict(monkeypatch):
-    """ECB's "Main Refinancing Rate" (numeric, rate_decision) and "Monetary
-    Policy Statement" (tone_dependent, no number) often release at the
-    exact same minute. They still share one reaction, but the statement
-    must NOT participate in the combined verdict — only the rate decision's
-    own emoji counts, even though it's the only "participant"."""
+def test_tone_dependent_sibling_dropped_leaves_rate_decision_standalone(monkeypatch):
+    """ECB's "Main Refinancing Rate" and "Monetary Policy Statement" don't
+    match our Fed-specific combo (that one is intentionally USD-only), but
+    the statement is still tone_dependent with no fact — it gets dropped
+    entirely, leaving just the rate decision on its own (no group_verdict
+    needed for a single row)."""
     released_at = datetime(2026, 10, 29, 12, 15, tzinfo=timezone.utc)
     now = released_at + timedelta(hours=5)
     rows = [
@@ -210,48 +335,23 @@ def test_tone_dependent_member_excluded_from_group_verdict(monkeypatch):
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     events = block["events"]
-    rate_ev = next(e for e in events if e["title"] == "Main Refinancing Rate")
-    statement_ev = next(e for e in events if e["title"] == "Monetary Policy Statement")
-    assert statement_ev["verdict_emoji"] == "⚪"
-    assert statement_ev["verdict_text"] == "зависит от тона"
-    assert statement_ev["polarity"] == "tone_dependent"
-    # Only 1 real participant (the rate decision) -> not enough to combine (<2) -> no group_verdict at all.
+    assert len(events) == 1
+    assert events[0]["title"] == "Main Refinancing Rate"
     assert "group_verdict" not in events[0]
-    assert "group_verdict" not in events[1]
-    # But they still share the SAME reaction (price moved once, for both).
-    if rate_ev.get("reaction") and statement_ev.get("reaction"):
-        assert rate_ev["reaction"] is statement_ev["reaction"]
 
 
-def test_group_verdict_counts_only_non_tone_dependent_participants(monkeypatch):
-    """Three simultaneous events: two numeric (agreeing 🔴) + one
-    tone-dependent. The combined verdict must reflect only the two real
-    participants, not be diluted/blocked by the tone-dependent member."""
-    released_at = datetime(2026, 10, 29, 12, 15, tzinfo=timezone.utc)
-    now = released_at + timedelta(hours=5)
-    rows = [
-        _row("CPI m/m", 3, released_at, forecast="0.3%", previous="0.2%", actual="0.5%"),
-        _row("Core CPI m/m", 3, released_at, forecast="0.2%", previous="0.2%", actual="0.4%"),
-        _row("FOMC Press Conference", 3, released_at, actual=""),
-    ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
-
-    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
-    group_verdict = block["events"][0]["group_verdict"]
-    assert group_verdict == {"size": 2, "emoji": "🔴"}
-
-
-def test_non_simultaneous_events_are_not_grouped(monkeypatch):
+def test_non_simultaneous_non_combo_events_are_not_grouped(monkeypatch):
     t1 = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
     t2 = t1 + timedelta(minutes=5)
     now = t1 + timedelta(hours=5)
     rows = [
-        _row("CPI m/m", 3, t1, actual="0.5%"),
-        _row("Core CPI m/m", 3, t2, actual="0.4%"),
+        _row("GDP", 3, t1, actual="3.0%"),
+        _row("Retail Sales", 3, t2, actual="0.4%"),
     ]
     monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert len(block["events"]) == 2
     assert "group_verdict" not in block["events"][0]
     assert "group_verdict" not in block["events"][1]
 
@@ -270,3 +370,51 @@ def test_false_breakout_risk_note_within_6h_only():
     assert ma.false_breakout_risk_note(far_block, now) is None
     assert ma.false_breakout_risk_note(None, now) is None
     assert ma.false_breakout_risk_note({"events": []}, now) is None
+
+
+def test_plural_events_ru_genitive_case():
+    """Governed by "для" -> genitive: 1 -> "события" (genitive singular),
+    2+ ALWAYS "событий" (genitive plural) -- not the nominative-plural
+    "события" count-agreement would normally use for 2-4."""
+    assert ma._plural_events_ru(1) == "1 события"
+    assert ma._plural_events_ru(2) == "2 событий"
+    assert ma._plural_events_ru(3) == "3 событий"
+    assert ma._plural_events_ru(4) == "4 событий"
+    assert ma._plural_events_ru(5) == "5 событий"
+    assert ma._plural_events_ru(11) == "11 событий"
+    assert ma._plural_events_ru(21) == "21 события"
+
+
+def test_format_reaction_hours_ru_shows_minutes_under_an_hour():
+    assert ma._format_reaction_hours_ru(0.25) == "15м"
+    assert ma._format_reaction_hours_ru(0.5) == "30м"
+    assert ma._format_reaction_hours_ru(1) == "1ч"
+    assert ma._format_reaction_hours_ru(4) == "4ч"
+
+
+def test_calendar_reaction_line_uses_minutes_for_sub_hour_window():
+    reaction = {"status": "ok", "reaction_type": "consistent",
+                "windows": [{"hours": 0.25, "change_pct": 0.5}, {"hours": 1, "change_pct": 0.8}]}
+    line = ma._format_calendar_reaction_line(reaction)
+    assert "за 15м" in line
+    assert "за 1ч" in line
+    assert "0.25ч" not in line
+
+
+def test_event_title_used_for_classification_not_combo_display_label(monkeypatch):
+    """A merged combo row's "title" is a display label ("CPI m/m + Core CPI
+    m/m") that must NEVER be fed to classify_event/verdict_for_event or
+    persisted as an EconomicEvent title — "event_title" (the real
+    ForexFactory title of the main member) is what those need."""
+    released_at = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = released_at + timedelta(hours=5)
+    rows = [
+        _row("CPI m/m", 3, released_at, forecast="0.3%", previous="0.2%", actual="0.5%"),
+        _row("Core CPI m/m", 3, released_at, forecast="0.2%", previous="0.2%", actual="0.4%"),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    ev = block["events"][0]
+    assert ev["title"] == "CPI m/m + Core CPI m/m"
+    assert ev["event_title"] == "Core CPI m/m"

@@ -143,3 +143,26 @@ def test_no_pending_events_skips_news_query_entirely(db_session, monkeypatch):
 
     asyncio.run(async_helpers._fill_calendar_actuals_from_news(db_session, calendar_block, None, None, now))
     extract_mock.assert_not_called()
+
+
+def test_merged_combo_row_persists_and_classifies_by_real_event_title(db_session, monkeypatch):
+    """A merged combo row's "title" is a display label ("CPI m/m + Core
+    CPI m/m") that must never be used for news-matching/classification or
+    persisted as an EconomicEvent title — "event_title" (the real
+    ForexFactory title of the combo's main member) is what matters."""
+    now = datetime.now(timezone.utc)
+    ev = _event(title="CPI m/m + Core CPI m/m", released_hours_ago=2)
+    ev["event_title"] = "Core CPI m/m"
+    calendar_block = {"events": [ev]}
+    _mk_news(db_session, "US Core CPI m/m comes in hot at +0.5% vs +0.3% expected", hours_ago=2)
+
+    asyncio.run(async_helpers._fill_calendar_actuals_from_news(db_session, calendar_block, None, None, now))
+
+    assert ev["actual"] == "+0.5%"
+    assert ev["title"] == "CPI m/m + Core CPI m/m"  # display label untouched
+
+    from app.models import EconomicEvent
+    row = db_session.query(EconomicEvent).filter_by(title="Core CPI m/m").first()
+    assert row is not None
+    assert row.actual == "+0.5%"
+    assert db_session.query(EconomicEvent).filter_by(title="CPI m/m + Core CPI m/m").first() is None
