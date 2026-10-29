@@ -65,6 +65,43 @@ _MECHANISM: dict[Polarity, tuple[str, str]] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# "Important events" star rating — OUR OWN tiering, independent of
+# ForexFactory's own High/Medium impact tag (which is inconsistent: weekly
+# jobless claims is tagged "Medium" even though markets react to it, while
+# some genuinely second-tier releases are tagged "High"). Only ⭐⭐⭐/⭐⭐
+# events are shown in the Market Analysis calendar block; ⭐ is noise there.
+# ---------------------------------------------------------------------------
+_STAR_3_KEYWORDS: tuple[str, ...] = (
+    "federal funds rate", "fed funds rate", "interest rate decision",
+    "fomc statement", "fomc press conference",
+    "core cpi", "cpi",
+    "non-farm payrolls", "non farm payrolls", "nfp",
+    "unemployment rate",
+    "average hourly earnings",
+    "core pce", "pce price index",
+)
+_STAR_2_KEYWORDS: tuple[str, ...] = (
+    "ppi",
+    "gdp",
+    "retail sales",
+    "ism manufacturing", "ism services", "pmi",
+    "jolts",
+    "fed chair", "powell speaks", "fomc member",
+)
+
+
+def event_star_level(title: str) -> int:
+    """3 = ⭐⭐⭐ (always shown), 2 = ⭐⭐ (shown), 1 = ⭐ (not shown in the
+    Market Analysis calendar block — see app.calendar_engine._collect_window_rows)."""
+    title_lower = (title or "").lower()
+    if any(keyword in title_lower for keyword in _STAR_3_KEYWORDS):
+        return 3
+    if any(keyword in title_lower for keyword in _STAR_2_KEYWORDS):
+        return 2
+    return 1
+
+
 def classify_event(title: str) -> Polarity:
     """Resolve a calendar event title to its gold-impact rule. Purely
     keyword-based — no AI call, no network."""

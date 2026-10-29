@@ -582,15 +582,26 @@ def _is_central_bank_rate_event(currency: str, title: str) -> bool:
 def _collect_window_rows(
     data: list[dict], from_utc: datetime, to_utc: datetime, target_tz: timezone,
 ) -> list[dict]:
+    from app.calendar_impact import event_star_level
+
     rows: list[dict] = []
     for item in data:
         row = _row_from_item(item, target_tz)
-        if row is None or row["importance"] != "High":
+        if row is None:
             continue
         if not (from_utc <= row["time_utc"] <= to_utc):
             continue
-        if row["currency"] == "USD" or _is_central_bank_rate_event(row["currency"], row["event"]):
-            rows.append(row)
+        is_rate_event = _is_central_bank_rate_event(row["currency"], row["event"])
+        if row["currency"] != "USD" and not is_rate_event:
+            continue
+        # A central-bank rate decision is inherently top-tier regardless of
+        # its title's own keywords (ECB's "Main Refinancing Rate" wouldn't
+        # otherwise match the Fed-funds-specific ⭐⭐⭐ keyword list).
+        stars = 3 if is_rate_event else event_star_level(row["event"])
+        if stars < 2:
+            continue
+        row["stars"] = stars
+        rows.append(row)
     rows.sort(key=lambda r: r["time_utc"])
     return rows
 

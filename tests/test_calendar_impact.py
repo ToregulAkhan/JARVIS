@@ -2,8 +2,38 @@
 import pytest
 
 from app.calendar_impact import (
-    classify_event, parse_value, compute_surprise, pre_release_hint, verdict_for_event,
+    classify_event, parse_value, compute_surprise, pre_release_hint, verdict_for_event, event_star_level,
 )
+
+
+# --- event_star_level: our own tiering, independent of ForexFactory's High/Medium ---
+
+@pytest.mark.parametrize("title,expected_stars", [
+    ("Federal Funds Rate", 3),
+    ("FOMC Statement", 3),
+    ("FOMC Press Conference", 3),
+    ("CPI m/m", 3),
+    ("Core CPI m/m", 3),
+    ("Non-Farm Payrolls", 3),
+    ("Unemployment Rate", 3),
+    ("Average Hourly Earnings m/m", 3),
+    ("Core PCE Price Index m/m", 3),
+    ("PCE Price Index m/m", 3),
+    ("PPI m/m", 2),
+    ("Advance GDP q/q", 2),
+    ("Retail Sales m/m", 2),
+    ("ISM Manufacturing PMI", 2),
+    ("ISM Services PMI", 2),
+    ("JOLTS Job Openings", 2),
+    ("Fed Chair Powell Speaks", 2),
+    ("Initial Jobless Claims", 1),
+    ("ADP Employment Change", 1),
+    ("Consumer Confidence", 1),
+    ("Durable Goods Orders m/m", 1),
+    ("Some Totally Unknown Indicator", 1),
+])
+def test_event_star_level(title, expected_stars):
+    assert event_star_level(title) == expected_stars
 
 
 # --- parse_value: %, K, M, B, negative, empty ---

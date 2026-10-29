@@ -67,7 +67,7 @@ from app.technical_analysis import calculate_rsi
 from app.calendar_engine import calendar_feed_status, get_events_in_window
 from app.calendar_actuals import source_feed_label
 from app.calendar_impact import classify_event, pre_release_hint, verdict_for_event
-from app.news_market_context import measure_reaction, reaction_text
+from app.news_market_context import REACTION_LABELS, measure_reaction
 from app.cot_service import format_cot_line_ru, latest_cot_summary
 
 logger = logging.getLogger(__name__)
@@ -2114,21 +2114,64 @@ def _reaction_for_event(
     return None
 
 
+_CALENDAR_EVENTS_MAX = 6
+
+
+def _select_top_events(rows: list[dict], now_utc: datetime, limit: int = _CALENDAR_EVENTS_MAX) -> list[dict]:
+    """Priority: ⭐⭐⭐ first, then ⭐⭐ — within each tier, closest to now
+    first — capped at `limit` total, then re-sorted chronologically for
+    display."""
+    by_closeness = sorted(rows, key=lambda r: (-r["stars"], abs((r["time_utc"] - now_utc).total_seconds())))
+    selected = by_closeness[:limit]
+    selected.sort(key=lambda r: r["time_utc"])
+    return selected
+
+
+def _group_simultaneous_events(events: list[dict]) -> None:
+    """Events releasing at the EXACT same timestamp (e.g. CPI and Core CPI)
+    share one price move — mutates `events` in place: every member of a
+    group gets the SAME reaction object (with shared_news_count set to the
+    group size, which reaction_text()-style formatting already knows how
+    to render), and the first member additionally gets "group_verdict" —
+    the single verdict emoji if every member agrees, else None (mixed)."""
+    groups: dict[str, list[dict]] = {}
+    for entry in events:
+        if entry["released"]:
+            groups.setdefault(entry["time_utc"], []).append(entry)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        shared_reaction = next((e["reaction"] for e in group if e.get("reaction")), None)
+        if shared_reaction is not None:
+            shared_reaction = {**shared_reaction, "shared_news_count": len(group)}
+            for entry in group:
+                if entry.get("reaction") is not None:
+                    entry["reaction"] = shared_reaction
+        emojis = {e["verdict_emoji"] for e in group if e.get("verdict_emoji")}
+        group[0]["group_verdict"] = {
+            "size": len(group), "emoji": next(iter(emojis)) if len(emojis) == 1 else None,
+        }
+
+
 def build_calendar_impact_block(
     db, m15_frame: pd.DataFrame | None = None, h1_frame: pd.DataFrame | None = None,
     now_utc: datetime | None = None, offset_hours: int | None = None,
 ) -> dict:
-    """Events released in the last 24h or due in the next 36h (high-impact
-    USD + ECB/BOJ/PBOC rate decisions), each with a code-computed verdict
-    (released) or a pre-release hint (not yet released), plus gold's
-    measured reaction where available. Pure/sync — safe to run via
-    run_blocking from the async orchestrator in app/async_helpers.py.
+    """Our own ⭐⭐⭐/⭐⭐ "important events" (see app.calendar_impact.event_star_level
+    — NOT ForexFactory's inconsistent High/Medium tag), released in the last
+    24h or due in the next 36h, capped at _CALENDAR_EVENTS_MAX, each with a
+    code-computed verdict (released) or a pre-release hint (not yet
+    released), plus gold's measured reaction where available. Simultaneous
+    releases (same exact timestamp) share one reaction + a combined verdict
+    when they agree. Pure/sync — safe to run via run_blocking from the
+    async orchestrator in app/async_helpers.py.
     """
     now_utc = now_utc or datetime.now(timezone.utc)
     offset_hours = offset_hours if offset_hours is not None else settings.USER_TIMEZONE_OFFSET_HOURS
     target_tz = timezone(timedelta(hours=offset_hours))
 
     rows = get_events_in_window(hours_back=24, hours_forward=36, offset_hours=offset_hours, db=db, now_utc=now_utc)
+    rows = _select_top_events(rows, now_utc)
 
     events = []
     for row in rows:
@@ -2138,6 +2181,7 @@ def build_calendar_impact_block(
             "title": row["event"],
             "country": row["country"],
             "currency": row["currency"],
+            "stars": row["stars"],
             "time_utc": row["time_utc"].isoformat(),
             "time_local": row["time"],
             "date_local": local_dt.strftime("%d.%m"),
@@ -2170,6 +2214,8 @@ def build_calendar_impact_block(
             )
         events.append(entry)
 
+    _group_simultaneous_events(events)
+
     feed_status = calendar_feed_status()
     feed_as_of_local = None
     if feed_status["stale"] and feed_status["as_of_utc"]:
@@ -2193,9 +2239,41 @@ def _format_surprise_ru(surprise: dict | None) -> str | None:
     return f"сюрприз {sign}{abs(diff):,.0f} ({sign}{abs(rel):.1f}%)".replace(",", " ")
 
 
+def _plural_events_ru(count: int) -> str:
+    count = int(count)
+    mod100 = count % 100
+    mod10 = count % 10
+    if 11 <= mod100 <= 14:
+        word = "событий"
+    elif mod10 == 1:
+        word = "событие"
+    elif 2 <= mod10 <= 4:
+        word = "события"
+    else:
+        word = "событий"
+    return f"{count} {word}"
+
+
+def _format_calendar_reaction_line(reaction: dict | None) -> str | None:
+    if not reaction or reaction.get("status") != "ok":
+        return None
+    changes = " / ".join(f"{w['change_pct']:+.2f}% за {w['hours']}ч" for w in reaction["windows"])
+    label = REACTION_LABELS.get(reaction.get("reaction_type"), "нет данных")
+    line = f"📊 Реакция золота: {changes} · {label}"
+    shared = reaction.get("shared_news_count", 1)
+    if shared > 1:
+        line += f" · общая реакция для {_plural_events_ru(shared)}"
+    return line
+
+
+_STAR_EMOJI = {3: "⭐⭐⭐", 2: "⭐⭐"}
+
+
 def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
     emoji = ev.get("verdict_emoji") or "⚪"
-    header = f"{emoji} {ev['title']} ({ev['country']})"
+    star_prefix = _STAR_EMOJI.get(ev.get("stars"))
+    header = f"{star_prefix} " if star_prefix else ""
+    header += f"{emoji} {ev['title']} ({ev['country']})"
     if ev["released"]:
         header += f" — вышло {ev['date_local']} {ev['time_local']}"
     else:
@@ -2230,8 +2308,18 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
             if ev.get("mechanism"):
                 text += f": {ev['mechanism']}"
             lines.append(text)
-        if ev.get("reaction"):
-            lines.append("   " + reaction_text(ev["reaction"]).replace("Реакция:", "Реакция золота:"))
+        reaction_line = _format_calendar_reaction_line(ev.get("reaction"))
+        if reaction_line:
+            lines.append("   " + reaction_line)
+        group_verdict = ev.get("group_verdict")
+        if group_verdict:
+            group_emoji = group_verdict["emoji"]
+            if group_emoji:
+                group_prefix = {"🔴": "плохо для золота", "🟢": "хорошо для золота"}.get(group_emoji, "неоднозначно")
+                lines.append(
+                    f"   📌 Общий вердикт для {_plural_events_ru(group_verdict['size'])}: "
+                    f"{group_emoji} {group_prefix}"
+                )
     else:
         parts = []
         if ev["forecast"]:

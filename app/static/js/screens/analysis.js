@@ -184,9 +184,29 @@
     return null;
   }
 
+  // Mirrors app.news_market_context.REACTION_LABELS.
+  var REACTION_LABELS_RU = {
+    consistent: "совпало", amplified: "усилилось", dampened: "ослабло (уже в цене)",
+    inverse: "обратная реакция", unknown: "нет ожидаемого направления", neutral: "нейтральное ожидание"
+  };
+
+  // Russian pluralization "событие/события/событий" — mirrors _plural_events_ru.
+  function pluralEventsRu(count) {
+    count = Number(count);
+    var mod100 = count % 100, mod10 = count % 10, word;
+    if (mod100 >= 11 && mod100 <= 14) word = "событий";
+    else if (mod10 === 1) word = "событие";
+    else if (mod10 >= 2 && mod10 <= 4) word = "события";
+    else word = "событий";
+    return count + " " + word;
+  }
+
+  var STAR_EMOJI = { 3: "⭐⭐⭐", 2: "⭐⭐" };
+
   function calendarEventLineJs(ev, nowMs) {
     var emoji = ev.verdict_emoji || "⚪";
-    var header = emoji + " " + ev.title + " (" + ev.country + ")";
+    var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
+    var header = starPrefix + emoji + " " + ev.title + " (" + ev.country + ")";
     if (ev.released) {
       header += " — вышло " + ev.date_local + " " + ev.time_local;
     } else {
@@ -220,7 +240,19 @@
         var changes = ev.reaction.windows.map(function (w) {
           return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + w.hours + "ч";
         }).join(" / ");
-        lines.push("   📊 Реакция золота: " + changes);
+        var label = REACTION_LABELS_RU[ev.reaction.reaction_type] || "нет данных";
+        var reactionLine = "   📊 Реакция золота: " + changes + " · " + label;
+        if (ev.reaction.shared_news_count > 1) {
+          reactionLine += " · общая реакция для " + pluralEventsRu(ev.reaction.shared_news_count);
+        }
+        lines.push(reactionLine);
+      }
+      if (ev.group_verdict) {
+        var groupEmoji = ev.group_verdict.emoji;
+        if (groupEmoji) {
+          var groupPrefix = groupEmoji === "🔴" ? "плохо для золота" : groupEmoji === "🟢" ? "хорошо для золота" : "неоднозначно";
+          lines.push("   📌 Общий вердикт для " + pluralEventsRu(ev.group_verdict.size) + ": " + groupEmoji + " " + groupPrefix);
+        }
       }
     } else {
       var preParts = [];

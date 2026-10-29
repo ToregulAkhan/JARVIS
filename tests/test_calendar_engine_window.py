@@ -46,18 +46,21 @@ def _item(dt_utc: datetime, country="USD", title="Some High Impact Event", impac
 
 
 def test_window_includes_released_24h_back_and_due_36h_forward(monkeypatch):
+    # "NFP" (ours star >=2) keeps these rows past the new star-level filter —
+    # see test_calendar_impact.py for star-level coverage; this test is only
+    # about the 24h-back/36h-forward boundary.
     now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
     feed = [
-        _item(now - timedelta(hours=25), title="Too old"),       # excluded
-        _item(now - timedelta(hours=23), title="Just released"),  # included
-        _item(now + timedelta(hours=35), title="Due soon"),       # included
-        _item(now + timedelta(hours=37), title="Too far"),        # excluded
+        _item(now - timedelta(hours=25), title="NFP Too old"),       # excluded
+        _item(now - timedelta(hours=23), title="NFP Just released"),  # included
+        _item(now + timedelta(hours=35), title="NFP Due soon"),       # included
+        _item(now + timedelta(hours=37), title="NFP Too far"),        # excluded
     ]
     monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
 
     rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
     titles = [r["event"] for r in rows]
-    assert titles == ["Just released", "Due soon"]
+    assert titles == ["NFP Just released", "NFP Due soon"]
 
 
 def test_window_filters_importance_currency_and_central_bank_rates(monkeypatch):
@@ -95,12 +98,12 @@ def test_window_unaffected_by_us_dst_fallback_on_nov_1(monkeypatch):
     now = datetime(2026, 11, 1, 3, 0, tzinfo=timezone.utc)
     before_fallback = {
         "date": "2026-11-01T00:30:00-04:00",  # still EDT -> 04:30 UTC
-        "country": "USD", "title": "Before fallback", "impact": "High",
+        "country": "USD", "title": "NFP Before fallback", "impact": "High",
         "forecast": "", "previous": "", "actual": "",
     }
     after_fallback = {
         "date": "2026-11-01T01:30:00-05:00",  # already EST -> 06:30 UTC
-        "country": "USD", "title": "After fallback", "impact": "High",
+        "country": "USD", "title": "NFP After fallback", "impact": "High",
         "forecast": "", "previous": "", "actual": "",
     }
     feed = [before_fallback, after_fallback]
@@ -108,14 +111,14 @@ def test_window_unaffected_by_us_dst_fallback_on_nov_1(monkeypatch):
 
     rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
     by_title = {r["event"]: r["time_utc"] for r in rows}
-    assert by_title["Before fallback"] == datetime(2026, 11, 1, 4, 30, tzinfo=timezone.utc)
-    assert by_title["After fallback"] == datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc)
+    assert by_title["NFP Before fallback"] == datetime(2026, 11, 1, 4, 30, tzinfo=timezone.utc)
+    assert by_title["NFP After fallback"] == datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc)
 
 
 def test_pending_actual_triggers_one_rate_limited_early_refresh(monkeypatch):
     now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
     # Released 30 minutes ago, actual still empty -> pending.
-    feed = [_item(now - timedelta(minutes=30), title="Pending actual event")]
+    feed = [_item(now - timedelta(minutes=30), title="NFP")]
     get_mock = MagicMock(return_value=_make_response(feed))
     monkeypatch.setattr(requests, "get", get_mock)
 
@@ -136,3 +139,23 @@ def test_no_pending_actual_does_not_force_refresh(monkeypatch):
 
     get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
     assert get_mock.call_count == 1
+
+
+def test_window_uses_our_own_star_rating_not_forexfactory_impact(monkeypatch):
+    """Weekly jobless claims is tagged "High" on ForexFactory even though
+    it's ⭐ (not shown) by our own rating; NFP is our ⭐⭐⭐ regardless of
+    whatever impact tag the feed happens to give it."""
+    now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
+    feed = [
+        _item(now + timedelta(hours=1), title="Initial Jobless Claims", impact="High"),   # excluded: our ⭐
+        _item(now + timedelta(hours=1), title="NFP", impact="Medium"),                     # included: our ⭐⭐⭐
+        _item(now + timedelta(hours=1), title="Advance GDP q/q", impact="Medium"),         # included: our ⭐⭐
+        _item(now + timedelta(hours=1), title="ADP Employment Change", impact="High"),     # excluded: our ⭐
+    ]
+    monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
+
+    rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
+    titles = {r["event"] for r in rows}
+    assert titles == {"NFP", "Advance GDP q/q"}
+    stars_by_title = {r["event"]: r["stars"] for r in rows}
+    assert stars_by_title == {"NFP": 3, "Advance GDP q/q": 2}

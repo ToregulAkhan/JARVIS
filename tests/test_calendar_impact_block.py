@@ -24,7 +24,7 @@ def test_build_calendar_impact_block_never_calls_twelve_data(monkeypatch):
     now = released_at + timedelta(hours=5)
     rows = [{
         "time": "18:00", "time_utc": released_at, "country": "США", "currency": "USD",
-        "event": "Core PCE Price Index m/m", "importance": "High",
+        "event": "Core PCE Price Index m/m", "importance": "High", "stars": 3,
         "forecast": "0.3%", "previous": "0.3%", "actual": "0.4%",
     }]
     monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
@@ -53,7 +53,7 @@ def test_build_calendar_impact_block_handles_tz_naive_twelvedata_frame(monkeypat
     now = released_at + timedelta(hours=5)
     rows = [{
         "time": "18:00", "time_utc": released_at, "country": "США", "currency": "USD",
-        "event": "Core PCE Price Index m/m", "importance": "High",
+        "event": "Core PCE Price Index m/m", "importance": "High", "stars": 3,
         "forecast": "0.3%", "previous": "0.3%", "actual": "0.4%",
     }]
     monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
@@ -70,7 +70,7 @@ def test_build_calendar_impact_block_not_released_has_pre_hint_and_no_reaction()
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
     rows = [{
         "time": "18:00", "time_utc": now + timedelta(hours=5), "country": "США", "currency": "USD",
-        "event": "CPI m/m", "importance": "High",
+        "event": "CPI m/m", "importance": "High", "stars": 3,
         "forecast": "0.3%", "previous": "0.2%", "actual": "",
     }]
     import unittest.mock as mock
@@ -88,7 +88,7 @@ def test_build_calendar_impact_block_actual_not_available_yet():
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
     rows = [{
         "time": "18:00", "time_utc": now - timedelta(minutes=10), "country": "США", "currency": "USD",
-        "event": "CPI m/m", "importance": "High",
+        "event": "CPI m/m", "importance": "High", "stars": 3,
         "forecast": "0.3%", "previous": "0.2%", "actual": "",
     }]
     import unittest.mock as mock
@@ -100,6 +100,99 @@ def test_build_calendar_impact_block_actual_not_available_yet():
     assert ev["available"] is False
     assert ev["verdict_text"] == "факт ещё не доступен"
     assert ev["reaction"] is None
+
+
+def _row(title, stars, time_utc, currency="USD", country="США", forecast="0.3%", previous="0.2%", actual=""):
+    return {
+        "time": time_utc.strftime("%H:%M"), "time_utc": time_utc, "country": country, "currency": currency,
+        "event": title, "importance": "High", "stars": stars,
+        "forecast": forecast, "previous": previous, "actual": actual,
+    }
+
+
+def test_select_top_events_prioritizes_three_star_then_closeness():
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [
+        _row("two-star far", 2, now + timedelta(hours=1)),
+        _row("three-star near-1", 3, now + timedelta(hours=10)),
+        _row("three-star near-2", 3, now + timedelta(hours=2)),
+        _row("two-star near", 2, now + timedelta(hours=3)),
+        _row("three-star near-3", 3, now - timedelta(hours=1)),
+        _row("three-star near-4", 3, now + timedelta(hours=20)),
+        _row("three-star near-5", 3, now + timedelta(hours=30)),
+        _row("two-star closest", 2, now + timedelta(minutes=5)),
+    ]
+    selected = ma._select_top_events(rows, now, limit=6)
+    titles = [r["event"] for r in selected]
+    assert len(titles) == 6
+    # All 5 three-star events must be kept (priority tier), + the single
+    # closest two-star event fills the last slot.
+    assert titles.count("two-star closest") == 1
+    assert "two-star far" not in titles and "two-star near" not in titles
+    assert all("three-star" in t for t in titles if t != "two-star closest")
+    # Final order is chronological, not priority order.
+    assert titles == sorted(titles, key=lambda t: next(r["time_utc"] for r in rows if r["event"] == t))
+
+
+def test_build_calendar_impact_block_caps_at_six_events(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row(f"NFP #{i}", 3, now + timedelta(hours=i)) for i in range(10)]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert len(block["events"]) == 6
+
+
+def test_simultaneous_events_share_reaction_and_agree_on_combined_verdict(monkeypatch):
+    released_at = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = released_at + timedelta(hours=5)
+    rows = [
+        _row("CPI m/m", 3, released_at, forecast="0.3%", previous="0.2%", actual="0.5%"),
+        _row("Core CPI m/m", 3, released_at, forecast="0.2%", previous="0.2%", actual="0.4%"),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    frame = _m15_frame(released_at)
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
+    events = block["events"]
+    assert len(events) == 2
+    # Both above forecast -> both 🔴 -> the group agrees.
+    assert events[0]["verdict_emoji"] == "🔴"
+    assert events[1]["verdict_emoji"] == "🔴"
+    assert events[0]["reaction"] is events[1]["reaction"]
+    assert events[0]["reaction"]["shared_news_count"] == 2
+    assert events[0]["group_verdict"] == {"size": 2, "emoji": "🔴"}
+    assert "group_verdict" not in events[1]
+
+
+def test_simultaneous_events_with_mixed_verdicts_have_no_combined_emoji(monkeypatch):
+    released_at = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = released_at + timedelta(hours=5)
+    rows = [
+        # CPI higher_bad: above forecast -> 🔴
+        _row("CPI m/m", 3, released_at, forecast="0.3%", previous="0.2%", actual="0.5%"),
+        # Unemployment Rate higher_good: above forecast -> 🟢
+        _row("Unemployment Rate", 3, released_at, forecast="4.1%", previous="4.0%", actual="4.5%"),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert block["events"][0]["group_verdict"] == {"size": 2, "emoji": None}
+
+
+def test_non_simultaneous_events_are_not_grouped(monkeypatch):
+    t1 = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    t2 = t1 + timedelta(minutes=5)
+    now = t1 + timedelta(hours=5)
+    rows = [
+        _row("CPI m/m", 3, t1, actual="0.5%"),
+        _row("Core CPI m/m", 3, t2, actual="0.4%"),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert "group_verdict" not in block["events"][0]
+    assert "group_verdict" not in block["events"][1]
 
 
 def test_false_breakout_risk_note_within_6h_only():
