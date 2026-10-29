@@ -1221,12 +1221,13 @@ async def _fill_calendar_actuals_from_news(
                 result["source_title"],
             )
 
-            verdict = verdict_for_event(ev["title"], result["actual"], ev["forecast"], ev["previous"])
+            verdict = verdict_for_event(ev["title"], result["actual"], ev["forecast"], ev["previous"], ev["currency"])
             ev["verdict_emoji"] = verdict["emoji"]
             ev["verdict_text"] = verdict["text"]
             ev["mechanism"] = verdict["mechanism"]
             ev["surprise"] = verdict["surprise"]
             ev["available"] = verdict["available"]
+            ev["polarity"] = verdict["polarity"]
             ev["reaction"] = None
             if verdict["available"]:
                 direction = _VERDICT_EMOJI_TO_DIRECTION.get(verdict["emoji"], "NEUTRAL")

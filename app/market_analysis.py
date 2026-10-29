@@ -2133,7 +2133,12 @@ def _group_simultaneous_events(events: list[dict]) -> None:
     group gets the SAME reaction object (with shared_news_count set to the
     group size, which reaction_text()-style formatting already knows how
     to render), and the first member additionally gets "group_verdict" —
-    the single verdict emoji if every member agrees, else None (mixed)."""
+    the single verdict emoji if every NUMERICALLY-VERDICTED member agrees,
+    else None (mixed). Tone-dependent members (FOMC/ECB/BOJ statements and
+    press conferences — "⚪ зависит от тона", no number to compare) never
+    participate in the combined verdict, even though they still share the
+    group's reaction: "зависит от тона" is not a direction to agree or
+    disagree with."""
     groups: dict[str, list[dict]] = {}
     for entry in events:
         if entry["released"]:
@@ -2147,9 +2152,12 @@ def _group_simultaneous_events(events: list[dict]) -> None:
             for entry in group:
                 if entry.get("reaction") is not None:
                     entry["reaction"] = shared_reaction
-        emojis = {e["verdict_emoji"] for e in group if e.get("verdict_emoji")}
+        participants = [e for e in group if e.get("verdict_emoji") and e.get("polarity") != "tone_dependent"]
+        if len(participants) < 2:
+            continue
+        emojis = {e["verdict_emoji"] for e in participants}
         group[0]["group_verdict"] = {
-            "size": len(group), "emoji": next(iter(emojis)) if len(emojis) == 1 else None,
+            "size": len(participants), "emoji": next(iter(emojis)) if len(emojis) == 1 else None,
         }
 
 
@@ -2193,13 +2201,16 @@ def build_calendar_impact_block(
             "released": released,
         }
         if released:
-            verdict = verdict_for_event(row["event"], row.get("actual"), row.get("forecast"), row.get("previous"))
+            verdict = verdict_for_event(
+                row["event"], row.get("actual"), row.get("forecast"), row.get("previous"), row["currency"],
+            )
             entry.update(
                 verdict_emoji=verdict["emoji"],
                 verdict_text=verdict["text"],
                 mechanism=verdict["mechanism"],
                 surprise=verdict["surprise"],
                 available=verdict["available"],
+                polarity=verdict["polarity"],
                 pre_hint=None,
             )
             if verdict["available"]:
@@ -2210,7 +2221,9 @@ def build_calendar_impact_block(
         else:
             entry.update(
                 verdict_emoji=None, verdict_text=None, mechanism=None, surprise=None,
-                available=False, pre_hint=pre_release_hint(classify_event(row["event"])), reaction=None,
+                available=False,
+                pre_hint=pre_release_hint(classify_event(row["event"]), row["currency"]),
+                reaction=None,
             )
         events.append(entry)
 

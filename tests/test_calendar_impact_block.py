@@ -84,6 +84,19 @@ def test_build_calendar_impact_block_not_released_has_pre_hint_and_no_reaction()
     assert ev["verdict_emoji"] is None
 
 
+def test_build_calendar_impact_block_pre_hint_inverted_for_non_fed_rate(monkeypatch):
+    """Live bug: BOJ Policy Rate (not yet released) showed the Fed's own
+    hike=🔴 wording before the currency was threaded into pre_release_hint()."""
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row("BOJ Policy Rate", 3, now + timedelta(hours=5), currency="JPY", country="Япония",
+                 forecast="<1.25%", previous="<1.25%", actual="")]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    ev = block["events"][0]
+    assert ev["pre_hint"] == "повышение ставки → 🟢, снижение → 🔴, без изменений → ⚪"
+
+
 def test_build_calendar_impact_block_actual_not_available_yet():
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
     rows = [{
@@ -178,6 +191,54 @@ def test_simultaneous_events_with_mixed_verdicts_have_no_combined_emoji(monkeypa
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     assert block["events"][0]["group_verdict"] == {"size": 2, "emoji": None}
+
+
+def test_tone_dependent_member_excluded_from_group_verdict(monkeypatch):
+    """ECB's "Main Refinancing Rate" (numeric, rate_decision) and "Monetary
+    Policy Statement" (tone_dependent, no number) often release at the
+    exact same minute. They still share one reaction, but the statement
+    must NOT participate in the combined verdict — only the rate decision's
+    own emoji counts, even though it's the only "participant"."""
+    released_at = datetime(2026, 10, 29, 12, 15, tzinfo=timezone.utc)
+    now = released_at + timedelta(hours=5)
+    rows = [
+        _row("Main Refinancing Rate", 3, released_at, currency="EUR", country="Еврозона",
+             forecast="2.65%", previous="2.65%", actual="2.65%"),
+        _row("Monetary Policy Statement", 3, released_at, currency="EUR", country="Еврозона", actual=""),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    events = block["events"]
+    rate_ev = next(e for e in events if e["title"] == "Main Refinancing Rate")
+    statement_ev = next(e for e in events if e["title"] == "Monetary Policy Statement")
+    assert statement_ev["verdict_emoji"] == "⚪"
+    assert statement_ev["verdict_text"] == "зависит от тона"
+    assert statement_ev["polarity"] == "tone_dependent"
+    # Only 1 real participant (the rate decision) -> not enough to combine (<2) -> no group_verdict at all.
+    assert "group_verdict" not in events[0]
+    assert "group_verdict" not in events[1]
+    # But they still share the SAME reaction (price moved once, for both).
+    if rate_ev.get("reaction") and statement_ev.get("reaction"):
+        assert rate_ev["reaction"] is statement_ev["reaction"]
+
+
+def test_group_verdict_counts_only_non_tone_dependent_participants(monkeypatch):
+    """Three simultaneous events: two numeric (agreeing 🔴) + one
+    tone-dependent. The combined verdict must reflect only the two real
+    participants, not be diluted/blocked by the tone-dependent member."""
+    released_at = datetime(2026, 10, 29, 12, 15, tzinfo=timezone.utc)
+    now = released_at + timedelta(hours=5)
+    rows = [
+        _row("CPI m/m", 3, released_at, forecast="0.3%", previous="0.2%", actual="0.5%"),
+        _row("Core CPI m/m", 3, released_at, forecast="0.2%", previous="0.2%", actual="0.4%"),
+        _row("FOMC Press Conference", 3, released_at, actual=""),
+    ]
+    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    group_verdict = block["events"][0]["group_verdict"]
+    assert group_verdict == {"size": 2, "emoji": "🔴"}
 
 
 def test_non_simultaneous_events_are_not_grouped(monkeypatch):

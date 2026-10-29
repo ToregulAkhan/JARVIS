@@ -45,11 +45,32 @@ _EVENT_RULES: list[tuple[str, Polarity]] = [
     ("federal funds rate", "rate_decision"),
     ("fed funds rate", "rate_decision"),
     ("interest rate decision", "rate_decision"),
+    # ECB/BOJ/PBOC/BOC/RBA/RBNZ/SNB rate decisions — same "rate_decision"
+    # bucket as the Fed, but verdict_for_event() flips the hike/cut
+    # direction for any currency other than USD (see _RATE_DECISION_FED_POLARITY).
+    ("main refinancing rate", "rate_decision"),
+    ("deposit facility rate", "rate_decision"),
+    ("marginal lending rate", "rate_decision"),
+    ("boj policy rate", "rate_decision"),
+    ("policy rate", "rate_decision"),
+    ("loan prime rate", "rate_decision"),
+    ("official cash rate", "rate_decision"),
+    ("cash rate", "rate_decision"),
+    ("overnight rate", "rate_decision"),
+    ("libor rate", "rate_decision"),
     ("fomc statement", "tone_dependent"),
     ("fomc press conference", "tone_dependent"),
     ("fomc", "tone_dependent"),
     ("fed chair", "tone_dependent"),
     ("powell", "tone_dependent"),
+    # Tone-dependent for every central bank, not just the Fed — these carry
+    # no reliable number-vs-forecast comparison, only rhetoric. Deliberately
+    # AFTER the FOMC-specific rules above so "FOMC Press Conference" keeps
+    # matching its own, more specific rule first.
+    ("monetary policy statement", "tone_dependent"),
+    ("press conference", "tone_dependent"),
+    ("monetary policy report", "tone_dependent"),
+    ("outlook report", "tone_dependent"),
 ]
 
 _MECHANISM: dict[Polarity, tuple[str, str]] = {
@@ -173,24 +194,39 @@ def compute_surprise(actual_raw: str | None, forecast_raw: str | None) -> dict |
     }
 
 
-def pre_release_hint(polarity: Polarity) -> str | None:
+def pre_release_hint(polarity: Polarity, currency: str = "USD") -> str | None:
     """Short Russian line describing which surprise direction would be
     good/bad for gold, shown BEFORE the event has released. None if the
-    event has no reliable directional rule (tone-dependent / unknown)."""
+    event has no reliable directional rule (tone-dependent / unknown).
+
+    `currency` matters for "rate_decision" the same way it does in
+    verdict_for_event() — a hike/cut by a non-USD central bank moves gold
+    the OPPOSITE way from a Fed hike/cut (see that function's docstring).
+    """
     if polarity == "higher_bad":
         return "выше прогноза → 🔴, ниже → 🟢"
     if polarity == "higher_good":
         return "выше прогноза → 🟢, ниже → 🔴"
     if polarity == "rate_decision":
-        return "повышение ставки → 🔴, снижение → 🟢, без изменений → ⚪"
+        is_fed = (currency or "USD").upper() == "USD"
+        if is_fed:
+            return "повышение ставки → 🔴, снижение → 🟢, без изменений → ⚪"
+        return "повышение ставки → 🟢, снижение → 🔴, без изменений → ⚪"
     if polarity == "tone_dependent":
         return "⚪ зависит от тона"
     return None
 
 
 def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | None,
-                       previous_raw: str | None) -> dict:
+                       previous_raw: str | None, currency: str = "USD") -> dict:
     """Full post-release verdict for one calendar event.
+
+    `currency` only matters for polarity=="rate_decision": a Fed hike
+    strengthens the dollar directly (🔴 for gold), but a hike by any OTHER
+    central bank strengthens THEIR currency against the dollar instead —
+    the dollar (and therefore gold) moves the OPPOSITE way. Defaults to
+    USD/Fed polarity for backward compatibility with callers that don't
+    pass it.
 
     Returns {"emoji": "🔴"|"🟢"|"⚪", "text": str, "mechanism": str|None,
     "surprise": dict|None, "available": bool}. "available" is False when
@@ -212,26 +248,33 @@ def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | No
                 "surprise": None, "available": False, "polarity": polarity}
 
     if polarity == "rate_decision":
+        is_fed = (currency or "USD").upper() == "USD"
         previous = parse_value(previous_raw)
         forecast = parse_value(forecast_raw)
         actual_val = actual[0]
         prev_val = previous[0] if previous else None
         fcst_val = forecast[0] if forecast else None
+        hike_emoji = "🔴" if is_fed else "🟢"
+        cut_emoji = "🟢" if is_fed else "🔴"
+        hike_mechanism = (
+            "ставка ФРС выше → доллар↑, доходности↑ → золото↓" if is_fed
+            else "ставка иностранного ЦБ выше → его валюта крепче → доллар слабее → золото↑"
+        )
+        cut_mechanism = (
+            "ставка ФРС ниже → доллар↓, доходности↓ → золото↑" if is_fed
+            else "ставка иностранного ЦБ ниже → его валюта слабее → доллар крепче → золото↓"
+        )
         if prev_val is not None and actual_val > prev_val:
-            return {"emoji": "🔴", "text": "повышение ставки",
-                    "mechanism": "ставка выше → доллар↑, доходности↑ → золото↓",
+            return {"emoji": hike_emoji, "text": "повышение ставки", "mechanism": hike_mechanism,
                     "surprise": None, "available": True, "polarity": polarity}
         if prev_val is not None and actual_val < prev_val:
-            return {"emoji": "🟢", "text": "снижение ставки",
-                    "mechanism": "ставка ниже → доллар↓, доходности↓ → золото↑",
+            return {"emoji": cut_emoji, "text": "снижение ставки", "mechanism": cut_mechanism,
                     "surprise": None, "available": True, "polarity": polarity}
         if fcst_val is not None and actual_val > fcst_val:
-            return {"emoji": "🔴", "text": "выше прогноза",
-                    "mechanism": "ставка выше ожиданий → доллар↑ → золото↓",
+            return {"emoji": hike_emoji, "text": "выше прогноза", "mechanism": hike_mechanism,
                     "surprise": None, "available": True, "polarity": polarity}
         if fcst_val is not None and actual_val < fcst_val:
-            return {"emoji": "🟢", "text": "ниже прогноза",
-                    "mechanism": "ставка ниже ожиданий → доллар↓ → золото↑",
+            return {"emoji": cut_emoji, "text": "ниже прогноза", "mechanism": cut_mechanism,
                     "surprise": None, "available": True, "polarity": polarity}
         return {"emoji": "⚪", "text": "без изменений, как и ожидалось", "mechanism": None,
                 "surprise": None, "available": True, "polarity": polarity}

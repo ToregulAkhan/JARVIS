@@ -107,6 +107,20 @@ def test_pre_release_hint_text_per_polarity():
     assert pre_release_hint("unknown") is None
 
 
+def test_pre_release_hint_rate_decision_defaults_to_fed_polarity():
+    assert pre_release_hint("rate_decision") == "повышение ставки → 🔴, снижение → 🟢, без изменений → ⚪"
+    assert pre_release_hint("rate_decision", "USD") == "повышение ставки → 🔴, снижение → 🟢, без изменений → ⚪"
+
+
+def test_pre_release_hint_rate_decision_inverted_for_non_fed_currency():
+    """Caught live: BOJ Policy Rate (not yet released) was showing the
+    Fed's own hike=🔴 wording — before verdict_for_event() got the
+    currency-aware fix, pre_release_hint() never did."""
+    assert pre_release_hint("rate_decision", "JPY") == "повышение ставки → 🟢, снижение → 🔴, без изменений → ⚪"
+    assert pre_release_hint("rate_decision", "EUR") == "повышение ставки → 🟢, снижение → 🔴, без изменений → ⚪"
+    assert pre_release_hint("rate_decision", "CNY") == "повышение ставки → 🟢, снижение → 🔴, без изменений → ⚪"
+
+
 # --- verdict_for_event: выше / ниже / в рамках / неизвестное ---
 
 def test_verdict_higher_bad_above_forecast_is_red():
@@ -156,6 +170,55 @@ def test_verdict_rate_decision_hike_cut_and_unchanged():
     assert cut["emoji"] == "🟢"
     unchanged = verdict_for_event("Federal Funds Rate", "4.50%", "4.50%", "4.50%")
     assert unchanged["emoji"] == "⚪"
+
+
+@pytest.mark.parametrize("title,currency", [
+    ("Main Refinancing Rate", "EUR"),
+    ("Deposit Facility Rate", "EUR"),
+    ("BOJ Policy Rate", "JPY"),
+    ("Loan Prime Rate", "CNY"),
+])
+def test_verdict_non_fed_rate_decision_polarity_is_inverted(title, currency):
+    """A cut by a FOREIGN central bank weakens ITS currency -> dollar
+    strengthens -> bad for gold (🔴) -- the OPPOSITE of a Fed cut (🟢)."""
+    hike = verdict_for_event(title, "2.75%", "2.50%", "2.50%", currency)
+    assert hike["emoji"] == "🟢", f"{title}: hike should be good for gold (foreign currency strengthens)"
+    cut = verdict_for_event(title, "2.25%", "2.50%", "2.50%", currency)
+    assert cut["emoji"] == "🔴", f"{title}: cut should be bad for gold (foreign currency weakens)"
+    unchanged = verdict_for_event(title, "2.50%", "2.50%", "2.50%", currency)
+    assert unchanged["emoji"] == "⚪"
+
+
+def test_verdict_fed_rate_decision_defaults_to_usd_polarity_without_currency_arg():
+    """Backward compatibility: callers that don't pass `currency` keep the
+    original Fed-style polarity (hike = bad for gold)."""
+    hike = verdict_for_event("Federal Funds Rate", "4.75%", "4.50%", "4.50%")
+    assert hike["emoji"] == "🔴"
+
+
+@pytest.mark.parametrize("title", [
+    "Main Refinancing Rate", "Deposit Facility Rate", "BOJ Policy Rate", "Loan Prime Rate",
+    "Overnight Rate", "Official Cash Rate", "Cash Rate",
+])
+def test_non_fed_rate_titles_are_classified_as_rate_decision(title):
+    assert classify_event(title) == "rate_decision"
+
+
+@pytest.mark.parametrize("title", [
+    "ECB Press Conference", "Monetary Policy Statement", "BOJ Press Conference", "Monetary Policy Report",
+])
+def test_non_fed_central_bank_statements_are_tone_dependent(title):
+    assert classify_event(title) == "tone_dependent"
+    v = verdict_for_event(title, "", "", "")
+    assert v["emoji"] == "⚪"
+    assert v["text"] == "зависит от тона"
+    assert v["available"] is True
+
+
+def test_fomc_press_conference_still_matches_its_own_specific_rule_first():
+    """The generic "press conference" tone_dependent rule must not shadow
+    the more specific FOMC rule it sits after in the keyword table."""
+    assert classify_event("FOMC Press Conference") == "tone_dependent"
 
 
 def test_verdict_tone_dependent_event():
