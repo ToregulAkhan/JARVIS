@@ -1,0 +1,221 @@
+"""Rule-based (non-AI) verdicts for how a calendar event's ACTUAL figure
+affects gold (XAUUSD). The verdict is always computed by code, never by the
+AI model — see app/market_analysis.py's AI prompt, which is told to copy
+these verdicts verbatim rather than infer its own.
+
+Two independent things are produced for each event:
+  - a PRE-release hint: which direction of a surprise would be bad/good for
+    gold, before the number exists;
+  - a POST-release verdict: 🔴/🟢/⚪ plus a one-line mechanism, once ACTUAL
+    is known.
+"""
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+Polarity = Literal["higher_bad", "higher_good", "rate_decision", "tone_dependent", "unknown"]
+
+# First matching keyword wins — more specific titles must come before more
+# general ones (e.g. "core pce" before "pce", "non-farm" before "employment").
+_EVENT_RULES: list[tuple[str, Polarity]] = [
+    ("core cpi", "higher_bad"),
+    ("cpi", "higher_bad"),
+    ("core pce", "higher_bad"),
+    ("pce price index", "higher_bad"),
+    ("ppi", "higher_bad"),
+    ("average hourly earnings", "higher_bad"),
+    ("non-farm payrolls", "higher_bad"),
+    ("non farm payrolls", "higher_bad"),
+    ("nfp", "higher_bad"),
+    ("adp employment", "higher_bad"),
+    ("initial jobless claims", "higher_good"),
+    ("continuing jobless claims", "higher_good"),
+    ("unemployment claims", "higher_good"),
+    ("unemployment rate", "higher_good"),
+    ("gdp", "higher_bad"),
+    ("retail sales", "higher_bad"),
+    ("ism manufacturing", "higher_bad"),
+    ("ism services", "higher_bad"),
+    ("pmi", "higher_bad"),
+    ("durable goods", "higher_bad"),
+    ("consumer confidence", "higher_bad"),
+    ("consumer sentiment", "higher_bad"),
+    ("jolts", "higher_bad"),
+    ("federal funds rate", "rate_decision"),
+    ("fed funds rate", "rate_decision"),
+    ("interest rate decision", "rate_decision"),
+    ("fomc statement", "tone_dependent"),
+    ("fomc press conference", "tone_dependent"),
+    ("fomc", "tone_dependent"),
+    ("fed chair", "tone_dependent"),
+    ("powell", "tone_dependent"),
+]
+
+_MECHANISM: dict[Polarity, tuple[str, str]] = {
+    # (hot/above-forecast mechanism, cold/below-forecast mechanism)
+    "higher_bad": (
+        "инфляция/данные горячее ожиданий → ФРС жёстче → доллар↑ → золото↓",
+        "данные слабее ожиданий → ожидания смягчения ФРС растут → золото↑",
+    ),
+    "higher_good": (
+        "данные слабее экономики → ожидания смягчения ФРС растут → золото↑",
+        "данные крепче ожиданий → ФРС может быть жёстче → золото↓",
+    ),
+}
+
+
+def classify_event(title: str) -> Polarity:
+    """Resolve a calendar event title to its gold-impact rule. Purely
+    keyword-based — no AI call, no network."""
+    title_lower = (title or "").lower()
+    for keyword, polarity in _EVENT_RULES:
+        if keyword in title_lower:
+            return polarity
+    return "unknown"
+
+
+_NUMBER_RE = re.compile(r"(-?\d+(?:[.,]\d+)?)\s*([%KkMmBb]?)")
+
+
+def parse_value(raw: str | None) -> tuple[float, str] | None:
+    """Parse a calendar value like "0.4%", "-275K", "1.2M", "3B", "4.50%".
+
+    Returns (value, unit) where unit is "percent" (value already in
+    percentage points) or "count" (value is the absolute number, K/M/B
+    suffixes expanded). Returns None for empty/unparseable input — callers
+    must treat that as "not available", never as zero.
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    match = _NUMBER_RE.search(text)
+    if not match:
+        return None
+    try:
+        number = float(match.group(1).replace(",", "."))
+    except ValueError:
+        return None
+    suffix = match.group(2).upper()
+    if "%" in text:
+        return (number, "percent")
+    multiplier = {"K": 1e3, "M": 1e6, "B": 1e9}.get(suffix, 1.0)
+    return (number * multiplier, "count")
+
+
+def compute_surprise(actual_raw: str | None, forecast_raw: str | None) -> dict | None:
+    """Compare ACTUAL to FORECAST. Returns None if either side is missing
+    or unparseable — callers must show "факт ещё не доступен", never guess.
+
+    "in_line" (⚪, within tolerance) is:
+      - |actual - forecast| < 0.1 percentage points for %-denominated values
+      - |actual - forecast| < 10% of |forecast| for absolute values
+    """
+    actual = parse_value(actual_raw)
+    forecast = parse_value(forecast_raw)
+    if actual is None or forecast is None:
+        return None
+    actual_val, unit = actual
+    forecast_val, _ = forecast
+    diff = actual_val - forecast_val
+    if unit == "percent":
+        in_line = abs(diff) < 0.1
+    else:
+        in_line = abs(forecast_val) > 0 and abs(diff) / abs(forecast_val) < 0.10
+        if forecast_val == 0:
+            in_line = actual_val == 0
+    return {
+        "actual": actual_val,
+        "forecast": forecast_val,
+        "unit": unit,
+        "diff": diff,
+        "in_line": in_line,
+        "direction": "above" if diff > 0 else "below" if diff < 0 else "equal",
+    }
+
+
+def pre_release_hint(polarity: Polarity) -> str | None:
+    """Short Russian line describing which surprise direction would be
+    good/bad for gold, shown BEFORE the event has released. None if the
+    event has no reliable directional rule (tone-dependent / unknown)."""
+    if polarity == "higher_bad":
+        return "выше прогноза → 🔴, ниже → 🟢"
+    if polarity == "higher_good":
+        return "выше прогноза → 🟢, ниже → 🔴"
+    if polarity == "rate_decision":
+        return "повышение ставки → 🔴, снижение → 🟢, без изменений → ⚪"
+    if polarity == "tone_dependent":
+        return "⚪ зависит от тона"
+    return None
+
+
+def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | None,
+                       previous_raw: str | None) -> dict:
+    """Full post-release verdict for one calendar event.
+
+    Returns {"emoji": "🔴"|"🟢"|"⚪", "text": str, "mechanism": str|None,
+    "surprise": dict|None, "available": bool}. "available" is False when
+    ACTUAL isn't published yet — "text" is then the Russian
+    "факт ещё не доступен" placeholder, never a guessed verdict.
+    """
+    polarity = classify_event(title)
+
+    if polarity == "tone_dependent":
+        return {"emoji": "⚪", "text": "зависит от тона", "mechanism": None,
+                "surprise": None, "available": True, "polarity": polarity}
+    if polarity == "unknown":
+        return {"emoji": "⚪", "text": "влияние неоднозначно", "mechanism": None,
+                "surprise": None, "available": True, "polarity": polarity}
+
+    actual = parse_value(actual_raw)
+    if actual is None:
+        return {"emoji": "⚪", "text": "факт ещё не доступен", "mechanism": None,
+                "surprise": None, "available": False, "polarity": polarity}
+
+    if polarity == "rate_decision":
+        previous = parse_value(previous_raw)
+        forecast = parse_value(forecast_raw)
+        actual_val = actual[0]
+        prev_val = previous[0] if previous else None
+        fcst_val = forecast[0] if forecast else None
+        if prev_val is not None and actual_val > prev_val:
+            return {"emoji": "🔴", "text": "повышение ставки",
+                    "mechanism": "ставка выше → доллар↑, доходности↑ → золото↓",
+                    "surprise": None, "available": True, "polarity": polarity}
+        if prev_val is not None and actual_val < prev_val:
+            return {"emoji": "🟢", "text": "снижение ставки",
+                    "mechanism": "ставка ниже → доллар↓, доходности↓ → золото↑",
+                    "surprise": None, "available": True, "polarity": polarity}
+        if fcst_val is not None and actual_val > fcst_val:
+            return {"emoji": "🔴", "text": "выше прогноза",
+                    "mechanism": "ставка выше ожиданий → доллар↑ → золото↓",
+                    "surprise": None, "available": True, "polarity": polarity}
+        if fcst_val is not None and actual_val < fcst_val:
+            return {"emoji": "🟢", "text": "ниже прогноза",
+                    "mechanism": "ставка ниже ожиданий → доллар↓ → золото↑",
+                    "surprise": None, "available": True, "polarity": polarity}
+        return {"emoji": "⚪", "text": "без изменений, как и ожидалось", "mechanism": None,
+                "surprise": None, "available": True, "polarity": polarity}
+
+    surprise = compute_surprise(actual_raw, forecast_raw)
+    if surprise is None:
+        return {"emoji": "⚪", "text": "нет прогноза для сравнения", "mechanism": None,
+                "surprise": None, "available": True, "polarity": polarity}
+
+    hot_mechanism, cold_mechanism = _MECHANISM[polarity]
+    if surprise["in_line"]:
+        return {"emoji": "⚪", "text": "в рамках ожиданий", "mechanism": None,
+                "surprise": surprise, "available": True, "polarity": polarity}
+
+    above_is_bad = polarity == "higher_bad"
+    if surprise["direction"] == "above":
+        emoji = "🔴" if above_is_bad else "🟢"
+        mechanism = hot_mechanism
+    else:
+        emoji = "🟢" if above_is_bad else "🔴"
+        mechanism = cold_mechanism
+    text = "выше прогноза" if surprise["direction"] == "above" else "ниже прогноза"
+    return {"emoji": emoji, "text": text, "mechanism": mechanism,
+            "surprise": surprise, "available": True, "polarity": polarity}

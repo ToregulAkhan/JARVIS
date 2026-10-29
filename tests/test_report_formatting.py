@@ -444,3 +444,74 @@ def test_zone_line_uses_russian_tf_label():
     line = _format_zone_line(zone, 2410.0, is_reversal=False)
     assert "День" in line
     assert "Daily" not in line
+
+
+# ---------------------------------------------------------------------------
+# "📅 Важные события и настроение рынка" — replaces "⚠ Новостной риск" in
+# the Telegram core report ONLY when the async orchestrator (app/async_helpers.py)
+# has added the new keys; callers that still pass a bare build_market_analysis()
+# dict keep getting the old news_risk line (no public key removed).
+# ---------------------------------------------------------------------------
+
+def test_core_report_renders_new_calendar_sentiment_block_when_present():
+    ma = _base_ma(
+        calendar_impact={"events": [{
+            "title": "Core PCE Price Index m/m", "country": "США", "currency": "USD",
+            "time_utc": "2026-10-28T17:30:00+00:00", "time_local": "22:30", "date_local": "28.10",
+            "forecast": "0.3%", "previous": "0.3%", "actual": "0.4%", "released": True,
+            "verdict_emoji": "🔴", "verdict_text": "выше прогноза", "available": True,
+            "mechanism": "инфляция горячее → ФРС жёстче",
+            "surprise": {"diff": 0.1, "unit": "percent", "forecast": 0.3},
+            "reaction": {"status": "ok", "windows": [{"hours": 1, "change_pct": -0.4}]},
+        }]},
+        news_sentiment={
+            "overall_emoji": "🔴", "overall_text": "преобладает негатив для золота",
+            "counts": {"UP": 3, "DOWN": 6, "NEUTRAL": 2}, "last_news_time": "21:45", "partial": False,
+            "top_news": [{"title": "x", "translated_title": "ФРС намекает на повышение",
+                           "expected_direction": "DOWN", "tag": "🏛 ФРС", "market_reaction": None}],
+        },
+        cot_summary={"report_date": "2026-10-27", "net_position": 100000,
+                     "change_net_position": -12000, "direction": "reducing_longs"},
+    )
+    core = _format_core_report(ma)
+    assert "📅 <b>Важные события</b>" in core
+    assert "Core PCE Price Index m/m" in core
+    assert "плохо для золота" in core
+    assert "Настроение новостей" in core
+    assert "6 🔴 / 3 🟢 / 2 ⚪" in core
+    assert "🏛 ФРС" in core
+    assert "сократили лонги" in core
+    assert "⚠ <b>Новостной риск</b>" not in core
+
+
+def test_core_report_falls_back_to_old_news_risk_without_new_keys():
+    ma = _base_ma()  # no calendar_impact / news_sentiment keys
+    core = _format_core_report(ma)
+    assert "⚠ <b>Новостной риск</b>" in core
+    assert "📅 <b>Важные события</b>" not in core
+
+
+def test_format_market_analysis_with_large_calendar_block_stays_under_telegram_limit():
+    """Many events + a long sentiment block must never push the core
+    message (the part WITHOUT the Zones&Scenarios split) over the
+    Telegram 4000-char limit — _truncate() must still apply."""
+    events = [{
+        "title": f"Event number {i} with a fairly long descriptive title",
+        "country": "США", "currency": "USD",
+        "time_utc": "2026-10-28T17:30:00+00:00", "time_local": "22:30", "date_local": "28.10",
+        "forecast": "0.3%", "previous": "0.3%", "actual": "0.4%", "released": True,
+        "verdict_emoji": "🔴", "verdict_text": "выше прогноза", "available": True,
+        "mechanism": "инфляция горячее → ФРС жёстче → доллар вверх → золото вниз, подробное объяснение механизма",
+        "surprise": {"diff": 0.1, "unit": "percent", "forecast": 0.3},
+        "reaction": {"status": "ok", "windows": [{"hours": 1, "change_pct": -0.4}, {"hours": 4, "change_pct": -0.6}]},
+    } for i in range(40)]
+    ma = _base_ma(
+        calendar_impact={"events": events},
+        news_sentiment={"overall_emoji": "🔴", "overall_text": "преобладает негатив для золота",
+                         "counts": {"UP": 3, "DOWN": 6, "NEUTRAL": 2}, "last_news_time": "21:45",
+                         "partial": False, "top_news": []},
+        cot_summary=None,
+    )
+    text = format_market_analysis(ma)
+    core_part = text.split("\x00--SPLIT--\x00")[0]
+    assert len(core_part) <= 4000

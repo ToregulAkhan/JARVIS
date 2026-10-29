@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
 import numpy as np
@@ -64,6 +64,10 @@ from app.market_overview import (
     _truncate,
 )
 from app.technical_analysis import calculate_rsi
+from app.calendar_engine import get_events_in_window
+from app.calendar_impact import classify_event, pre_release_hint, verdict_for_event
+from app.news_market_context import measure_reaction, reaction_text
+from app.cot_service import format_cot_line_ru, latest_cot_summary
 
 logger = logging.getLogger(__name__)
 
@@ -2057,6 +2061,242 @@ def _ai_describe_scenarios(payload: dict, current_price: float, fallback: str) -
 
 
 # ---------------------------------------------------------------------------
+# Calendar impact block — "📅 Важные события": verdicts are computed by
+# CODE ONLY (app/calendar_impact.py), never by the AI. The AI prompt below
+# is only told whether a high-impact event is imminent (<6h), not asked to
+# judge any event itself.
+# ---------------------------------------------------------------------------
+
+_VERDICT_EMOJI_TO_DIRECTION = {"🔴": "DOWN", "🟢": "UP", "⚪": "NEUTRAL"}
+
+
+def _ensure_utc_index(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Twelve Data/yfinance OHLC frames from _download_ohlc() carry a
+    tz-NAIVE index whose values are already UTC (same convention as
+    price_time_utc elsewhere in this file) — tz_localize (not tz_convert)
+    so the values themselves never shift, only comparisons against aware
+    Timestamps (measure_reaction's `published`) stop raising."""
+    if frame is None or frame.empty or frame.index.tz is not None:
+        return frame
+    frame = frame.copy()
+    frame.index = frame.index.tz_localize("UTC")
+    return frame
+
+
+def _reaction_for_event(
+    event_time_utc: datetime, expected_direction: str,
+    m15_frame: pd.DataFrame | None, h1_frame: pd.DataFrame | None, now_utc: datetime,
+) -> dict | None:
+    """Gold's reaction to one calendar event, read off the SAME 15M/1H
+    candles build_market_analysis() already fetched (Twelve Data or its
+    yfinance fallback — whichever the report used) — zero extra network
+    calls. Prefers 15M (gives 15m/1h/4h windows); falls back to 1H
+    (1h/4h only) when 15M is empty. detect_rolls=False: these frames are a
+    spot-style continuous series from the analysis pipeline, not the
+    GC=F futures ticker that app/news_market_context.py's own callers use,
+    so the futures-contract-roll heuristic doesn't apply here."""
+    item = {"published_at": event_time_utc, "expected_direction": expected_direction}
+    m15_frame = _ensure_utc_index(m15_frame)
+    h1_frame = _ensure_utc_index(h1_frame)
+    if m15_frame is not None and not m15_frame.empty:
+        reaction = measure_reaction(
+            item, m15_frame, now_utc, bar_width_hours=0.25, windows=(0.25, 1, 4), detect_rolls=False,
+        )
+        if reaction["status"] == "ok":
+            return reaction
+    if h1_frame is not None and not h1_frame.empty:
+        reaction = measure_reaction(
+            item, h1_frame, now_utc, bar_width_hours=1.0, windows=(1, 4), detect_rolls=False,
+        )
+        if reaction["status"] == "ok":
+            return reaction
+    return None
+
+
+def build_calendar_impact_block(
+    db, m15_frame: pd.DataFrame | None = None, h1_frame: pd.DataFrame | None = None,
+    now_utc: datetime | None = None, offset_hours: int | None = None,
+) -> dict:
+    """Events released in the last 24h or due in the next 36h (high-impact
+    USD + ECB/BOJ/PBOC rate decisions), each with a code-computed verdict
+    (released) or a pre-release hint (not yet released), plus gold's
+    measured reaction where available. Pure/sync — safe to run via
+    run_blocking from the async orchestrator in app/async_helpers.py.
+    """
+    now_utc = now_utc or datetime.now(timezone.utc)
+    offset_hours = offset_hours if offset_hours is not None else settings.USER_TIMEZONE_OFFSET_HOURS
+    target_tz = timezone(timedelta(hours=offset_hours))
+
+    rows = get_events_in_window(hours_back=24, hours_forward=36, offset_hours=offset_hours, db=db, now_utc=now_utc)
+
+    events = []
+    for row in rows:
+        released = row["time_utc"] <= now_utc
+        local_dt = row["time_utc"].astimezone(target_tz)
+        entry = {
+            "title": row["event"],
+            "country": row["country"],
+            "currency": row["currency"],
+            "time_utc": row["time_utc"].isoformat(),
+            "time_local": row["time"],
+            "date_local": local_dt.strftime("%d.%m"),
+            "forecast": row.get("forecast") or "",
+            "previous": row.get("previous") or "",
+            "actual": row.get("actual") or "",
+            "released": released,
+        }
+        if released:
+            verdict = verdict_for_event(row["event"], row.get("actual"), row.get("forecast"), row.get("previous"))
+            entry.update(
+                verdict_emoji=verdict["emoji"],
+                verdict_text=verdict["text"],
+                mechanism=verdict["mechanism"],
+                surprise=verdict["surprise"],
+                available=verdict["available"],
+                pre_hint=None,
+            )
+            if verdict["available"]:
+                direction = _VERDICT_EMOJI_TO_DIRECTION.get(verdict["emoji"], "NEUTRAL")
+                entry["reaction"] = _reaction_for_event(row["time_utc"], direction, m15_frame, h1_frame, now_utc)
+            else:
+                entry["reaction"] = None
+        else:
+            entry.update(
+                verdict_emoji=None, verdict_text=None, mechanism=None, surprise=None,
+                available=False, pre_hint=pre_release_hint(classify_event(row["event"])), reaction=None,
+            )
+        events.append(entry)
+
+    return {"events": events, "generated_at_utc": now_utc.isoformat()}
+
+
+def _format_surprise_ru(surprise: dict | None) -> str | None:
+    if not surprise:
+        return None
+    diff = surprise["diff"]
+    sign = "+" if diff >= 0 else "-"
+    if surprise["unit"] == "percent":
+        return f"сюрприз {sign}{abs(diff):.1f} п.п."
+    forecast = surprise["forecast"]
+    rel = (diff / abs(forecast) * 100) if forecast else 0.0
+    return f"сюрприз {sign}{abs(diff):,.0f} ({sign}{abs(rel):.1f}%)".replace(",", " ")
+
+
+def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
+    emoji = ev.get("verdict_emoji") or "⚪"
+    header = f"{emoji} {ev['title']} ({ev['country']})"
+    if ev["released"]:
+        header += f" — вышло {ev['date_local']} {ev['time_local']}"
+    else:
+        event_time = datetime.fromisoformat(ev["time_utc"])
+        delta = (event_time - now_utc).total_seconds()
+        hours, minutes = int(delta // 3600), int((delta % 3600) // 60)
+        header += f" — {ev['date_local']} {ev['time_local']} · через {hours}ч {minutes}м"
+
+    lines = [header]
+    if ev["released"]:
+        parts = []
+        if ev["actual"]:
+            parts.append(f"Факт {ev['actual']}")
+        if ev["forecast"]:
+            parts.append(f"Прогноз {ev['forecast']}")
+        if ev["previous"]:
+            parts.append(f"Пред. {ev['previous']}")
+        surprise_text = _format_surprise_ru(ev.get("surprise"))
+        if surprise_text:
+            parts.append(surprise_text)
+        if parts:
+            lines.append("   " + " · ".join(parts))
+        if not ev["available"]:
+            lines.append(f"   ⚪ {ev['verdict_text']}")
+        else:
+            verdict_prefix = {"🔴": "плохо для золота", "🟢": "хорошо для золота", "⚪": ev["verdict_text"]}
+            text = f"   {emoji} {verdict_prefix.get(emoji, ev['verdict_text'])}"
+            if ev.get("mechanism"):
+                text += f": {ev['mechanism']}"
+            lines.append(text)
+        if ev.get("reaction"):
+            lines.append("   " + reaction_text(ev["reaction"]).replace("Реакция:", "Реакция золота:"))
+    else:
+        parts = []
+        if ev["forecast"]:
+            parts.append(f"Прогноз {ev['forecast']}")
+        if ev["previous"]:
+            parts.append(f"Пред. {ev['previous']}")
+        if ev.get("pre_hint"):
+            parts.append(ev["pre_hint"])
+        if parts:
+            lines.append("   " + " · ".join(parts))
+    return lines
+
+
+def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = None) -> list[str]:
+    if not block or not block.get("events"):
+        return ["📅 <b>Важные события</b>", "Важных событий в ближайшие 36ч и за последние 24ч нет"]
+    now_utc = now_utc or datetime.now(timezone.utc)
+    lines = ["📅 <b>Важные события</b>"]
+    for ev in block["events"]:
+        lines.extend(_format_calendar_event_line(ev, now_utc))
+    return lines
+
+
+_SEVERITY_EMOJI_TAG = {"UP": "🟢", "DOWN": "🔴", "NEUTRAL": "⚪", None: "⚪"}
+
+
+def _format_news_sentiment_ru(block: dict | None) -> list[str]:
+    if not block:
+        return []
+    counts = block.get("counts", {})
+    header = (
+        f"🗣 Настроение новостей (24ч): {block.get('overall_emoji', '⚪')} {block.get('overall_text', '')} "
+        f"({counts.get('DOWN', 0)} 🔴 / {counts.get('UP', 0)} 🟢 / {counts.get('NEUTRAL', 0)} ⚪)"
+    )
+    if block.get("last_news_time"):
+        header += f" · последняя новость {block['last_news_time']}"
+    if block.get("partial"):
+        header += " · часть свежих новостей ещё обрабатывается"
+    lines = [header]
+    for item in block.get("top_news", []):
+        emoji = _SEVERITY_EMOJI_TAG.get(item.get("expected_direction"), "⚪")
+        tag = (item.get("tag") + " ") if item.get("tag") else ""
+        line = f"   {tag}{emoji} «{item.get('translated_title') or item.get('title')}»"
+        reaction = item.get("market_reaction")
+        if reaction and reaction.get("status") == "ok":
+            changes = " / ".join(f"{w['change_pct']:+.2f}% за {w['hours']}ч" for w in reaction["windows"][-1:])
+            line += f" · {changes}"
+        lines.append(line)
+    return lines
+
+
+def false_breakout_risk_note(calendar_block: dict | None, now_utc: datetime | None = None) -> str | None:
+    """Code-only (no AI, no extra network — reads calendar_block["events"],
+    already computed by build_calendar_impact_block()): one Russian
+    sentence flagging elevated false-breakout risk when a high-impact
+    USD/ECB/BOJ/PBOC event is less than 6 hours away. None otherwise.
+
+    Deliberately NOT asked of the AI model: the calendar verdict/timing is
+    code-computed (see app/calendar_impact.py), so the risk note is too —
+    appended to the technical ai_summary rather than folded into its prompt,
+    which keeps the technical-only AI call (and its tests) unaffected.
+    """
+    if not calendar_block or not calendar_block.get("events"):
+        return None
+    now_utc = now_utc or datetime.now(timezone.utc)
+    upcoming = [
+        ev for ev in calendar_block["events"]
+        if not ev["released"] and (datetime.fromisoformat(ev["time_utc"]) - now_utc) < timedelta(hours=6)
+    ]
+    if not upcoming:
+        return None
+    nearest = min(upcoming, key=lambda ev: ev["time_utc"])
+    hours_left = (datetime.fromisoformat(nearest["time_utc"]) - now_utc).total_seconds() / 3600
+    return (
+        f"⚠️ Менее {max(hours_left, 0):.1f}ч до выхода {nearest['title']} ({nearest['country']}) — "
+        f"повышен риск ложного пробоя до публикации данных."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
@@ -2280,6 +2520,11 @@ def _build_market_analysis_impl() -> dict:
             "4h_df": h4 if not h4.empty else h1,
             "4h_label": "4H" if not h4.empty else "1H",
             "daily_df": daily,
+            # Reused by build_market_analysis_async() (app/async_helpers.py)
+            # to measure gold's reaction to calendar events on the SAME
+            # candles already fetched here — zero extra Twelve Data calls.
+            "m15_df": m15,
+            "h1_df": h1,
         },
     }
 
@@ -2380,10 +2625,21 @@ def _format_core_report(ma: dict) -> str:
         "",
         f"Согласованность ТФ: {_alignment_text_ru(ma['alignment_text'])}",
         "────────────────────────",
-        "⚠ <b>Новостной риск</b>",
     ]
-    for nl in (ma["news_risk"] or "").split("\n"):
-        lines.append(_news_risk_ru(nl))
+    if "calendar_impact" in ma or "news_sentiment" in ma:
+        lines.extend(_format_calendar_impact_ru(ma.get("calendar_impact")))
+        sentiment_lines = _format_news_sentiment_ru(ma.get("news_sentiment"))
+        if sentiment_lines:
+            lines.extend(sentiment_lines)
+        cot_line = format_cot_line_ru(ma.get("cot_summary"))
+        if cot_line:
+            lines.append(cot_line)
+    else:
+        # Fallback for callers that still pass a bare build_market_analysis()
+        # dict without the async calendar/sentiment/COT enrichment.
+        lines.append("⚠ <b>Новостной риск</b>")
+        for nl in (ma["news_risk"] or "").split("\n"):
+            lines.append(_news_risk_ru(nl))
     lines += [
         "────────────────────────",
         "🧠 <b>AI-резюме</b>",

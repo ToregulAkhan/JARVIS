@@ -170,6 +170,101 @@
     return text === "No High Impact News" ? "Важных новостей нет" : text;
   }
 
+  // "📅 Важные события" — зеркалит _format_calendar_event_line из
+  // app/market_analysis.py (Telegram), но строит текст из JSON (calendar_impact),
+  // а не из уже отрендеренной строки.
+  function calendarEventLineJs(ev, nowMs) {
+    var emoji = ev.verdict_emoji || "⚪";
+    var header = emoji + " " + ev.title + " (" + ev.country + ")";
+    if (ev.released) {
+      header += " — вышло " + ev.date_local + " " + ev.time_local;
+    } else {
+      var deltaMin = Math.round((new Date(ev.time_utc).getTime() - nowMs) / 60000);
+      var hours = Math.floor(Math.max(deltaMin, 0) / 60), minutes = Math.max(deltaMin, 0) % 60;
+      header += " — " + ev.date_local + " " + ev.time_local + " · через " + hours + "ч " + minutes + "м";
+    }
+    var lines = [header];
+    if (ev.released) {
+      var parts = [];
+      if (ev.actual) parts.push("Факт " + ev.actual);
+      if (ev.forecast) parts.push("Прогноз " + ev.forecast);
+      if (ev.previous) parts.push("Пред. " + ev.previous);
+      if (parts.length) lines.push("   " + parts.join(" · "));
+      if (!ev.available) {
+        lines.push("   ⚪ " + ev.verdict_text);
+      } else {
+        var prefix = emoji === "🔴" ? "плохо для золота" : emoji === "🟢" ? "хорошо для золота" : ev.verdict_text;
+        var text = "   " + emoji + " " + prefix;
+        if (ev.mechanism) text += ": " + ev.mechanism;
+        lines.push(text);
+      }
+      if (ev.reaction && ev.reaction.status === "ok" && ev.reaction.windows && ev.reaction.windows.length) {
+        var changes = ev.reaction.windows.map(function (w) {
+          return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + w.hours + "ч";
+        }).join(" / ");
+        lines.push("   📊 Реакция золота: " + changes);
+      }
+    } else {
+      var preParts = [];
+      if (ev.forecast) preParts.push("Прогноз " + ev.forecast);
+      if (ev.previous) preParts.push("Пред. " + ev.previous);
+      if (ev.pre_hint) preParts.push(ev.pre_hint);
+      if (preParts.length) lines.push("   " + preParts.join(" · "));
+    }
+    return lines.join("\n");
+  }
+
+  function calendarImpactTextJs(block) {
+    if (!block || !block.events || !block.events.length) {
+      return "Важных событий в ближайшие 36ч и за последние 24ч нет";
+    }
+    var now = Date.now();
+    return block.events.map(function (ev) { return calendarEventLineJs(ev, now); }).join("\n");
+  }
+
+  // "🗣 Настроение новостей" — зеркалит _format_news_sentiment_ru.
+  function newsSentimentTextJs(block) {
+    if (!block) return null;
+    var counts = block.counts || {};
+    var header = "🗣 Настроение новостей (24ч): " + (block.overall_emoji || "⚪") + " " + (block.overall_text || "") +
+      " (" + (counts.DOWN || 0) + " 🔴 / " + (counts.UP || 0) + " 🟢 / " + (counts.NEUTRAL || 0) + " ⚪)";
+    if (block.last_news_time) header += " · последняя новость " + block.last_news_time;
+    if (block.partial) header += " · часть свежих новостей ещё обрабатывается";
+    var lines = [header];
+    (block.top_news || []).forEach(function (item) {
+      var emoji = item.expected_direction === "UP" ? "🟢" : item.expected_direction === "DOWN" ? "🔴" : "⚪";
+      var tag = item.tag ? item.tag + " " : "";
+      var line = "   " + tag + emoji + " «" + (item.translated_title || item.title) + "»";
+      var reaction = item.market_reaction;
+      if (reaction && reaction.status === "ok" && reaction.windows && reaction.windows.length) {
+        var last = reaction.windows[reaction.windows.length - 1];
+        line += " · " + (last.change_pct >= 0 ? "+" : "") + last.change_pct.toFixed(2) + "% за " + last.hours + "ч";
+      }
+      lines.push(line);
+    });
+    return lines.join("\n");
+  }
+
+  // "🏦 COT" — зеркалит format_cot_line_ru (app/cot_service.py).
+  var COT_DIRECTION_RU = {
+    accumulating_longs: "наращивают лонги → ждут роста",
+    reducing_longs: "сокращают лонги → осторожность",
+    flat: "позиция почти не изменилась",
+    unknown: "динамика недоступна"
+  };
+
+  function cotLineJs(summary) {
+    if (!summary) return null;
+    var direction = COT_DIRECTION_RU[summary.direction] || COT_DIRECTION_RU.unknown;
+    var dateParts = (summary.report_date || "").split("-");
+    var reportDate = dateParts.length === 3 ? dateParts[2] + "." + dateParts[1] : "";
+    var verb = summary.direction === "accumulating_longs" ? "нарастили лонги"
+      : summary.direction === "reducing_longs" ? "сократили лонги"
+      : summary.direction === "flat" ? "сохраняют позицию без изменений"
+      : "изменение позиции неизвестно";
+    return "🏦 COT: крупные спекулянты " + verb + " (отчёт " + reportDate + ") → " + direction.split("→").pop().trim();
+  }
+
   // Та же подпись источника данных, что и в Telegram (зеркалит source_label
   // из _format_core_report), п.5 — только отображение.
   var DATA_SOURCE_RU = {
@@ -425,6 +520,9 @@
   // в try/catch — в приватном режиме или при переполнении квоты кэш просто
   // отключается (каждый заход шлёт запрос), экран не роняется.
   var ANALYSIS_CACHE_KEY = "cache:analysis";
+  // Старше этого — при обычном заходе (не кнопка «Обновить») экран сам
+  // шлёт свежий запрос вместо показа устаревшего кэша.
+  var ANALYSIS_STALE_MS = 15 * 60 * 1000;
 
   function readAnalysisCache() {
     try { return JSON.parse(sessionStorage.getItem(ANALYSIS_CACHE_KEY) || "null"); }
@@ -432,15 +530,33 @@
   }
 
   function writeAnalysisCache(d) {
-    try { sessionStorage.setItem(ANALYSIS_CACHE_KEY, JSON.stringify(d)); }
+    try { sessionStorage.setItem(ANALYSIS_CACHE_KEY, JSON.stringify({ payload: d, fetchedAt: Date.now() })); }
     catch (e) { /* кэш недоступен — не сохраняем, заходы будут слать запросы */ }
   }
 
-  function renderAnalysis(d) {
+  function formatAnalysisAge(fetchedAt) {
+    var ageMin = Math.max(0, Math.round((Date.now() - fetchedAt) / 60000));
+    var d = new Date(fetchedAt);
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    var ageLabel = ageMin <= 0 ? "только что" : (ageMin === 1 ? "1 мин назад" : ageMin + " мин назад");
+    return "Анализ от " + hh + ":" + mm + " (" + ageLabel + ")";
+  }
+
+  function setAnalysisRefreshLoading(on) {
+    var btn = document.getElementById("analysis-refresh");
+    if (!btn) return;
+    btn.disabled = on;
+    btn.textContent = on ? "⏳ Собираю анализ…" : "🔄 Обновить";
+  }
+
+  function renderAnalysis(d, fetchedAt) {
     var el0 = resultContainers["analysis"];
     if (!el0) return;
     var a = d.analysis || {};
     var wrap = mkEl("div", "result-wrap");
+
+    wrap.appendChild(mkEl("div", "sb-text analysis-age", formatAnalysisAge(fetchedAt || Date.now())));
 
     // 0. Источник данных + цена — единая current_price, использованная во
     // всём отчёте (расстояния до зон, сценарии, контекст), п.1/5.
@@ -495,7 +611,15 @@
     // 3. Остальные секции — Liquidity/Order Blocks/Fair Value Gap/
     // Confluence/Premium-Discount/Momentum свёрнуты в контекстную строку
     // под вердиктом выше; OB/FVG/ликвидность показаны инлайн в зонах.
-    wrap.appendChild(sectionBlock("⚠", "Новостной риск", newsRiskRu(a.news_risk || "—")));
+    if (a.calendar_impact || a.news_sentiment) {
+      wrap.appendChild(sectionBlock("📅", "Важные события", calendarImpactTextJs(a.calendar_impact)));
+      var sentimentText = newsSentimentTextJs(a.news_sentiment);
+      if (sentimentText) wrap.appendChild(sectionBlock("🗣", "Настроение новостей", sentimentText));
+      var cotText = cotLineJs(a.cot_summary);
+      if (cotText) wrap.appendChild(sectionBlock("🏦", "COT", cotText));
+    } else {
+      wrap.appendChild(sectionBlock("⚠", "Новостной риск", newsRiskRu(a.news_risk || "—")));
+    }
     wrap.appendChild(sectionBlock("🧠", "AI-резюме", a.ai_summary || "—"));
 
     // 3b. Zones & Scenarios — новый блок (зоны/силa/уязвимость/разворот + сценарии)
@@ -528,14 +652,20 @@
   function menuAnalysis(force) {
     if (!force) {
       var cached = readAnalysisCache();
-      if (cached) {
-        renderAnalysis(cached);
+      if (cached && (Date.now() - cached.fetchedAt) < ANALYSIS_STALE_MS) {
+        renderAnalysis(cached.payload, cached.fetchedAt);
         return;
       }
+      // Нет кэша или он старше 15 минут — ведём себя как явный свежий запрос.
     }
-    menuRun("analysis", function () { return menuRequest("/api/market-analysis?asset=" + MENU_ASSET); }, function (d) {
+    setAnalysisRefreshLoading(true);
+    menuRun("analysis", function () {
+      return menuRequest("/api/market-analysis?asset=" + MENU_ASSET).finally(function () {
+        setAnalysisRefreshLoading(false);
+      });
+    }, function (d) {
       writeAnalysisCache(d);
-      renderAnalysis(d);
+      renderAnalysis(d, Date.now());
     });
   }
 

@@ -24,6 +24,14 @@ _calendar_cache_raw: list | None = None
 _calendar_cache_date: str = ""
 _calendar_cache_ts: float = 0.0
 
+# Separate, much shorter rate-limit for the "important events" window feed
+# (get_events_in_window): a forced early refresh is only allowed when an
+# in-window event has already released but the feed still shows no actual
+# value — and even then, never more often than this, so a stuck feed can't
+# make us hammer ForexFactory every request.
+_WINDOW_FORCE_REFRESH_MIN_INTERVAL = 5 * 60
+_window_force_refresh_ts: float = 0.0
+
 IMPORTANCE_MAP = {
     "High": "High",
     "Medium": "Medium",
@@ -250,7 +258,7 @@ def _calendar_value(item: dict, field: str) -> str:
     return ""
 
 
-def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
+def _fetch_calendar_raw(url: str = CALENDAR_URL, force: bool = False) -> list[dict]:
     """Fetch raw calendar JSON from ForexFactory with cache/error handling.
 
     This is the shared fetch/cache logic used by both get_today_events() and
@@ -262,6 +270,12 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
     url : str
         The calendar feed URL. Defaults to this week; pass last-week URL for
         backfill.
+    force : bool
+        Bypass the TTL cache-hit check and refetch now, still writing the
+        result into the shared cache afterwards. Used only by
+        get_events_in_window()'s rate-limited early-refresh path (see
+        _WINDOW_FORCE_REFRESH_MIN_INTERVAL) — never set this from a plain
+        polling loop, it does not relax ForexFactory's own rate limits.
 
     Returns
     -------
@@ -277,7 +291,8 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
     # Note: we only reuse cache when fetching the default this-week URL.
     # For backfill (last week), we always fetch fresh.
     cache_hit = (
-        url == CALENDAR_URL
+        not force
+        and url == CALENDAR_URL
         and _calendar_cache_raw is not None
         and _calendar_cache_date == today_utc
         and (now - _calendar_cache_ts) < _CALENDAR_CACHE_TTL
@@ -324,14 +339,14 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL) -> list[dict]:
         return data
 
 
-def enrich_today_events_from_archive(result: list[dict], db, offset_hours: int = 5) -> list[dict]:
-    """Fill missing live values from EconomicEvent without fetching the feed."""
+def _enrich_events_from_archive_in_range(result: list[dict], db, day_start, day_end) -> list[dict]:
+    """Fill missing live values (actual/forecast/previous) for `result` from
+    EconomicEvent rows whose naive-local event_date falls in [day_start,
+    day_end), without fetching the feed. Shared by enrich_today_events_from_archive
+    (single local day) and get_events_in_window (a rolling UTC window)."""
     if db is None or not result:
         return result
     from app.models import EconomicEvent
-    local_today = datetime.now(timezone(timedelta(hours=offset_hours))).date()
-    day_start = datetime.combine(local_today, datetime.min.time())
-    day_end = day_start + timedelta(days=1)
     currencies = {row["currency"] for row in result}
     titles = {row["event"] for row in result}
     archived = (db.query(EconomicEvent)
@@ -357,6 +372,48 @@ def enrich_today_events_from_archive(result: list[dict], db, offset_hours: int =
         if not row.get("previous") and archived_row.previous:
             row["previous"] = archived_row.previous
     return result
+
+
+def enrich_today_events_from_archive(result: list[dict], db, offset_hours: int = 5) -> list[dict]:
+    """Fill missing live values from EconomicEvent without fetching the feed."""
+    local_today = datetime.now(timezone(timedelta(hours=offset_hours))).date()
+    day_start = datetime.combine(local_today, datetime.min.time())
+    day_end = day_start + timedelta(days=1)
+    return _enrich_events_from_archive_in_range(result, db, day_start, day_end)
+
+
+def _row_from_item(item: dict, target_tz: timezone) -> dict | None:
+    """Build one calendar_engine output row from a raw feed item, or None
+    if the item has no usable date/importance. Shared by get_today_events(),
+    get_week_events() and get_events_in_window() so the row shape (and its
+    actual/forecast/previous parsing) never drifts between them."""
+    raw_date_str = item.get("date", "")
+    if not raw_date_str:
+        return None
+    try:
+        dt_feed = datetime.fromisoformat(raw_date_str)
+    except (ValueError, TypeError):
+        return None
+    local_dt = dt_feed.astimezone(target_tz)
+
+    importance = item.get("impact", "")
+    if importance not in IMPORTANCE_MAP or importance == "Low":
+        return None
+
+    currency = item.get("country", "")
+    title = item.get("title", "")
+
+    return {
+        "time": local_dt.strftime("%H:%M"),
+        "time_utc": dt_feed.astimezone(timezone.utc),
+        "country": _country_name_ru(currency, title),
+        "currency": currency,
+        "event": title,
+        "importance": importance,
+        "forecast": _calendar_value(item, "forecast"),
+        "previous": _calendar_value(item, "previous"),
+        "actual": _calendar_value(item, "actual"),
+    }
 
 
 def get_today_events(
@@ -401,54 +458,129 @@ def get_today_events(
     result: list[dict] = []
 
     for item in data:
-        raw_date_str = item.get("date", "")
-        if not raw_date_str:
+        row = _row_from_item(item, target_tz)
+        if row is None:
             continue
-
-        # Parse the feed's aware datetime and convert to local timezone
-        try:
-            dt_feed = datetime.fromisoformat(raw_date_str)
-        except (ValueError, TypeError):
-            continue
-        local_dt = dt_feed.astimezone(target_tz)
 
         # --- date filter: keep only events whose local date is today ---
-        if local_dt.date() != today_local:
+        if row["time_utc"].astimezone(target_tz).date() != today_local:
             continue
 
-        # --- importance filter (Low is always excluded) ---
-        importance = item.get("impact", "")
-        if importance not in IMPORTANCE_MAP or importance == "Low":
-            continue
-
-        if min_importance == "high" and importance != "High":
+        if min_importance == "high" and row["importance"] != "High":
             continue
 
         # --- country / currency filter ---
-        currency = item.get("country", "")
-        if allowed_currencies is not None and currency not in allowed_currencies:
+        if allowed_currencies is not None and row["currency"] not in allowed_currencies:
             continue
 
-        title = item.get("title", "")
-
-        result.append(
-            {
-                "time": local_dt.strftime("%H:%M"),
-                "time_utc": dt_feed.astimezone(timezone.utc),
-                "country": _country_name_ru(currency, title),
-                "currency": currency,
-                "event": title,
-                "importance": importance,
-                "forecast": _calendar_value(item, "forecast"),
-                "previous": _calendar_value(item, "previous"),
-                "actual": _calendar_value(item, "actual"),
-            }
-        )
+        result.append(row)
 
     if db is not None:
         result = enrich_today_events_from_archive(result, db, offset_hours=offset_hours)
 
     return result
+
+
+# ---------------------------------------------------------------------------
+# "Important events" window (used by the Market Analysis calendar-impact
+# block) — events released in the last `hours_back` + due in the next
+# `hours_forward`, filtered by actual UTC time_utc rather than local date so
+# an event just before/after local midnight is never silently dropped.
+# ---------------------------------------------------------------------------
+
+# Central-bank rate decisions outside the US that count as "high impact"
+# for gold even though their currency isn't USD (ECB/BOJ/PBOC). Matched by
+# currency + a keyword in the title — not by DEFAULT_ALLOWED_CURRENCIES,
+# which is far broader (GBP/CAD/AUD/... for unrelated reasons) and would
+# pull in unrelated medium-relevance events if reused here directly.
+_CENTRAL_BANK_RATE_CURRENCIES = {"EUR", "JPY", "CNY"}
+_CENTRAL_BANK_RATE_KEYWORDS = ("rate", "monetary policy statement", "press conference")
+
+
+def _is_central_bank_rate_event(currency: str, title: str) -> bool:
+    if currency not in _CENTRAL_BANK_RATE_CURRENCIES:
+        return False
+    title_lower = (title or "").lower()
+    return any(keyword in title_lower for keyword in _CENTRAL_BANK_RATE_KEYWORDS)
+
+
+def _collect_window_rows(
+    data: list[dict], from_utc: datetime, to_utc: datetime, target_tz: timezone,
+) -> list[dict]:
+    rows: list[dict] = []
+    for item in data:
+        row = _row_from_item(item, target_tz)
+        if row is None or row["importance"] != "High":
+            continue
+        if not (from_utc <= row["time_utc"] <= to_utc):
+            continue
+        if row["currency"] == "USD" or _is_central_bank_rate_event(row["currency"], row["event"]):
+            rows.append(row)
+    rows.sort(key=lambda r: r["time_utc"])
+    return rows
+
+
+def _has_pending_actual(rows: list[dict], now_utc: datetime) -> bool:
+    """True if some row already released (<=60 min ago) but the feed still
+    has no actual value — the trigger for an early, rate-limited refresh."""
+    return any(
+        not row.get("actual")
+        and timedelta(0) <= (now_utc - row["time_utc"]) < timedelta(hours=1)
+        for row in rows
+    )
+
+
+def _window_refresh_allowed() -> bool:
+    return (time.monotonic() - _window_force_refresh_ts) >= _WINDOW_FORCE_REFRESH_MIN_INTERVAL
+
+
+def _mark_window_refresh() -> None:
+    global _window_force_refresh_ts
+    _window_force_refresh_ts = time.monotonic()
+
+
+def get_events_in_window(
+    hours_back: float = 24,
+    hours_forward: float = 36,
+    offset_hours: int = 5,
+    db=None,
+    now_utc: datetime | None = None,
+) -> list[dict]:
+    """High-impact USD events (+ ECB/BOJ/PBOC rate decisions) released in
+    the last `hours_back` hours or due within the next `hours_forward`
+    hours, sorted by time_utc ascending.
+
+    Uses the same 20-minute calendar cache as get_today_events() /
+    get_week_events() (_fetch_calendar_raw), EXCEPT: if some event in the
+    window already released within the last hour but still shows no
+    `actual`, one early refetch is allowed — never more often than once
+    every _WINDOW_FORCE_REFRESH_MIN_INTERVAL (5 minutes) — so a just-published
+    actual value shows up without waiting out the full 20-minute TTL.
+
+    If `db` is given, missing actual/forecast/previous are additionally
+    backfilled from the EconomicEvent archive (naive-local event_date,
+    widened by 1h on each side of the window to tolerate feed/archive
+    timezone rounding).
+    """
+    now_utc = now_utc or datetime.now(timezone.utc)
+    from_utc = now_utc - timedelta(hours=hours_back)
+    to_utc = now_utc + timedelta(hours=hours_forward)
+    target_tz = timezone(timedelta(hours=offset_hours))
+
+    data = _fetch_calendar_raw(CALENDAR_URL)
+    rows = _collect_window_rows(data, from_utc, to_utc, target_tz)
+
+    if _has_pending_actual(rows, now_utc) and _window_refresh_allowed():
+        _mark_window_refresh()
+        fresh_data = _fetch_calendar_raw(CALENDAR_URL, force=True)
+        rows = _collect_window_rows(fresh_data, from_utc, to_utc, target_tz)
+
+    if db is not None:
+        day_start = (from_utc.astimezone(target_tz).replace(tzinfo=None) - timedelta(hours=1))
+        day_end = (to_utc.astimezone(target_tz).replace(tzinfo=None) + timedelta(hours=1))
+        rows = _enrich_events_from_archive_in_range(rows, db, day_start, day_end)
+
+    return rows
 
 
 def get_week_events(

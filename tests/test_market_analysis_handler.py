@@ -47,7 +47,7 @@ async def test_show_market_analysis_handler_sends_photo_album():
     chart_4h_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR4H"
     chart_d1_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRD1"
 
-    with patch("app.bot.handlers.market.build_market_analysis", return_value=mock_analysis), \
+    with patch("app.bot.handlers.market.build_market_analysis_async", new=AsyncMock(return_value=mock_analysis)), \
          patch("app.bot.handlers.market.format_market_analysis", return_value="Analysis text"), \
          patch("app.bot.handlers.market.generate_market_analysis_chart",
                return_value=(chart_4h_bytes, chart_d1_bytes)), \
@@ -89,7 +89,7 @@ async def test_show_market_analysis_handler_sends_single_photo_when_one_chart_mi
     }
     chart_4h_bytes = b"\x89PNG\r\n\x1a\n4H-ONLY"
 
-    with patch("app.bot.handlers.market.build_market_analysis", return_value=mock_analysis), \
+    with patch("app.bot.handlers.market.build_market_analysis_async", new=AsyncMock(return_value=mock_analysis)), \
          patch("app.bot.handlers.market.format_market_analysis", return_value="Analysis text"), \
          patch("app.bot.handlers.market.generate_market_analysis_chart",
                return_value=(chart_4h_bytes, b"")), \
@@ -130,7 +130,7 @@ async def test_show_market_analysis_rejects_non_gold():
             return func(*args)
         return func()
 
-    with patch("app.bot.handlers.market.build_market_analysis", return_value=mock_analysis), \
+    with patch("app.bot.handlers.market.build_market_analysis_async", new=AsyncMock(return_value=mock_analysis)), \
          patch("app.bot.handlers.market.format_market_analysis", return_value="Analysis"), \
          patch("app.bot.handlers.market.generate_market_analysis_chart", side_effect=mock_generate_chart), \
          patch("app.bot.handlers.market.run_blocking", side_effect=mock_run_blocking):
@@ -157,7 +157,7 @@ async def test_show_market_analysis_handler_handles_chart_error_gracefully():
         "verdict_label": "⏳ Better to Wait",
     }
 
-    with patch("app.bot.handlers.market.build_market_analysis", return_value=mock_analysis), \
+    with patch("app.bot.handlers.market.build_market_analysis_async", new=AsyncMock(return_value=mock_analysis)), \
          patch("app.bot.handlers.market.format_market_analysis", return_value="Analysis text"), \
          patch("app.bot.handlers.market.generate_market_analysis_chart", side_effect=Exception("Chart error")), \
          patch("app.bot.handlers.market.run_blocking", side_effect=lambda f, *args: f(*args)):

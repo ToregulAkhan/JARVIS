@@ -234,7 +234,16 @@ def period_snapshot(frame, hours, now, *, yield_quote=False, check_roll=False, g
     return result
 
 
-def measure_reaction(item, frame, now, *, gld_frame=None):
+def measure_reaction(item, frame, now, *, gld_frame=None, bar_width_hours=1.0,
+                      windows=(1, 4, 24), detect_rolls=True):
+    """Price reaction to `item["published_at"]`, read off `frame`'s closed
+    candles. Defaults (1h bars, 1/4/24h windows, contract-roll detection)
+    match the original GC=F/period-report use; the calendar-impact block
+    in market_analysis.py passes `bar_width_hours=0.25` with already-loaded
+    15M/1H Twelve-Data/yfinance frames instead (no extra network calls, no
+    futures-roll concept for a spot-style continuous series — hence
+    `detect_rolls=False` there).
+    """
     result = {"status": "unavailable", "ticker": "GC=F", "windows": [], "shared_news_count": 1,
               "approximation": "Часовые свечи GC=F; движение после публикации, не доказанная причинность."}
     if frame.empty or not item.get("published_at"):
@@ -242,7 +251,8 @@ def measure_reaction(item, frame, now, *, gld_frame=None):
     published, now = utc(item["published_at"]), utc(now)
     if published > now:
         return result
-    ends = frame.index + pd.Timedelta(hours=1)
+    bar_width = pd.Timedelta(hours=bar_width_hours)
+    ends = frame.index + bar_width
     covering = frame.loc[(frame.index <= published) & (ends > published)]
     previous = frame.loc[ends <= published]
     off_session = covering.empty
@@ -252,9 +262,9 @@ def measure_reaction(item, frame, now, *, gld_frame=None):
             return result
         anchor = price_at = following.index[0]
         price = float(following.iloc[0].Open)
-    elif not previous.empty and published - (previous.index[-1] + pd.Timedelta(hours=1)) <= pd.Timedelta(hours=1):
+    elif not previous.empty and published - (previous.index[-1] + bar_width) <= bar_width:
         anchor = published
-        price_at = previous.index[-1] + pd.Timedelta(hours=1)
+        price_at = previous.index[-1] + bar_width
         price = float(previous.iloc[-1].Close)
     else:
         # First bar after an overnight gap: use that bar's open, not its future close.
@@ -263,15 +273,15 @@ def measure_reaction(item, frame, now, *, gld_frame=None):
         price = float(covering.iloc[-1].Open)
     result.update(anchor_at=anchor.isoformat(), base_price_at=price_at.isoformat(), base_price=price,
                   from_market_open=off_session, window_key=anchor.floor("h").isoformat())
-    rolls = detect_contract_rolls(frame, gld_frame=gld_frame)
-    for hours in (1, 4, 24):
+    rolls = detect_contract_rolls(frame, gld_frame=gld_frame) if detect_rolls else pd.DatetimeIndex([])
+    for hours in windows:
         target = anchor + pd.Timedelta(hours=hours)
         if target > now:
             continue
-        eligible = frame.loc[(ends <= target) & (ends > anchor) & (ends > target - pd.Timedelta(hours=1))]
+        eligible = frame.loc[(ends <= target) & (ends > anchor) & (ends > target - bar_width)]
         if eligible.empty:
             continue
-        end_at = eligible.index[-1] + pd.Timedelta(hours=1)
+        end_at = eligible.index[-1] + bar_width
         end_price = float(eligible.iloc[-1].Close)
         change = round((end_price / price - 1) * 100, 8)
         size, points = magnitude(change)

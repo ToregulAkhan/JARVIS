@@ -145,3 +145,32 @@ def test_backfill_bounds(weeks, db_session, http):
     with pytest.raises(ValueError):
         cot.backfill_cot_history(weeks, db_session)
     http.assert_not_called()
+
+
+def test_latest_cot_summary_hidden_when_report_older_than_10_days(db_session, http):
+    cot.fetch_latest_cot(db_session)  # report_date = 2026-09-15
+    fresh_now = datetime.fromisoformat("2026-09-23T12:00:00")   # 8 days later
+    stale_now = datetime.fromisoformat("2026-09-26T12:00:00")   # 11 days later
+    assert cot.latest_cot_summary(db_session, now=fresh_now) is not None
+    assert cot.latest_cot_summary(db_session, now=stale_now) is None
+
+
+def test_latest_cot_summary_direction_and_missing_report(db_session, http):
+    assert cot.latest_cot_summary(db_session) is None  # no report at all yet
+    cot.fetch_latest_cot(db_session)
+    now = datetime.fromisoformat("2026-09-16T12:00:00")
+    summary = cot.latest_cot_summary(db_session, now=now)
+    assert summary["direction"] == "accumulating_longs"  # net position rose week over week
+    assert summary["change_net_position"] > 0
+
+
+def test_format_cot_line_ru_reflects_direction():
+    accumulating = {"report_date": "2026-09-15", "net_position": 250000,
+                     "change_net_position": 20000, "direction": "accumulating_longs"}
+    reducing = {"report_date": "2026-09-15", "net_position": 100000,
+                "change_net_position": -12000, "direction": "reducing_longs"}
+    assert cot.format_cot_line_ru(None) is None
+    assert "нарастили лонги" in cot.format_cot_line_ru(accumulating)
+    assert "ждут роста" in cot.format_cot_line_ru(accumulating)
+    assert "сократили лонги" in cot.format_cot_line_ru(reducing)
+    assert "осторожность" in cot.format_cot_line_ru(reducing)

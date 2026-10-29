@@ -215,17 +215,31 @@ def test_main_ai_payload_has_no_leaked_english_labels_and_carries_position(monke
         assert russian_key in payload, f"missing Russian key: {russian_key}"
 
 
-def test_get_market_analysis_service_strips_events_and_stays_json_serializable():
+@pytest.mark.asyncio
+async def test_get_market_analysis_service_strips_events_and_stays_json_serializable(monkeypatch):
     """app/api/service.py:get_market_analysis_service already strips the
     internal "_charts_data" dict before returning (it holds raw
     DataFrames); it must do the same for each zone's "_events" (it holds
     pd.Timestamp/set values) — otherwise the JSON response either leaks
-    an internal field or fails to serialize outright."""
+    an internal field or fails to serialize outright.
+
+    build_market_analysis_async() (the calendar/sentiment/COT collection)
+    is mocked here — it has its own dedicated tests; this one only checks
+    the service's stripping/serialization contract."""
     import json
+    from unittest.mock import AsyncMock
 
     from app.api import service as api_service
 
-    result = api_service.get_market_analysis_service("XAUUSD")
+    fake_analysis = {
+        "asset": "XAUUSD", "price": 2650.5,
+        "_charts_data": {"m15_df": object()},
+        "zones": [{"low": 1.0, "high": 2.0, "_events": {1, 2, 3}}],
+    }
+    monkeypatch.setattr(api_service, "build_market_analysis_async", AsyncMock(return_value=fake_analysis))
+    monkeypatch.setattr(api_service, "run_blocking", AsyncMock(return_value=(b"", b"")))
+
+    result = await api_service.get_market_analysis_service(db=None, asset="XAUUSD")
     analysis = result["analysis"]
     assert "_charts_data" not in analysis
     for zone in analysis.get("zones", []):

@@ -166,6 +166,61 @@ def expected_report_date(now=None):
     return friday - timedelta(days=3)
 
 
+COT_STALE_AFTER_DAYS = 10
+
+
+def latest_cot_summary(db, now=None) -> dict | None:
+    """One-line-ready COT summary for the Market Analysis calendar/sentiment
+    block. Returns None when there's no report yet, or the latest report is
+    older than COT_STALE_AFTER_DAYS (stale data is worse than no data)."""
+    report = get_latest_cot(db)
+    if report is None:
+        return None
+    today = (now or datetime.now(ZoneInfo("America/New_York"))).date()
+    if (today - report.report_date).days > COT_STALE_AFTER_DAYS:
+        return None
+    change = report.change_net_position
+    if change is None:
+        direction = "unknown"
+    elif change > 0:
+        direction = "accumulating_longs"
+    elif change < 0:
+        direction = "reducing_longs"
+    else:
+        direction = "flat"
+    return {
+        "report_date": report.report_date.isoformat(),
+        "net_position": report.net_position_non_commercial,
+        "change_net_position": change,
+        "direction": direction,
+    }
+
+
+_COT_DIRECTION_RU = {
+    "accumulating_longs": "наращивают лонги → ждут роста",
+    "reducing_longs": "сокращают лонги → осторожность",
+    "flat": "позиция почти не изменилась",
+    "unknown": "динамика недоступна",
+}
+
+
+def format_cot_line_ru(summary: dict | None) -> str | None:
+    """Russian one-liner for Telegram/web, or None if there's nothing to show."""
+    if summary is None:
+        return None
+    report_date = datetime.fromisoformat(summary["report_date"]).strftime("%d.%m")
+    direction_text = _COT_DIRECTION_RU.get(summary["direction"], _COT_DIRECTION_RU["unknown"])
+    change = summary.get("change_net_position")
+    change_text = f"на {abs(change):,}".replace(",", " ") if change else ""
+    verb = "крупные спекулянты " + (
+        f"нарастили лонги {change_text}" if summary["direction"] == "accumulating_longs" else
+        f"сократили лонги {change_text}" if summary["direction"] == "reducing_longs" else
+        "сохраняют позицию без изменений" if summary["direction"] == "flat" else
+        "— изменение позиции неизвестно"
+    )
+    return f"🏦 COT: {verb} (отчёт {report_date}) → {direction_text.split('→')[-1].strip()}"
+
+
 def sync_cot_job():
     """Bootstrap once; poll missing releases every 15m, including holiday delays."""
     try:

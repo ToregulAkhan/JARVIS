@@ -397,10 +397,10 @@ def trade_history_page(trade_id: int, limit: int = Query(5, ge=1, le=100), db: D
 
 
 @router.get("/market-analysis")
-def market_analysis(asset: str = Query("XAUUSD")):
+async def market_analysis(asset: str = Query("XAUUSD"), db: Db = None):
     """Полный Market Analysis как в Telegram-боте + PNG-график (base64)."""
     try:
-        return api_service.get_market_analysis_service(asset)
+        return await api_service.get_market_analysis_service(db, asset)
     except api_service.AssetNotFoundError as exc:
         raise _not_found_ticker(exc)
 

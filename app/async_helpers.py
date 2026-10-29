@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Callable, TypeVar
 
@@ -38,7 +39,7 @@ from app.ai_analyzer import (
     _looks_russian,
     _translate_text_to_russian_if_english,
 )
-from app.news_market_context import get_news_market_context
+from app.news_market_context import get_news_market_context, format_local_time
 from app.news_sources import source_tier
 from app.gold_news_cache import _check_gold_cache, _save_gold_cache
 from app.article_fetcher import fetch_article_text
@@ -978,3 +979,239 @@ async def async_generate_asset_report(
     synthesis = await run_blocking(synthesize_asset_report, ticker, items, technical)  # <- cancel point
 
     return _finalize_report(ticker, items, technical, synthesis)
+
+
+# ---------------------------------------------------------------------------
+# Market Analysis — "📅 Важные события и настроение рынка"
+#
+# Calendar verdicts (app/calendar_impact.py) and the technical engine
+# (app/market_analysis.build_market_analysis) are pure/sync. News sentiment
+# needs a fresh RSS pull + AI classification, which is why this whole
+# section lives here (async) rather than in market_analysis.py.
+# ---------------------------------------------------------------------------
+
+_RSS_REFRESH_MIN_INTERVAL = 5 * 60  # don't hit every RSS feed more than once per 5 minutes
+_rss_last_refresh_ts = 0.0
+
+_SENTIMENT_CLASSIFY_LIMIT = 15
+_SENTIMENT_CLASSIFY_TIMEOUT_SECONDS = 20
+_SENTIMENT_SEVERITY_WEIGHT = {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1}
+_SENTIMENT_QUERY_LIMIT = 200  # candidate pool before cache/classification
+
+_FED_KEYWORDS = ("fed", "fomc", "powell", "warsh", "rate cut", "rate hike", "federal reserve")
+_GEOPOLITICS_KEYWORDS = ("war", "iran", "israel", "russia", "sanction", "tariff", "strike", "attack")
+
+
+def _sentiment_tag_for_title(title: str) -> str | None:
+    title_lower = (title or "").lower()
+    if any(keyword in title_lower for keyword in _FED_KEYWORDS):
+        return "🏛 ФРС"
+    if any(keyword in title_lower for keyword in _GEOPOLITICS_KEYWORDS):
+        return "🌍 геополитика"
+    return None
+
+
+async def _maybe_refresh_rss_for_sentiment(db: Session) -> None:
+    """Pull fresh RSS at most once every _RSS_REFRESH_MIN_INTERVAL — the
+    Market Analysis "Обновить" button can be clicked far more often than
+    that, and every feed is a real HTTP request."""
+    import time as _time
+    global _rss_last_refresh_ts
+    now = _time.monotonic()
+    if now - _rss_last_refresh_ts < _RSS_REFRESH_MIN_INTERVAL:
+        return
+    _rss_last_refresh_ts = now
+    try:
+        await async_fetch_all_feeds(db)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("Gold-news sentiment: RSS refresh failed: %s", exc)
+
+
+@database_unit
+async def build_news_sentiment_block(db: Session, now: datetime | None = None) -> dict:
+    """"Как думает толпа" over the last 24h of RSS headlines: severity-
+    weighted UP/DOWN/NEUTRAL vote for gold, top 2-3 headlines (with gold's
+    measured reaction where available), Fed/geopolitics tags, and the
+    timestamp of the latest headline seen.
+
+    Classification is cache-first (app/models.GoldNewsCache) — only
+    headlines never classified before are sent to the AI, newest first,
+    capped at _SENTIMENT_CLASSIFY_LIMIT per call. If classification runs
+    past _SENTIMENT_CLASSIFY_TIMEOUT_SECONDS, whatever was classified so
+    far (already committed to the cache) is used and `partial` is set —
+    the rest will simply be picked up from cache on the next call.
+    """
+    now = now or datetime.now(timezone.utc)
+    await _maybe_refresh_rss_for_sentiment(db)
+
+    cutoff = (now - timedelta(hours=24)).replace(tzinfo=None)
+    candidates = (
+        db.query(News)
+        .filter(News.archived_at.is_(None), News.published_at >= cutoff)
+        .order_by(News.published_at.desc())
+        .limit(_SENTIMENT_QUERY_LIMIT)
+        .all()
+    )
+
+    if not candidates:
+        return {
+            "overall_emoji": "⚪", "overall_text": "нет новостей за 24ч",
+            "counts": {"UP": 0, "DOWN": 0, "NEUTRAL": 0},
+            "top_news": [], "last_news_time": None, "partial": False,
+        }
+
+    last_news_time = format_local_time(candidates[0].published_at)
+
+    relevant: list[dict] = []
+    to_classify: list[News] = []
+    for item in candidates:
+        cached = _check_gold_cache(db, item.id)
+        if cached is None:
+            to_classify.append(item)
+            continue
+        if cached.relevant_to_gold:
+            relevant.append({
+                "news_id": item.id, "title": item.title,
+                "translated_title": cached.translated_title or item.title,
+                "severity": cached.severity or "HIGH",
+                "expected_direction": getattr(cached, "expected_direction", None),
+                "published_at": item.published_at, "source": item.source, "link": item.link,
+            })
+
+    to_classify = to_classify[:_SENTIMENT_CLASSIFY_LIMIT]
+    partial = False
+
+    async def _classify_all() -> None:
+        for item in to_classify:
+            result = await run_blocking(classify_gold_news_item, item.title or "")
+            if result.get("translated_title") is not None:
+                _save_gold_cache(
+                    db, item.id, result.get("relevant_to_gold", False),
+                    result.get("severity") or "HIGH", result.get("translated_title"),
+                    expected_direction=result.get("expected_direction"),
+                )
+            if result.get("relevant_to_gold"):
+                relevant.append({
+                    "news_id": item.id, "title": item.title,
+                    "translated_title": result.get("translated_title") or item.title,
+                    "severity": result.get("severity") or "HIGH",
+                    "expected_direction": result.get("expected_direction"),
+                    "published_at": item.published_at, "source": item.source, "link": item.link,
+                })
+
+    if to_classify:
+        try:
+            await asyncio.wait_for(_classify_all(), timeout=_SENTIMENT_CLASSIFY_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            partial = True
+
+    counts = {"UP": 0, "DOWN": 0, "NEUTRAL": 0}
+    weighted_sum = 0.0
+    for news in relevant:
+        weight = _SENTIMENT_SEVERITY_WEIGHT.get(news.get("severity"), 1)
+        direction = news.get("expected_direction")
+        if direction == "UP":
+            counts["UP"] += 1
+            weighted_sum += weight
+        elif direction == "DOWN":
+            counts["DOWN"] += 1
+            weighted_sum -= weight
+        else:
+            counts["NEUTRAL"] += 1
+
+    if weighted_sum > 0:
+        overall_emoji, overall_text = "🟢", "преобладает позитив для золота"
+    elif weighted_sum < 0:
+        overall_emoji, overall_text = "🔴", "преобладает негатив для золота"
+    else:
+        overall_emoji, overall_text = "⚪", "смешанно для золота"
+
+    ranked = sorted(
+        relevant,
+        key=lambda n: (_SENTIMENT_SEVERITY_WEIGHT.get(n.get("severity"), 1), n["published_at"]),
+        reverse=True,
+    )
+    top = ranked[:3]
+    top_with_reaction = get_news_market_context(top, hours=24, now=now)["news_items"] if top else []
+    top_news = [
+        {
+            "title": item.get("title"),
+            "translated_title": item.get("translated_title"),
+            "expected_direction": item.get("expected_direction"),
+            "tag": _sentiment_tag_for_title(item.get("title")),
+            "market_reaction": item.get("market_reaction"),
+        }
+        for item in top_with_reaction
+    ]
+
+    return {
+        "overall_emoji": overall_emoji, "overall_text": overall_text,
+        "counts": counts, "top_news": top_news,
+        "last_news_time": last_news_time, "partial": partial,
+        "classified_count": len(relevant),
+    }
+
+
+_market_analysis_full_lock = threading.Lock()
+_market_analysis_full_pending = None
+
+
+async def build_market_analysis_async(db: Session) -> dict:
+    """Full Market Analysis: the existing sync technical engine
+    (app/market_analysis.build_market_analysis) plus the new "📅 Важные
+    события и настроение рынка" enrichment (calendar verdicts, news
+    sentiment, COT) — computed concurrently once the technical engine's
+    15M/1H candles are available, since the calendar-impact block reuses
+    those candles instead of fetching its own.
+
+    Single-flight across the WHOLE async collection (not just the
+    technical engine): Telegram and the web dashboard asking at the same
+    moment share one run, including AI news classification — it is never
+    done twice for the same headline in parallel. Unlike single_flight.py
+    (thread-blocking), this is asyncio-native so it works correctly when
+    called from the server's own event loop.
+    """
+    from concurrent.futures import Future
+    from app.market_analysis import build_market_analysis, build_calendar_impact_block, false_breakout_risk_note
+    from app.cot_service import latest_cot_summary
+
+    with _market_analysis_full_lock:
+        global _market_analysis_full_pending
+        flight = _market_analysis_full_pending
+        leader = flight is None
+        if leader:
+            flight = _market_analysis_full_pending = Future()
+
+    if not leader:
+        return await asyncio.shield(asyncio.wrap_future(flight))
+
+    try:
+        analysis = await run_blocking(build_market_analysis)
+        charts = analysis.get("_charts_data") or {}
+        m15_frame, h1_frame = charts.get("m15_df"), charts.get("h1_df")
+        now = datetime.now(timezone.utc)
+
+        calendar_block, sentiment_block, cot_block = await asyncio.gather(
+            run_blocking(build_calendar_impact_block, db, m15_frame, h1_frame, now),
+            build_news_sentiment_block(db, now),
+            run_blocking(latest_cot_summary, db),
+        )
+        analysis["calendar_impact"] = calendar_block
+        analysis["news_sentiment"] = sentiment_block
+        analysis["cot_summary"] = cot_block
+
+        risk_note = false_breakout_risk_note(calendar_block, now)
+        if risk_note:
+            analysis["ai_summary"] = f"{analysis['ai_summary']} {risk_note}"
+    except BaseException as exc:
+        flight.set_exception(exc)
+        with _market_analysis_full_lock:
+            _market_analysis_full_pending = None
+        raise
+    else:
+        flight.set_result(analysis)
+        with _market_analysis_full_lock:
+            _market_analysis_full_pending = None
+        return analysis

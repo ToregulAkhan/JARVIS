@@ -11,7 +11,7 @@ from telegram.ext import ContextTypes
 
 from app.bot.auth import _is_authorized
 from app.bot.formatters import _format_market_history_result, _truncate
-from app.async_helpers import run_blocking
+from app.async_helpers import run_blocking, build_market_analysis_async
 from app.config import settings
 from app.models import db_session
 from app.ai_analyzer import (
@@ -28,7 +28,6 @@ from app.market_overview import (
     build_market_overview, format_market_overview, generate_overview_chart,
 )
 from app.market_analysis import (
-    build_market_analysis,
     format_market_analysis,
     generate_market_analysis_chart,
     _TG_SPLIT_MARKER,
@@ -90,7 +89,8 @@ async def show_market_analysis_handler(
     status_msg = await update.message.reply_text("⏳ Провожу глубокий анализ рынка...")
 
     try:
-        analysis = await run_blocking(build_market_analysis)
+        with db_session() as db:
+            analysis = await build_market_analysis_async(db)
         text = format_market_analysis(analysis)
         text, _, extra_text = text.partition(_TG_SPLIT_MARKER)
 

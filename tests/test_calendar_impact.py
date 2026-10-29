@@ -1,0 +1,135 @@
+"""Tests for app/calendar_impact.py: verdicts are code-only, never AI."""
+import pytest
+
+from app.calendar_impact import (
+    classify_event, parse_value, compute_surprise, pre_release_hint, verdict_for_event,
+)
+
+
+# --- parse_value: %, K, M, B, negative, empty ---
+
+@pytest.mark.parametrize("raw,expected", [
+    ("0.4%", (0.4, "percent")),
+    ("-0.1%", (-0.1, "percent")),
+    ("275K", (275_000.0, "count")),
+    ("-50K", (-50_000.0, "count")),
+    ("1.2M", (1_200_000.0, "count")),
+    ("3B", (3_000_000_000.0, "count")),
+    ("42", (42.0, "count")),
+    ("-3.5", (-3.5, "count")),
+])
+def test_parse_value(raw, expected):
+    assert parse_value(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [None, "", "   ", "n/a"])
+def test_parse_value_empty_is_none(raw):
+    assert parse_value(raw) is None
+
+
+def test_compute_surprise_missing_actual_or_forecast_is_none():
+    assert compute_surprise(None, "0.3%") is None
+    assert compute_surprise("0.4%", "") is None
+
+
+def test_compute_surprise_percent_in_line_threshold():
+    # 0.35 - 0.3 = 0.05pp < 0.1pp -> in_line
+    s = compute_surprise("0.35%", "0.3%")
+    assert s["in_line"] is True
+    s2 = compute_surprise("0.5%", "0.3%")
+    assert s2["in_line"] is False
+    assert s2["direction"] == "above"
+
+
+def test_compute_surprise_absolute_10_percent_threshold():
+    # 275K vs 250K forecast = +10% exactly -> NOT in_line (strict <)
+    s = compute_surprise("275K", "250K")
+    assert s["in_line"] is False
+    s2 = compute_surprise("260K", "250K")  # +4% -> in_line
+    assert s2["in_line"] is True
+
+
+# --- classify_event ---
+
+@pytest.mark.parametrize("title,expected", [
+    ("Core CPI m/m", "higher_bad"),
+    ("CPI m/m", "higher_bad"),
+    ("Core PCE Price Index m/m", "higher_bad"),
+    ("Non-Farm Payrolls", "higher_bad"),
+    ("Initial Jobless Claims", "higher_good"),
+    ("Unemployment Rate", "higher_good"),
+    ("Advance GDP q/q", "higher_bad"),
+    ("ISM Manufacturing PMI", "higher_bad"),
+    ("Federal Funds Rate", "rate_decision"),
+    ("FOMC Statement", "tone_dependent"),
+    ("FOMC Press Conference", "tone_dependent"),
+    ("Some Totally Unknown Indicator", "unknown"),
+])
+def test_classify_event(title, expected):
+    assert classify_event(title) == expected
+
+
+def test_pre_release_hint_text_per_polarity():
+    assert pre_release_hint("higher_bad") == "выше прогноза → 🔴, ниже → 🟢"
+    assert pre_release_hint("higher_good") == "выше прогноза → 🟢, ниже → 🔴"
+    assert "ставки" in pre_release_hint("rate_decision")
+    assert pre_release_hint("tone_dependent") == "⚪ зависит от тона"
+    assert pre_release_hint("unknown") is None
+
+
+# --- verdict_for_event: выше / ниже / в рамках / неизвестное ---
+
+def test_verdict_higher_bad_above_forecast_is_red():
+    v = verdict_for_event("Core PCE Price Index m/m", "0.4%", "0.3%", "0.3%")
+    assert v["emoji"] == "🔴"
+    assert v["available"] is True
+    assert "ФРС" in v["mechanism"]
+
+
+def test_verdict_higher_bad_below_forecast_is_green():
+    v = verdict_for_event("CPI m/m", "0.1%", "0.3%", "0.2%")
+    assert v["emoji"] == "🟢"
+
+
+def test_verdict_higher_good_inverts_direction():
+    # Unemployment Rate: higher is GOOD for gold (risk-off), lower is bad.
+    v_up = verdict_for_event("Unemployment Rate", "4.5%", "4.1%", "4.1%")
+    assert v_up["emoji"] == "🟢"
+    v_down = verdict_for_event("Unemployment Rate", "3.8%", "4.1%", "4.1%")
+    assert v_down["emoji"] == "🔴"
+
+
+def test_verdict_in_line_is_neutral():
+    v = verdict_for_event("CPI m/m", "0.31%", "0.3%", "0.2%")
+    assert v["emoji"] == "⚪"
+    assert v["text"] == "в рамках ожиданий"
+
+
+def test_verdict_unknown_event_is_neutral_and_says_so():
+    v = verdict_for_event("Some Totally Unknown Indicator", "5", "4", "4")
+    assert v["emoji"] == "⚪"
+    assert v["text"] == "влияние неоднозначно"
+    assert v["mechanism"] is None
+
+
+def test_verdict_actual_not_yet_available():
+    v = verdict_for_event("CPI m/m", "", "0.3%", "0.2%")
+    assert v["available"] is False
+    assert v["text"] == "факт ещё не доступен"
+    assert v["emoji"] == "⚪"
+
+
+def test_verdict_rate_decision_hike_cut_and_unchanged():
+    hike = verdict_for_event("Federal Funds Rate", "4.75%", "4.50%", "4.50%")
+    assert hike["emoji"] == "🔴"
+    cut = verdict_for_event("Federal Funds Rate", "4.25%", "4.50%", "4.50%")
+    assert cut["emoji"] == "🟢"
+    unchanged = verdict_for_event("Federal Funds Rate", "4.50%", "4.50%", "4.50%")
+    assert unchanged["emoji"] == "⚪"
+
+
+def test_verdict_tone_dependent_event():
+    v = verdict_for_event("FOMC Statement", "", "", "")
+    assert v["emoji"] == "⚪"
+    assert v["text"] == "зависит от тона"
+    assert v["available"] is True
