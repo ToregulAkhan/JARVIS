@@ -298,7 +298,12 @@ class Test429Fallback:
             assert len(result2) == 2, "Should return stale cached events on 429"
             assert result2[0]["event"] == "Non-Farm Payrolls"
 
-    def test_429_without_cache_returns_empty(self):
+    def test_429_without_cache_returns_empty(self, tmp_path, monkeypatch):
+        # No on-disk snapshot fallback either (see test_calendar_feed_snapshot.py
+        # for that path) — point it at an empty tmp dir so a real leftover
+        # snapshot file on this machine can never leak into this assertion.
+        from app.config import settings
+        monkeypatch.setattr(settings, "CALENDAR_FEED_SNAPSHOT_PATH", str(tmp_path / "no_snapshot_here.json"))
         _clear_cache()
         with patch("requests.get") as mock_get:
             mock_get.return_value = _make_response([], status_code=429)

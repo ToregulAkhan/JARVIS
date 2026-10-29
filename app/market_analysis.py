@@ -64,7 +64,8 @@ from app.market_overview import (
     _truncate,
 )
 from app.technical_analysis import calculate_rsi
-from app.calendar_engine import get_events_in_window
+from app.calendar_engine import calendar_feed_status, get_events_in_window
+from app.calendar_actuals import source_feed_label
 from app.calendar_impact import classify_event, pre_release_hint, verdict_for_event
 from app.news_market_context import measure_reaction, reaction_text
 from app.cot_service import format_cot_line_ru, latest_cot_summary
@@ -2143,6 +2144,8 @@ def build_calendar_impact_block(
             "forecast": row.get("forecast") or "",
             "previous": row.get("previous") or "",
             "actual": row.get("actual") or "",
+            "actual_source": row.get("actual_source"),
+            "actual_source_title": row.get("actual_source_title"),
             "released": released,
         }
         if released:
@@ -2167,7 +2170,15 @@ def build_calendar_impact_block(
             )
         events.append(entry)
 
-    return {"events": events, "generated_at_utc": now_utc.isoformat()}
+    feed_status = calendar_feed_status()
+    feed_as_of_local = None
+    if feed_status["stale"] and feed_status["as_of_utc"]:
+        feed_as_of_local = datetime.fromisoformat(feed_status["as_of_utc"]).astimezone(target_tz).strftime("%H:%M")
+
+    return {
+        "events": events, "generated_at_utc": now_utc.isoformat(),
+        "feed_stale": feed_status["stale"], "feed_as_of_local": feed_as_of_local,
+    }
 
 
 def _format_surprise_ru(surprise: dict | None) -> str | None:
@@ -2197,7 +2208,11 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
     if ev["released"]:
         parts = []
         if ev["actual"]:
-            parts.append(f"Факт {ev['actual']}")
+            fact = f"Факт {ev['actual']}"
+            if ev.get("actual_source") in ("news_regex", "news_ai"):
+                feed = source_feed_label(ev.get("actual_source_title"))
+                fact += f" (по {feed})" if feed else " (по новостям)"
+            parts.append(fact)
         if ev["forecast"]:
             parts.append(f"Прогноз {ev['forecast']}")
         if ev["previous"]:
@@ -2231,10 +2246,13 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
 
 
 def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = None) -> list[str]:
+    header = "📅 <b>Важные события</b>"
+    if block and block.get("feed_stale") and block.get("feed_as_of_local"):
+        header += f" (календарь от {block['feed_as_of_local']}, по Казахстану)"
     if not block or not block.get("events"):
-        return ["📅 <b>Важные события</b>", "Важных событий в ближайшие 36ч и за последние 24ч нет"]
+        return [header, "Важных событий в ближайшие 36ч и за последние 24ч нет"]
     now_utc = now_utc or datetime.now(timezone.utc)
-    lines = ["📅 <b>Важные события</b>"]
+    lines = [header]
     for ev in block["events"]:
         lines.extend(_format_calendar_event_line(ev, now_utc))
     return lines

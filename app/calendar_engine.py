@@ -2,9 +2,11 @@
 Calendar engine — fetches today's economic events from the ForexFactory calendar feed.
 """
 
+import json
 import logging
 import time
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 import requests
 
@@ -31,6 +33,68 @@ _calendar_cache_ts: float = 0.0
 # make us hammer ForexFactory every request.
 _WINDOW_FORCE_REFRESH_MIN_INTERVAL = 5 * 60
 _window_force_refresh_ts: float = 0.0
+
+# On-disk fallback for when ForexFactory is unreachable (429/network) AND
+# the in-memory cache is also empty (e.g. right after a restart) — the
+# alternative today is an empty calendar block with no explanation. This
+# is a dedicated file (see settings.CALENDAR_FEED_SNAPSHOT_PATH); it never
+# reads or writes any other file under data/.
+_calendar_snapshot_stale: bool = False
+_calendar_snapshot_as_of_utc: str | None = None
+
+
+def _snapshot_path() -> Path:
+    from app.config import settings
+    return Path(settings.CALENDAR_FEED_SNAPSHOT_PATH)
+
+
+def _save_calendar_snapshot(data: list) -> None:
+    try:
+        path = _snapshot_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"fetched_at_utc": datetime.now(timezone.utc).isoformat(), "data": data}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    except Exception:
+        logger.warning("Could not save calendar feed snapshot", exc_info=True)
+
+
+def _load_calendar_snapshot() -> tuple[list, str] | None:
+    try:
+        path = _snapshot_path()
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        data = payload.get("data")
+        as_of = payload.get("fetched_at_utc")
+        if not isinstance(data, list) or not as_of:
+            return None
+        return data, as_of
+    except Exception:
+        logger.warning("Could not load calendar feed snapshot", exc_info=True)
+        return None
+
+
+def calendar_feed_status() -> dict:
+    """Whether the calendar is currently serving a stale on-disk snapshot
+    (ForexFactory unreachable, no in-memory cache either) and since when —
+    for the "календарь от HH:MM" display marker."""
+    return {"stale": _calendar_snapshot_stale, "as_of_utc": _calendar_snapshot_as_of_utc}
+
+
+def _fallback_to_snapshot() -> list:
+    """Last resort when ForexFactory is unreachable AND there's no
+    in-memory cache (e.g. right after a restart): serve the last
+    successfully fetched feed from disk, flagged as stale via
+    calendar_feed_status(). An empty list (not stale) if there's no
+    snapshot either."""
+    global _calendar_snapshot_stale, _calendar_snapshot_as_of_utc
+    snapshot = _load_calendar_snapshot()
+    if snapshot is None:
+        return []
+    data, as_of = snapshot
+    _calendar_snapshot_stale = True
+    _calendar_snapshot_as_of_utc = as_of
+    return data
 
 IMPORTANCE_MAP = {
     "High": "High",
@@ -283,6 +347,7 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL, force: bool = False) -> list[di
         Raw parsed JSON list, or an empty list on hard failure.
     """
     global _calendar_cache_raw, _calendar_cache_date, _calendar_cache_ts
+    global _calendar_snapshot_stale, _calendar_snapshot_as_of_utc
 
     today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     now = time.monotonic()
@@ -315,24 +380,27 @@ def _fetch_calendar_raw(url: str = CALENDAR_URL, force: bool = False) -> list[di
             )
             if _calendar_cache_raw is not None:
                 return _calendar_cache_raw
-            logger.warning("Rate limited on very first fetch — no cache yet, returning empty list.")
-            return []
+            logger.warning("Rate limited on very first fetch — no cache yet, trying on-disk snapshot.")
+            return _fallback_to_snapshot()
         else:
             logger.warning("Failed to fetch calendar feed from %s", url, exc_info=True)
             if _calendar_cache_raw is not None:
                 return _calendar_cache_raw
-            return []
+            return _fallback_to_snapshot()
     except Exception:
         logger.warning("Failed to fetch calendar feed from %s", url, exc_info=True)
         if _calendar_cache_raw is not None:
             return _calendar_cache_raw
-        return []
+        return _fallback_to_snapshot()
     else:
         # Only update the module-level cache for the default this-week URL
         if url == CALENDAR_URL:
             _calendar_cache_raw = data
             _calendar_cache_date = today_utc
             _calendar_cache_ts = now
+            _calendar_snapshot_stale = False
+            _calendar_snapshot_as_of_utc = None
+            _save_calendar_snapshot(data)
         if data:
             sample = [it for it in data if it.get("country") == "GBP" and "GDP" in it.get("title", "")]
             logger.debug("Calendar raw feed sample (%d items): %r", len(data), sample[:3] if sample else data[:1])
@@ -367,6 +435,13 @@ def _enrich_events_from_archive_in_range(result: list[dict], db, day_start, day_
             continue
         if not row.get("actual") and archived_row.actual:
             row["actual"] = archived_row.actual
+            # Carries the "news_regex"/"news_ai" provenance (see
+            # app/calendar_actuals.py) along with the fact itself, so a
+            # previously-extracted actual still shows its source marker
+            # on a later run that reuses the archive instead of
+            # re-extracting from RSS.
+            row["actual_source"] = archived_row.actual_source
+            row["actual_source_title"] = archived_row.actual_source_title
         if not row.get("forecast") and archived_row.forecast:
             row["forecast"] = archived_row.forecast
         if not row.get("previous") and archived_row.previous:

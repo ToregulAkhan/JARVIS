@@ -256,6 +256,10 @@ class Settings:
 
     DATA_DIR: str = os.getenv("DATA_DIR", "data")
     SCREENSHOTS_DIR: str = os.getenv("SCREENSHOTS_DIR", "data/screenshots")
+    # Last successfully fetched ForexFactory feed, used ONLY as a fallback
+    # when a fresh fetch fails (429/network) and no in-memory cache is
+    # available either — a separate file, never touches other data/ files.
+    CALENDAR_FEED_SNAPSHOT_PATH: str = os.getenv("CALENDAR_FEED_SNAPSHOT_PATH", "data/calendar_feed_snapshot.json")
 
     # ---------------- Morning Briefing ----------------
 

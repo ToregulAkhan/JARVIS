@@ -173,6 +173,17 @@
   // "📅 Важные события" — зеркалит _format_calendar_event_line из
   // app/market_analysis.py (Telegram), но строит текст из JSON (calendar_impact),
   // а не из уже отрендеренной строки.
+  // Mirrors app.calendar_actuals.source_feed_label — actual_source_title is
+  // stored as "<Feed>: <headline>" when the fact came from RSS, not the feed.
+  var SOURCE_FEED_LABELS = ["FXStreet", "InvestingLive", "ForexLive", "ФРС"];
+  function sourceFeedLabelJs(actualSourceTitle) {
+    if (!actualSourceTitle) return null;
+    for (var i = 0; i < SOURCE_FEED_LABELS.length; i++) {
+      if (actualSourceTitle.indexOf(SOURCE_FEED_LABELS[i] + ": ") === 0) return SOURCE_FEED_LABELS[i];
+    }
+    return null;
+  }
+
   function calendarEventLineJs(ev, nowMs) {
     var emoji = ev.verdict_emoji || "⚪";
     var header = emoji + " " + ev.title + " (" + ev.country + ")";
@@ -186,7 +197,14 @@
     var lines = [header];
     if (ev.released) {
       var parts = [];
-      if (ev.actual) parts.push("Факт " + ev.actual);
+      if (ev.actual) {
+        var fact = "Факт " + ev.actual;
+        if (ev.actual_source === "news_regex" || ev.actual_source === "news_ai") {
+          var feed = sourceFeedLabelJs(ev.actual_source_title);
+          fact += feed ? (" (по " + feed + ")") : " (по новостям)";
+        }
+        parts.push(fact);
+      }
       if (ev.forecast) parts.push("Прогноз " + ev.forecast);
       if (ev.previous) parts.push("Пред. " + ev.previous);
       if (parts.length) lines.push("   " + parts.join(" · "));
@@ -612,7 +630,12 @@
     // Confluence/Premium-Discount/Momentum свёрнуты в контекстную строку
     // под вердиктом выше; OB/FVG/ликвидность показаны инлайн в зонах.
     if (a.calendar_impact || a.news_sentiment) {
-      wrap.appendChild(sectionBlock("📅", "Важные события", calendarImpactTextJs(a.calendar_impact)));
+      var calBlock = a.calendar_impact;
+      var calTitle = "Важные события";
+      if (calBlock && calBlock.feed_stale && calBlock.feed_as_of_local) {
+        calTitle += " (календарь от " + calBlock.feed_as_of_local + ", по Казахстану)";
+      }
+      wrap.appendChild(sectionBlock("📅", calTitle, calendarImpactTextJs(calBlock)));
       var sentimentText = newsSentimentTextJs(a.news_sentiment);
       if (sentimentText) wrap.appendChild(sectionBlock("🗣", "Настроение новостей", sentimentText));
       var cotText = cotLineJs(a.cot_summary);

@@ -1154,6 +1154,96 @@ async def build_news_sentiment_block(db: Session, now: datetime | None = None) -
     }
 
 
+_CALENDAR_ACTUALS_TIMEOUT_SECONDS = 10
+_CALENDAR_ACTUALS_MAX_AI_CALLS = 6
+_CALENDAR_ACTUALS_NEWS_LOOKBACK_HOURS = 30
+
+
+async def _fill_calendar_actuals_from_news(
+    db: Session, calendar_block: dict, m15_frame, h1_frame, now: datetime,
+) -> None:
+    """The free ForexFactory feed never populates "actual" (confirmed
+    2026-10-29 — even events released hours earlier still show it empty).
+    For each released event still missing it, try extracting it from
+    already-fetched RSS headlines (app/calendar_actuals.py): regex first,
+    one AI call per event only if regex finds nothing, capped at
+    _CALENDAR_ACTUALS_MAX_AI_CALLS for the whole run and an overall
+    _CALENDAR_ACTUALS_TIMEOUT_SECONDS. Mutates calendar_block["events"] in
+    place — build_calendar_impact_block() already computed a "факт ещё не
+    доступен" verdict for these with no reaction; both are recomputed here
+    once (if) a fact is found.
+    """
+    from app.calendar_actuals import ai_extract_actual, extract_actual_from_news, filter_candidate_news, persist_actual
+    from app.market_analysis import _VERDICT_EMOJI_TO_DIRECTION, _reaction_for_event, verdict_for_event
+
+    pending = [ev for ev in calendar_block.get("events", []) if ev["released"] and not ev.get("actual")]
+    if not pending:
+        return
+
+    cutoff = (now - timedelta(hours=_CALENDAR_ACTUALS_NEWS_LOOKBACK_HOURS)).replace(tzinfo=None)
+    news_rows = (
+        db.query(News)
+        .filter(News.archived_at.is_(None), News.published_at >= cutoff)
+        .order_by(News.published_at.desc())
+        .limit(300)
+        .all()
+    )
+    if not news_rows:
+        return
+    news_items = [{"title": n.title, "source": n.source} for n in news_rows]
+
+    ai_calls_used = 0
+
+    async def _work() -> None:
+        nonlocal ai_calls_used
+        for ev in pending:
+            result = await run_blocking(
+                extract_actual_from_news, ev["title"], ev["currency"], ev["forecast"], ev["previous"], news_items,
+            )
+            if result is None and ai_calls_used < _CALENDAR_ACTUALS_MAX_AI_CALLS:
+                candidates = await run_blocking(filter_candidate_news, ev["title"], ev["currency"], news_items)
+                if candidates:
+                    ai_calls_used += 1
+                    result = await run_blocking(
+                        ai_extract_actual, ev["title"], ev["currency"], ev["forecast"], ev["previous"], candidates,
+                    )
+            if result is None:
+                continue
+
+            ev["actual"] = result["actual"]
+            ev["actual_source"] = result["source"]
+            ev["actual_source_title"] = result["source_title"]
+
+            event_time_utc = datetime.fromisoformat(ev["time_utc"])
+            await run_blocking(
+                persist_actual, db, ev["currency"], ev["title"], event_time_utc, "High",
+                ev["forecast"], ev["previous"], ev["country"], result["actual"], result["source"],
+                result["source_title"],
+            )
+
+            verdict = verdict_for_event(ev["title"], result["actual"], ev["forecast"], ev["previous"])
+            ev["verdict_emoji"] = verdict["emoji"]
+            ev["verdict_text"] = verdict["text"]
+            ev["mechanism"] = verdict["mechanism"]
+            ev["surprise"] = verdict["surprise"]
+            ev["available"] = verdict["available"]
+            ev["reaction"] = None
+            if verdict["available"]:
+                direction = _VERDICT_EMOJI_TO_DIRECTION.get(verdict["emoji"], "NEUTRAL")
+                ev["reaction"] = await run_blocking(
+                    _reaction_for_event, event_time_utc, direction, m15_frame, h1_frame, now,
+                )
+
+    try:
+        await asyncio.wait_for(_work(), timeout=_CALENDAR_ACTUALS_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        logger.info(
+            "Calendar actuals extraction hit the %ss timeout — remaining events stay "
+            "unresolved this run, next run (or the periodic archive job) picks them up",
+            _CALENDAR_ACTUALS_TIMEOUT_SECONDS,
+        )
+
+
 _market_analysis_full_lock = threading.Lock()
 _market_analysis_full_pending = None
 
@@ -1193,9 +1283,16 @@ async def build_market_analysis_async(db: Session) -> dict:
         m15_frame, h1_frame = charts.get("m15_df"), charts.get("h1_df")
         now = datetime.now(timezone.utc)
 
-        calendar_block, sentiment_block, cot_block = await asyncio.gather(
+        calendar_block, sentiment_block = await asyncio.gather(
             run_blocking(build_calendar_impact_block, db, m15_frame, h1_frame, now),
             build_news_sentiment_block(db, now),
+        )
+        # Runs AFTER the gather above: needs the same freshly-fetched RSS
+        # headlines build_news_sentiment_block() just pulled, and only
+        # needs to touch events build_calendar_impact_block() left with
+        # "факт ещё не доступен" — never duplicates that fetch itself.
+        _, cot_block = await asyncio.gather(
+            _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
             run_blocking(latest_cot_summary, db),
         )
         analysis["calendar_impact"] = calendar_block
