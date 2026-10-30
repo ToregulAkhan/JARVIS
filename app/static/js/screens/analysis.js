@@ -207,16 +207,26 @@
 
   var STAR_EMOJI = { 3: "⭐⭐⭐", 2: "⭐⭐" };
 
+  function formatCountdownRu(deltaSeconds) {
+    var totalMinutes = Math.floor(deltaSeconds / 60);
+    var hours = Math.floor(totalMinutes / 60), minutes = totalMinutes % 60;
+    if (hours >= 24) {
+      var days = Math.floor(hours / 24);
+      return "через " + days + " дн " + (hours % 24) + "ч";
+    }
+    return "через " + hours + "ч " + minutes + "м";
+  }
+
   function calendarEventLineJs(ev, nowMs) {
     var emoji = ev.verdict_emoji || "⚪";
     var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
-    var header = starPrefix + emoji + " " + ev.title + " (" + ev.country + ")";
+    var status = ev.released ? "✅" : "⏳";
+    var header = starPrefix + status + " " + emoji + " " + ev.title + " (" + ev.country + ")";
     if (ev.released) {
       header += " — вышло " + ev.date_local + " " + ev.time_local;
     } else {
-      var deltaMin = Math.round((new Date(ev.time_utc).getTime() - nowMs) / 60000);
-      var hours = Math.floor(Math.max(deltaMin, 0) / 60), minutes = Math.max(deltaMin, 0) % 60;
-      header += " — " + ev.date_local + " " + ev.time_local + " · через " + hours + "ч " + minutes + "м";
+      var deltaSeconds = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
+      header += " — " + ev.date_local + " " + ev.time_local + " · " + formatCountdownRu(deltaSeconds);
     }
     var lines = [header];
     if (ev.released) {
@@ -264,16 +274,37 @@
       if (ev.previous) preParts.push("Пред. " + ev.previous);
       if (ev.pre_hint) preParts.push(ev.pre_hint);
       if (preParts.length) lines.push("   " + preParts.join(" · "));
+      var crowdLine = formatCrowdLineRu(ev.crowd_sentiment);
+      if (crowdLine) lines.push("   " + crowdLine);
     }
     return lines.join("\n");
   }
 
+  // Mirrors app.calendar_crowd_sentiment.format_crowd_line_ru.
+  function formatCrowdLineRu(result) {
+    if (!result) return null;
+    if (result.gold_direction === "MIXED") return "🗣 Толпа ждёт: ⚪ мнения разделились";
+    var arrow = result.gold_direction === "UP" ? "🟢↑" : "🔴↓";
+    var line = "🗣 Толпа ждёт: золото " + arrow + " — " + result.reason +
+      " (" + result.agree_count + " из " + result.materials_count + ")";
+    if (result.materials_count && (result.agree_count / result.materials_count) >= 0.8) {
+      line += " · всё в цене?";
+    }
+    return line;
+  }
+
   function calendarImpactTextJs(block) {
     if (!block || !block.events || !block.events.length) {
-      return "Важных событий в ближайшие 36ч и за последние 24ч нет";
+      if (block && block.feed_has_week_data === false) return "календарь этой недели ещё не загружен";
+      return "Важных событий на этой неделе нет";
     }
     var now = Date.now();
-    return block.events.map(function (ev) { return calendarEventLineJs(ev, now); }).join("\n");
+    var lines = block.events.map(function (ev) { return calendarEventLineJs(ev, now); });
+    var hasCrowdSentiment = block.events.some(function (ev) { return !!ev.crowd_sentiment; });
+    if (hasCrowdSentiment) {
+      lines.push("💬 Это мнение рынка по новостям, не прогноз Jarvis");
+    }
+    return lines.join("\n");
   }
 
   // "🗣 Настроение новостей" — зеркалит _format_news_sentiment_ru.
@@ -667,7 +698,10 @@
     // под вердиктом выше; OB/FVG/ликвидность показаны инлайн в зонах.
     if (a.calendar_impact || a.news_sentiment) {
       var calBlock = a.calendar_impact;
-      var calTitle = "Важные события";
+      var calTitle = "События недели";
+      if (calBlock && calBlock.week_start_local && calBlock.week_end_local) {
+        calTitle += " (" + calBlock.week_start_local + " – " + calBlock.week_end_local + ")";
+      }
       if (calBlock && calBlock.feed_stale && calBlock.feed_as_of_local) {
         calTitle += " (календарь от " + calBlock.feed_as_of_local + ", по Казахстану)";
       }

@@ -65,9 +65,12 @@ def source_feed_label(actual_source_title: str | None) -> str | None:
 # currency if it explicitly names that currency's country/bank — otherwise
 # "Egypt CBE Interest Rate Decision ... Actual (20%)" would get attached to
 # a USD Federal Funds Rate event just because both mention "rate decision".
+# "powell" is included too — a headline naming the sitting Fed chair
+# ("Powell set to signal a December rate cut") is unambiguously about the
+# Fed even when it never spells out "Fed"/"US" itself.
 # ---------------------------------------------------------------------------
 _CURRENCY_COUNTRY_TOKENS: dict[str, tuple[str, ...]] = {
-    "USD": ("u.s.", "us ", "united states", "america", "fed ", "fomc", "federal reserve"),
+    "USD": ("u.s.", "us ", "united states", "america", "fed ", "fomc", "federal reserve", "powell"),
     "EUR": ("eurozone", "euro area", "ecb", "europe"),
     "GBP": ("u.k.", "uk ", "britain", "british", "boe", "sterling"),
     "JPY": ("japan", "boj"),

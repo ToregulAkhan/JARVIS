@@ -474,7 +474,7 @@ def test_core_report_renders_new_calendar_sentiment_block_when_present():
                      "change_net_position": -12000, "direction": "reducing_longs"},
     )
     core = _format_core_report(ma)
-    assert "📅 <b>Важные события</b>" in core
+    assert "📅 <b>События недели</b>" in core
     assert "Core PCE Price Index m/m" in core
     assert "плохо для золота" in core
     assert "Настроение новостей" in core
@@ -488,7 +488,7 @@ def test_core_report_falls_back_to_old_news_risk_without_new_keys():
     ma = _base_ma()  # no calendar_impact / news_sentiment keys
     core = _format_core_report(ma)
     assert "⚠ <b>Новостной риск</b>" in core
-    assert "📅 <b>Важные события</b>" not in core
+    assert "📅 <b>События недели</b>" not in core
 
 
 def test_format_market_analysis_with_large_calendar_block_stays_under_telegram_limit():

@@ -64,9 +64,10 @@ from app.market_overview import (
     _truncate,
 )
 from app.technical_analysis import calculate_rsi
-from app.calendar_engine import calendar_feed_status, get_events_in_window
+from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events
 from app.calendar_actuals import source_feed_label
 from app.calendar_impact import classify_event, pre_release_hint, verdict_for_event
+from app.calendar_crowd_sentiment import format_crowd_line_ru
 from app.news_market_context import REACTION_LABELS, measure_reaction
 from app.cot_service import format_cot_line_ru, latest_cot_summary
 
@@ -2114,7 +2115,7 @@ def _reaction_for_event(
     return None
 
 
-_CALENDAR_EVENTS_MAX = 5
+_CALENDAR_EVENTS_MAX = 10
 
 
 def _select_top_events(rows: list[dict], now_utc: datetime, limit: int = _CALENDAR_EVENTS_MAX) -> list[dict]:
@@ -2216,24 +2217,23 @@ def build_calendar_impact_block(
     """Our own ⭐⭐⭐/⭐⭐ USD-only "important events" (see
     app.calendar_impact.event_star_level — NOT ForexFactory's inconsistent
     High/Medium tag; non-USD central banks are excluded entirely, their
-    dollar-mediated effect on gold is too weak to earn a row here), released
-    in the last 24h or due in the next 7 days, combo-merged (Fed rate +
-    statement + press conference; CPI + Core CPI; employment report;
-    PCE + Core PCE; PPI + Core PPI each become ONE row) and capped at
-    _CALENDAR_EVENTS_MAX, each with a code-computed verdict (released) or a
-    pre-release hint (not yet released), plus gold's measured reaction
-    where available. Simultaneous releases that AREN'T part of the same
-    combo (a rare coincidence) still share one reaction + a combined
-    verdict when they agree. Pure/sync — safe to run via run_blocking from
-    the async orchestrator in app/async_helpers.py.
+    dollar-mediated effect on gold is too weak to earn a row here) for the
+    CURRENT calendar week (Monday–Sunday, GMT+offset_hours) ONLY — never
+    last week — combo-merged (Fed rate + statement + press conference;
+    CPI + Core CPI; employment report; PCE + Core PCE; PPI + Core PPI each
+    become ONE row) and capped at _CALENDAR_EVENTS_MAX, each with a
+    code-computed verdict (released) or a pre-release hint (not yet
+    released), plus gold's measured reaction where available. Simultaneous
+    releases that AREN'T part of the same combo (a rare coincidence) still
+    share one reaction + a combined verdict when they agree. Pure/sync —
+    safe to run via run_blocking from the async orchestrator in
+    app/async_helpers.py.
     """
     now_utc = now_utc or datetime.now(timezone.utc)
     offset_hours = offset_hours if offset_hours is not None else settings.USER_TIMEZONE_OFFSET_HOURS
     target_tz = timezone(timedelta(hours=offset_hours))
 
-    rows = get_events_in_window(
-        hours_back=24, hours_forward=24 * 7, offset_hours=offset_hours, db=db, now_utc=now_utc,
-    )
+    rows, feed_has_week_data = get_current_week_events(offset_hours=offset_hours, db=db, now_utc=now_utc)
     rows = _merge_combo_rows(rows)
     rows = _select_top_events(rows, now_utc)
 
@@ -2303,9 +2303,14 @@ def build_calendar_impact_block(
     if feed_status["stale"] and feed_status["as_of_utc"]:
         feed_as_of_local = datetime.fromisoformat(feed_status["as_of_utc"]).astimezone(target_tz).strftime("%H:%M")
 
+    monday_local, sunday_local = current_week_bounds(offset_hours, now_utc)
+
     return {
         "events": events, "generated_at_utc": now_utc.isoformat(),
         "feed_stale": feed_status["stale"], "feed_as_of_local": feed_as_of_local,
+        "feed_has_week_data": feed_has_week_data,
+        "week_start_local": monday_local.strftime("%d.%m"),
+        "week_end_local": sunday_local.strftime("%d.%m"),
     }
 
 
@@ -2359,18 +2364,29 @@ def _format_calendar_reaction_line(reaction: dict | None) -> str | None:
 _STAR_EMOJI = {3: "⭐⭐⭐", 2: "⭐⭐"}
 
 
+def _format_countdown_ru(delta_seconds: float) -> str:
+    """"через 3ч 20м" for anything under a day, "через 2 дн 16ч" (no
+    minutes — not useful at that distance) beyond it."""
+    total_minutes = int(delta_seconds // 60)
+    hours, minutes = divmod(total_minutes, 60)
+    if hours >= 24:
+        days, hours = divmod(hours, 24)
+        return f"через {days} дн {hours}ч"
+    return f"через {hours}ч {minutes}м"
+
+
 def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
     emoji = ev.get("verdict_emoji") or "⚪"
     star_prefix = _STAR_EMOJI.get(ev.get("stars"))
     header = f"{star_prefix} " if star_prefix else ""
-    header += f"{emoji} {ev['title']} ({ev['country']})"
+    status = "✅" if ev["released"] else "⏳"
+    header += f"{status} {emoji} {ev['title']} ({ev['country']})"
     if ev["released"]:
         header += f" — вышло {ev['date_local']} {ev['time_local']}"
     else:
         event_time = datetime.fromisoformat(ev["time_utc"])
         delta = (event_time - now_utc).total_seconds()
-        hours, minutes = int(delta // 3600), int((delta % 3600) // 60)
-        header += f" — {ev['date_local']} {ev['time_local']} · через {hours}ч {minutes}м"
+        header += f" — {ev['date_local']} {ev['time_local']} · {_format_countdown_ru(delta)}"
 
     lines = [header]
     if ev["released"]:
@@ -2420,15 +2436,23 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
             parts.append(ev["pre_hint"])
         if parts:
             lines.append("   " + " · ".join(parts))
+        crowd_line = format_crowd_line_ru(ev.get("crowd_sentiment"))
+        if crowd_line:
+            lines.append("   " + crowd_line)
     return lines
 
 
 def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = None) -> list[str]:
-    header = "📅 <b>Важные события</b>"
+    if block and block.get("week_start_local") and block.get("week_end_local"):
+        header = f"📅 <b>События недели</b> ({block['week_start_local']} – {block['week_end_local']})"
+    else:
+        header = "📅 <b>События недели</b>"
     if block and block.get("feed_stale") and block.get("feed_as_of_local"):
         header += f" (календарь от {block['feed_as_of_local']}, по Казахстану)"
     if not block or not block.get("events"):
-        return [header, "Важных событий в ближайшие 36ч и за последние 24ч нет"]
+        if block and not block.get("feed_has_week_data", True):
+            return [header, "календарь этой недели ещё не загружен"]
+        return [header, "Важных событий на этой неделе нет"]
     now_utc = now_utc or datetime.now(timezone.utc)
     lines = [header]
     for ev in block["events"]:

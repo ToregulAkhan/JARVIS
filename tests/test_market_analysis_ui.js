@@ -124,7 +124,7 @@ test('renders the new calendar/sentiment/COT block instead of the old news-risk 
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('Важные события'));
+  assert.ok(text.includes('События недели'));
   assert.ok(text.includes('Core PCE Price Index m/m'));
   assert.ok(text.includes('Факт 0.4%'));
   assert.ok(text.includes('плохо для золота'));
@@ -187,4 +187,49 @@ test('the refresh button is disabled with a loading label while the request is i
 
   assert.equal(sb.buttonStates[0], '⏳ Собираю анализ…|true');
   assert.equal(sb.buttonStates[1], '🔄 Обновить|false');
+});
+
+test('renders "Толпа ждёт" for an upcoming event and the web-only hint', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        {
+          title: 'Federal Funds Rate', country: 'США', currency: 'USD', stars: 3,
+          time_utc: '2099-01-01T18:00:00+00:00', time_local: '23:00', date_local: '01.01',
+          forecast: '4.50%', previous: '4.25%', actual: '', released: false,
+          pre_hint: 'повышение ставки → 🔴, снижение → 🟢, без изменений → ⚪',
+          crowd_sentiment: { gold_direction: 'DOWN', reason: 'ястребиный тон ФРС', materials_count: 6, agree_count: 5 },
+        },
+      ],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Толпа ждёт: золото 🔴↓ — ястребиный тон ФРС (5 из 6)'), text);
+  assert.ok(text.includes('всё в цене?'), text);
+  assert.ok(text.includes('Это мнение рынка по новостям, не прогноз Jarvis'), text);
+});
+
+test('no "Толпа ждёт" hint when no event carries crowd_sentiment', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        {
+          title: 'GDP', country: 'США', currency: 'USD', stars: 2,
+          time_utc: '2099-01-01T18:00:00+00:00', time_local: '23:00', date_local: '01.01',
+          forecast: '3.2%', previous: '1.5%', actual: '', released: false, pre_hint: null,
+        },
+      ],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(!text.includes('Толпа ждёт'), text);
+  assert.ok(!text.includes('не прогноз Jarvis'), text);
 });

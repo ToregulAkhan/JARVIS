@@ -1,6 +1,8 @@
-"""Tests for app.calendar_engine.get_events_in_window: 24h-back/36h-forward
-window, Kazakhstan (GMT+5) local time, US DST transition, central-bank
-rate filtering, and the rate-limited early-refresh-on-pending-actual path."""
+"""Tests for app.calendar_engine.get_current_week_events: CURRENT Kazakhstan
+calendar week only (Monday 00:00 - Sunday 23:59:59.999999 GMT+5), never the
+previous week, USD-only + our own star rating, US DST transition, the
+rate-limited early-refresh-on-pending-actual path, and the
+feed_has_week_data signal."""
 from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
@@ -10,7 +12,7 @@ import pytest
 import requests
 
 import app.calendar_engine as calendar_engine_module
-from app.calendar_engine import get_events_in_window
+from app.calendar_engine import current_week_bounds, get_current_week_events
 
 
 def _reset_module_state() -> None:
@@ -35,7 +37,7 @@ def _make_response(json_data):
     return resp
 
 
-def _item(dt_utc: datetime, country="USD", title="Some High Impact Event", impact="High", **kw):
+def _item(dt_utc: datetime, country="USD", title="NFP", impact="High", **kw):
     """Build a raw ForexFactory-shaped item whose UTC time_utc is `dt_utc`,
     emitted with a -04:00 (EDT) offset like the real feed."""
     local = dt_utc.astimezone(timezone(timedelta(hours=-4)))
@@ -45,120 +47,153 @@ def _item(dt_utc: datetime, country="USD", title="Some High Impact Event", impac
     return row
 
 
-def test_window_includes_released_24h_back_and_due_36h_forward(monkeypatch):
-    # "NFP" (ours star >=2) keeps these rows past the new star-level filter —
-    # see test_calendar_impact.py for star-level coverage; this test is only
-    # about the 24h-back/36h-forward boundary.
-    now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
+# Reference week: Monday 2026-10-26 to Sunday 2026-11-01 (Kazakhstan/GMT+5).
+# "now" = Thursday 2026-10-29 noon UTC, comfortably inside that week.
+_NOW = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
+_WEEK_START_UTC = datetime(2026, 10, 25, 19, 0, tzinfo=timezone.utc)  # Mon 00:00 GMT+5
+_WEEK_END_UTC = datetime(2026, 11, 1, 18, 59, 59, 999999, tzinfo=timezone.utc)  # Sun 23:59:59.999999 GMT+5
+
+
+def test_current_week_bounds_match_kazakhstan_monday_to_sunday():
+    monday_local, sunday_local = current_week_bounds(offset_hours=5, now_utc=_NOW)
+    assert monday_local.isoformat() == "2026-10-26T00:00:00+05:00"
+    assert sunday_local.isoformat() == "2026-11-01T23:59:59.999999+05:00"
+    assert monday_local.astimezone(timezone.utc) == _WEEK_START_UTC
+    assert sunday_local.astimezone(timezone.utc) == _WEEK_END_UTC
+
+
+def test_week_includes_events_just_inside_both_boundaries(monkeypatch):
     feed = [
-        _item(now - timedelta(hours=25), title="NFP Too old"),       # excluded
-        _item(now - timedelta(hours=23), title="NFP Just released"),  # included
-        _item(now + timedelta(hours=35), title="NFP Due soon"),       # included
-        _item(now + timedelta(hours=37), title="NFP Too far"),        # excluded
+        _item(_WEEK_START_UTC + timedelta(minutes=1), title="NFP near Monday start"),
+        _item(_WEEK_END_UTC - timedelta(minutes=1), title="NFP near Sunday end"),
     ]
     monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
 
-    rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
-    titles = [r["event"] for r in rows]
-    assert titles == ["NFP Just released", "NFP Due soon"]
-
-
-def test_window_filters_importance_and_is_usd_only(monkeypatch):
-    """Non-USD events (ECB/BOJ/other central banks) are never included —
-    gold's dollar-mediated reaction to them is weak enough to be noise in
-    this window, even when ForexFactory tags them "High"."""
-    now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
-    feed = [
-        _item(now + timedelta(hours=1), country="USD", title="Medium USD thing", impact="Medium"),
-        _item(now + timedelta(hours=1), country="GBP", title="BOE Rate Decision", impact="High"),
-        _item(now + timedelta(hours=1), country="EUR", title="ECB Interest Rate Decision", impact="High"),
-        _item(now + timedelta(hours=1), country="JPY", title="BOJ Press Conference", impact="High"),
-        _item(now + timedelta(hours=1), country="CNY", title="CNY Trade Balance", impact="High"),
-        _item(now + timedelta(hours=1), country="USD", title="NFP", impact="High"),
-    ]
-    monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
-
-    rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
+    rows, feed_has_week_data = get_current_week_events(now_utc=_NOW)
     titles = {r["event"] for r in rows}
-    assert titles == {"NFP"}
+    assert titles == {"NFP near Monday start", "NFP near Sunday end"}
+    assert feed_has_week_data is True
 
 
-def test_window_uses_kazakhstan_local_time_for_display(monkeypatch):
-    now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
-    feed = [_item(now + timedelta(hours=2), title="NFP")]  # 14:00 UTC -> 19:00 GMT+5
+def test_previous_week_is_never_included_even_if_in_feed(monkeypatch):
+    """Sunday 23:59 GMT+5 of the PREVIOUS week (one minute before this
+    week's Monday starts) must never leak in, regardless of how
+    ForexFactory's own "thisweek" feed buckets days."""
+    feed = [
+        _item(_WEEK_START_UTC - timedelta(minutes=1), title="NFP last week sunday 23:59"),
+        _item(_WEEK_START_UTC - timedelta(days=3), title="NFP last week friday"),
+    ]
     monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
 
-    rows = get_events_in_window(hours_back=24, hours_forward=36, offset_hours=5, now_utc=now)
+    rows, _ = get_current_week_events(now_utc=_NOW)
+    assert rows == []
+
+
+def test_next_week_is_never_included(monkeypatch):
+    feed = [_item(_WEEK_END_UTC + timedelta(minutes=1), title="NFP next monday")]
+    monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
+
+    rows, _ = get_current_week_events(now_utc=_NOW)
+    assert rows == []
+
+
+def test_week_is_usd_only_and_uses_our_own_star_rating(monkeypatch):
+    """Weekly jobless claims is tagged "High" on ForexFactory even though
+    it's ⭐ (not shown) by our own rating; NFP is our ⭐⭐⭐ regardless of
+    the feed's own impact tag; non-USD currencies are excluded outright."""
+    mid_week = _NOW
+    feed = [
+        _item(mid_week, title="Initial Jobless Claims", impact="High"),   # excluded: our ⭐
+        _item(mid_week, title="NFP", impact="Medium"),                     # included: our ⭐⭐⭐
+        _item(mid_week, title="Advance GDP q/q", impact="Medium"),         # included: our ⭐⭐
+        _item(mid_week, title="ADP Employment Change", impact="High"),     # excluded: our ⭐
+        _item(mid_week, country="EUR", title="ECB Interest Rate Decision", impact="High"),  # excluded: not USD
+    ]
+    monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
+
+    rows, _ = get_current_week_events(now_utc=_NOW)
+    titles = {r["event"] for r in rows}
+    assert titles == {"NFP", "Advance GDP q/q"}
+    stars_by_title = {r["event"]: r["stars"] for r in rows}
+    assert stars_by_title == {"NFP": 3, "Advance GDP q/q": 2}
+
+
+def test_week_uses_kazakhstan_local_time_for_display(monkeypatch):
+    feed = [_item(_NOW + timedelta(hours=2), title="NFP")]  # 14:00 UTC -> 19:00 GMT+5
+    monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
+
+    rows, _ = get_current_week_events(offset_hours=5, now_utc=_NOW)
     assert rows[0]["time"] == "19:00"
 
 
-def test_window_unaffected_by_us_dst_fallback_on_nov_1(monkeypatch):
+def test_week_unaffected_by_us_dst_fallback_on_nov_1(monkeypatch):
     """2026-11-01 02:00 America/New_York is when EDT (-04:00) falls back to
-    EST (-05:00). Two events straddling that transition, both emitted with
-    their OWN correct fixed offset (as the real feed does), must still land
-    in the right absolute-UTC window — the offset switch must never get
-    double-applied or dropped."""
-    now = datetime(2026, 11, 1, 3, 0, tzinfo=timezone.utc)
+    EST (-05:00) — both still inside this test's reference week. Two
+    events straddling that transition, both emitted with their OWN
+    correct fixed offset (as the real feed does), must still land in the
+    right absolute-UTC window."""
     before_fallback = {
-        "date": "2026-11-01T00:30:00-04:00",  # still EDT -> 04:30 UTC
+        "date": "2026-11-01T00:30:00-04:00",  # still EDT -> 04:30 UTC, Sun 09:30 GMT+5
         "country": "USD", "title": "NFP Before fallback", "impact": "High",
         "forecast": "", "previous": "", "actual": "",
     }
     after_fallback = {
-        "date": "2026-11-01T01:30:00-05:00",  # already EST -> 06:30 UTC
+        "date": "2026-11-01T01:30:00-05:00",  # already EST -> 06:30 UTC, Sun 11:30 GMT+5
         "country": "USD", "title": "NFP After fallback", "impact": "High",
         "forecast": "", "previous": "", "actual": "",
     }
     feed = [before_fallback, after_fallback]
     monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
 
-    rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
+    rows, _ = get_current_week_events(now_utc=_NOW)
     by_title = {r["event"]: r["time_utc"] for r in rows}
     assert by_title["NFP Before fallback"] == datetime(2026, 11, 1, 4, 30, tzinfo=timezone.utc)
     assert by_title["NFP After fallback"] == datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc)
 
 
 def test_pending_actual_triggers_one_rate_limited_early_refresh(monkeypatch):
-    now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
     # Released 30 minutes ago, actual still empty -> pending.
-    feed = [_item(now - timedelta(minutes=30), title="NFP")]
+    feed = [_item(_NOW - timedelta(minutes=30), title="NFP")]
     get_mock = MagicMock(return_value=_make_response(feed))
     monkeypatch.setattr(requests, "get", get_mock)
 
-    get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
+    get_current_week_events(now_utc=_NOW)
     # Cache miss (1) + pending-actual forced refetch (2).
     assert get_mock.call_count == 2
 
     # Immediately calling again must NOT force a third fetch (rate limit).
-    get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
+    get_current_week_events(now_utc=_NOW)
     assert get_mock.call_count == 2
 
 
 def test_no_pending_actual_does_not_force_refresh(monkeypatch):
-    now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
-    feed = [_item(now - timedelta(hours=2), title="Old news, has actual", actual="1.5")]
+    feed = [_item(_NOW - timedelta(hours=2), title="NFP", actual="200K")]
     get_mock = MagicMock(return_value=_make_response(feed))
     monkeypatch.setattr(requests, "get", get_mock)
 
-    get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
+    get_current_week_events(now_utc=_NOW)
     assert get_mock.call_count == 1
 
 
-def test_window_uses_our_own_star_rating_not_forexfactory_impact(monkeypatch):
-    """Weekly jobless claims is tagged "High" on ForexFactory even though
-    it's ⭐ (not shown) by our own rating; NFP is our ⭐⭐⭐ regardless of
-    whatever impact tag the feed happens to give it."""
-    now = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
-    feed = [
-        _item(now + timedelta(hours=1), title="Initial Jobless Claims", impact="High"),   # excluded: our ⭐
-        _item(now + timedelta(hours=1), title="NFP", impact="Medium"),                     # included: our ⭐⭐⭐
-        _item(now + timedelta(hours=1), title="Advance GDP q/q", impact="Medium"),         # included: our ⭐⭐
-        _item(now + timedelta(hours=1), title="ADP Employment Change", impact="High"),     # excluded: our ⭐
-    ]
+def test_feed_has_week_data_false_when_feed_has_nothing_for_this_week(monkeypatch):
+    """Even a non-star, non-USD event counts as "the feed has this week
+    loaded" — distinguishing "nothing important this week" from "the feed
+    doesn't cover this week at all"."""
+    feed = [_item(_WEEK_START_UTC - timedelta(days=7), title="NFP (entirely different week)")]
     monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
 
-    rows = get_events_in_window(hours_back=24, hours_forward=36, now_utc=now)
-    titles = {r["event"] for r in rows}
-    assert titles == {"NFP", "Advance GDP q/q"}
-    stars_by_title = {r["event"]: r["stars"] for r in rows}
-    assert stars_by_title == {"NFP": 3, "Advance GDP q/q": 2}
+    rows, feed_has_week_data = get_current_week_events(now_utc=_NOW)
+    assert rows == []
+    assert feed_has_week_data is False
+
+
+def test_feed_has_week_data_true_even_for_non_star_events(monkeypatch):
+    # Medium impact (not Low — Low is filtered out upstream regardless of
+    # week) but ⭐-only by our own rating, so it's a non-empty raw fetch
+    # that still yields zero IMPORTANT rows.
+    feed = [_item(_NOW, title="Some Totally Unimportant Indicator", impact="Medium")]
+    monkeypatch.setattr(requests, "get", MagicMock(return_value=_make_response(feed)))
+
+    rows, feed_has_week_data = get_current_week_events(now_utc=_NOW)
+    assert rows == []
+    assert feed_has_week_data is True

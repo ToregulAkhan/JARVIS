@@ -1,5 +1,5 @@
 """build_calendar_impact_block (app/market_analysis.py): verdicts from
-get_events_in_window + gold's reaction read off already-loaded 15M/1H
+get_current_week_events + gold's reaction read off already-loaded 15M/1H
 candles only — never a new Twelve Data call."""
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def test_build_calendar_impact_block_never_calls_twelve_data(monkeypatch):
         "event": "Core PCE Price Index m/m", "importance": "High", "stars": 3,
         "forecast": "0.3%", "previous": "0.3%", "actual": "0.4%",
     }]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     td_mock = MagicMock()
     monkeypatch.setattr("app.twelvedata_data.get_twelvedata_ohlc", td_mock)
@@ -56,7 +56,7 @@ def test_build_calendar_impact_block_handles_tz_naive_twelvedata_frame(monkeypat
         "event": "Core PCE Price Index m/m", "importance": "High", "stars": 3,
         "forecast": "0.3%", "previous": "0.3%", "actual": "0.4%",
     }]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     frame = _m15_frame(released_at)
     frame.index = frame.index.tz_localize(None)  # simulate Twelve Data's naive-but-UTC index
@@ -74,7 +74,7 @@ def test_build_calendar_impact_block_not_released_has_pre_hint_and_no_reaction()
         "forecast": "0.3%", "previous": "0.2%", "actual": "",
     }]
     import unittest.mock as mock
-    with mock.patch.object(ma, "get_events_in_window", return_value=rows):
+    with mock.patch.object(ma, "get_current_week_events", return_value=(rows, True)):
         block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
 
     ev = block["events"][0]
@@ -90,7 +90,7 @@ def test_build_calendar_impact_block_pre_hint_inverted_for_non_fed_rate(monkeypa
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
     rows = [_row("BOJ Policy Rate", 3, now + timedelta(hours=5), currency="JPY", country="Япония",
                  forecast="<1.25%", previous="<1.25%", actual="")]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     ev = block["events"][0]
@@ -105,7 +105,7 @@ def test_build_calendar_impact_block_actual_not_available_yet():
         "forecast": "0.3%", "previous": "0.2%", "actual": "",
     }]
     import unittest.mock as mock
-    with mock.patch.object(ma, "get_events_in_window", return_value=rows):
+    with mock.patch.object(ma, "get_current_week_events", return_value=(rows, True)):
         block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
 
     ev = block["events"][0]
@@ -147,26 +147,36 @@ def test_select_top_events_prioritizes_three_star_then_closeness():
     assert titles == sorted(titles, key=lambda t: next(r["time_utc"] for r in rows if r["event"] == t))
 
 
-def test_build_calendar_impact_block_caps_at_five_events(monkeypatch):
+def test_build_calendar_impact_block_caps_at_ten_events(monkeypatch):
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
     # Distinct, non-combo titles (GDP has no combo definition) so the cap
-    # is exercised on 10 independent rows, not collapsed by combo-merging.
-    rows = [_row(f"GDP #{i}", 3, now + timedelta(hours=i)) for i in range(10)]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    # is exercised on 15 independent rows, not collapsed by combo-merging.
+    rows = [_row(f"GDP #{i}", 3, now + timedelta(hours=i)) for i in range(15)]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
-    assert len(block["events"]) == 5
+    assert len(block["events"]) == 10
 
 
-def test_build_calendar_impact_block_uses_24h_back_7d_forward_window(monkeypatch):
+def test_build_calendar_impact_block_uses_current_week_events(monkeypatch):
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
-    mock_window = MagicMock(return_value=[])
-    monkeypatch.setattr(ma, "get_events_in_window", mock_window)
+    mock_window = MagicMock(return_value=([], True))
+    monkeypatch.setattr(ma, "get_current_week_events", mock_window)
 
-    ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
 
-    assert mock_window.call_args.kwargs["hours_back"] == 24
-    assert mock_window.call_args.kwargs["hours_forward"] == 24 * 7
+    assert mock_window.call_args.kwargs["offset_hours"] == 5
+    assert block["week_start_local"] == "26.10"
+    assert block["week_end_local"] == "01.11"
+
+
+def test_build_calendar_impact_block_reports_feed_not_loaded_for_this_week(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=([], False)))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert block["events"] == []
+    assert block["feed_has_week_data"] is False
 
 
 def test_cpi_and_core_cpi_merge_into_one_combo_row(monkeypatch):
@@ -179,7 +189,7 @@ def test_cpi_and_core_cpi_merge_into_one_combo_row(monkeypatch):
         _row("CPI m/m", 3, released_at, forecast="0.3%", previous="0.2%", actual="0.5%"),
         _row("Core CPI m/m", 3, released_at, forecast="0.2%", previous="0.2%", actual="0.4%"),
     ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
     frame = _m15_frame(released_at)
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
@@ -203,7 +213,7 @@ def test_fed_decision_combo_merges_rate_statement_and_press_conference(monkeypat
         _row("FOMC Statement", 3, rate_time, forecast="", previous="", actual=""),
         _row("FOMC Press Conference", 3, presser_time, forecast="", previous="", actual=""),
     ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     events = block["events"]
@@ -223,7 +233,7 @@ def test_employment_report_combo_merges_on_nfp(monkeypatch):
         _row("Unemployment Rate", 3, t, forecast="4.1%", previous="4.0%", actual="4.5%"),
         _row("Average Hourly Earnings m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.2%"),
     ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     events = block["events"]
@@ -238,7 +248,7 @@ def test_combo_with_single_member_present_stays_standalone(monkeypatch):
     t = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
     now = t + timedelta(hours=5)
     rows = [_row("Core PCE Price Index m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.4%")]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     assert block["events"][0]["title"] == "Core PCE Price Index m/m"
@@ -252,7 +262,7 @@ def test_bare_tone_dependent_entry_without_a_fact_is_dropped_entirely(monkeypatc
     t = datetime(2026, 10, 29, 12, 15, tzinfo=timezone.utc)
     now = t + timedelta(hours=5)
     rows = [_row("FOMC Press Conference", 3, t, forecast="", previous="", actual="")]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     assert block["events"] == []
@@ -312,7 +322,7 @@ def test_simultaneous_events_with_mixed_verdicts_have_no_combined_emoji(monkeypa
         # Unemployment Rate higher_good: above forecast -> 🟢
         _row("Unemployment Rate", 3, released_at, forecast="4.1%", previous="4.0%", actual="4.5%"),
     ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     assert block["events"][0]["group_verdict"] == {"size": 2, "emoji": None}
@@ -331,7 +341,7 @@ def test_tone_dependent_sibling_dropped_leaves_rate_decision_standalone(monkeypa
              forecast="2.65%", previous="2.65%", actual="2.65%"),
         _row("Monetary Policy Statement", 3, released_at, currency="EUR", country="Еврозона", actual=""),
     ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     events = block["events"]
@@ -348,7 +358,7 @@ def test_non_simultaneous_non_combo_events_are_not_grouped(monkeypatch):
         _row("GDP", 3, t1, actual="3.0%"),
         _row("Retail Sales", 3, t2, actual="0.4%"),
     ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     assert len(block["events"]) == 2
@@ -412,9 +422,54 @@ def test_event_title_used_for_classification_not_combo_display_label(monkeypatch
         _row("CPI m/m", 3, released_at, forecast="0.3%", previous="0.2%", actual="0.5%"),
         _row("Core CPI m/m", 3, released_at, forecast="0.2%", previous="0.2%", actual="0.4%"),
     ]
-    monkeypatch.setattr(ma, "get_events_in_window", MagicMock(return_value=rows))
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     ev = block["events"][0]
     assert ev["title"] == "CPI m/m + Core CPI m/m"
     assert ev["event_title"] == "Core CPI m/m"
+
+
+def test_format_countdown_ru_under_a_day_shows_hours_and_minutes():
+    assert ma._format_countdown_ru(3 * 3600 + 20 * 60) == "через 3ч 20м"
+    assert ma._format_countdown_ru(0) == "через 0ч 0м"
+
+
+def test_format_countdown_ru_over_a_day_shows_days_and_hours():
+    assert ma._format_countdown_ru(2 * 86400 + 16 * 3600) == "через 2 дн 16ч"
+    assert ma._format_countdown_ru(6 * 86400 + 23 * 3600) == "через 6 дн 23ч"
+
+
+def test_released_event_line_shows_check_mark_and_upcoming_shows_hourglass(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [
+        _row("GDP", 2, now - timedelta(hours=1), actual="3.0%"),
+        _row("Retail Sales", 2, now + timedelta(days=2, hours=16)),
+    ]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    lines = ma._format_calendar_impact_ru(block, now)
+    text = "\n".join(lines)
+    assert "✅" in text
+    assert "⏳" in text
+    assert "через 2 дн 16ч" in text
+
+
+def test_week_header_shows_date_range(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=([], True)))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    lines = ma._format_calendar_impact_ru(block, now)
+    assert lines[0] == "📅 <b>События недели</b> (26.10 – 01.11)"
+    assert lines[1] == "Важных событий на этой неделе нет"
+
+
+def test_week_header_shows_not_loaded_message_when_feed_missing(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=([], False)))
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    lines = ma._format_calendar_impact_ru(block, now)
+    assert lines[1] == "календарь этой недели ещё не загружен"

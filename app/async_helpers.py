@@ -23,6 +23,7 @@ import asyncio
 import functools
 import logging
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Callable, TypeVar
 
@@ -1015,9 +1016,8 @@ async def _maybe_refresh_rss_for_sentiment(db: Session) -> None:
     """Pull fresh RSS at most once every _RSS_REFRESH_MIN_INTERVAL — the
     Market Analysis "Обновить" button can be clicked far more often than
     that, and every feed is a real HTTP request."""
-    import time as _time
     global _rss_last_refresh_ts
-    now = _time.monotonic()
+    now = time.monotonic()
     if now - _rss_last_refresh_ts < _RSS_REFRESH_MIN_INTERVAL:
         return
     _rss_last_refresh_ts = now
@@ -1249,6 +1249,85 @@ async def _fill_calendar_actuals_from_news(
         )
 
 
+_CROWD_SENTIMENT_TIMEOUT_SECONDS = 15
+_CROWD_SENTIMENT_MAX_EVENTS = 3
+_CROWD_SENTIMENT_CACHE_TTL_SECONDS = 3 * 3600
+_CROWD_SENTIMENT_NEWS_LOOKBACK_HOURS = 5 * 24
+
+# Per-event cache: key -> {"ts": monotonic, "materials_count": int, "result": dict}.
+# Reset (treated as a miss) whenever NEW materials show up for that event —
+# not just on a plain TTL expiry — since a fresh headline can flip the
+# crowd's own read before 3h are up.
+_crowd_sentiment_cache: dict[str, dict] = {}
+
+
+async def _build_crowd_sentiment_for_upcoming_events(
+    db: Session, calendar_block: dict, now: datetime,
+) -> None:
+    """"Толпа ждёт" — what already-fetched RSS preview/expectation
+    coverage thinks gold will do after each of up to
+    _CROWD_SENTIMENT_MAX_EVENTS upcoming ⭐⭐⭐ events this week. Mutates
+    matching entries in calendar_block["events"] in place
+    (ev["crowd_sentiment"] = result or left unset). One AI call per event,
+    skipped entirely under MIN_MATERIALS, cached per event for
+    _CROWD_SENTIMENT_CACHE_TTL_SECONDS (invalidated early if new materials
+    appear), under an overall _CROWD_SENTIMENT_TIMEOUT_SECONDS.
+    """
+    from app.calendar_crowd_sentiment import MIN_MATERIALS, ai_crowd_sentiment, gather_crowd_materials
+
+    upcoming = [ev for ev in calendar_block.get("events", []) if not ev["released"] and ev.get("stars") == 3]
+    upcoming.sort(key=lambda ev: ev["time_utc"])
+    selected = upcoming[:_CROWD_SENTIMENT_MAX_EVENTS]
+    if not selected:
+        return
+
+    cutoff = (now - timedelta(hours=_CROWD_SENTIMENT_NEWS_LOOKBACK_HOURS)).replace(tzinfo=None)
+    news_rows = (
+        db.query(News)
+        .filter(News.archived_at.is_(None), News.published_at >= cutoff)
+        .order_by(News.published_at.desc())
+        .limit(500)
+        .all()
+    )
+    if not news_rows:
+        return
+    news_items = [{"title": n.title} for n in news_rows]
+
+    async def _work() -> None:
+        now_mono = time.monotonic()
+        for ev in selected:
+            event_title = ev.get("event_title", ev["title"])
+            materials = await run_blocking(gather_crowd_materials, event_title, ev["currency"], news_items)
+            if len(materials) < MIN_MATERIALS:
+                continue
+
+            cache_key = f"{ev['currency']}|{event_title}"
+            cached = _crowd_sentiment_cache.get(cache_key)
+            if (
+                cached
+                and (now_mono - cached["ts"]) < _CROWD_SENTIMENT_CACHE_TTL_SECONDS
+                and cached["materials_count"] == len(materials)
+            ):
+                ev["crowd_sentiment"] = cached["result"]
+                continue
+
+            result = await run_blocking(ai_crowd_sentiment, event_title, materials)
+            if result is None:
+                continue
+            _crowd_sentiment_cache[cache_key] = {
+                "ts": now_mono, "materials_count": len(materials), "result": result,
+            }
+            ev["crowd_sentiment"] = result
+
+    try:
+        await asyncio.wait_for(_work(), timeout=_CROWD_SENTIMENT_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        logger.info(
+            "Crowd sentiment hit the %ss timeout — remaining events show cached (or no) sentiment this run",
+            _CROWD_SENTIMENT_TIMEOUT_SECONDS,
+        )
+
+
 _market_analysis_full_lock = threading.Lock()
 _market_analysis_full_pending = None
 
@@ -1296,8 +1375,9 @@ async def build_market_analysis_async(db: Session) -> dict:
         # headlines build_news_sentiment_block() just pulled, and only
         # needs to touch events build_calendar_impact_block() left with
         # "факт ещё не доступен" — never duplicates that fetch itself.
-        _, cot_block = await asyncio.gather(
+        _, _, cot_block = await asyncio.gather(
             _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
+            _build_crowd_sentiment_for_upcoming_events(db, calendar_block, now),
             run_blocking(latest_cot_summary, db),
         )
         analysis["calendar_impact"] = calendar_block

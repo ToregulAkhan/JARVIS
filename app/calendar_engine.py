@@ -558,9 +558,11 @@ def get_today_events(
 
 # ---------------------------------------------------------------------------
 # "Important events" window (used by the Market Analysis calendar-impact
-# block) — events released in the last `hours_back` + due in the next
-# `hours_forward`, filtered by actual UTC time_utc rather than local date so
-# an event just before/after local midnight is never silently dropped.
+# block) — the CURRENT calendar week only (Monday 00:00 to Sunday
+# 23:59:59.999999, in the user's local timezone), filtered by actual UTC
+# time_utc — never by how ForexFactory's own "thisweek" feed happens to
+# bucket days (it can start its week on Sunday ET), and never the
+# previous week.
 #
 # USD only: a non-USD central bank's rate/statement moves gold only
 # indirectly (through the dollar), which is weak enough that it clutters
@@ -571,11 +573,30 @@ def get_today_events(
 # ---------------------------------------------------------------------------
 
 
-def _collect_window_rows(
+def current_week_bounds(
+    offset_hours: int = 5, now_utc: datetime | None = None,
+) -> tuple[datetime, datetime]:
+    """(Monday 00:00:00, Sunday 23:59:59.999999) as aware datetimes in the
+    LOCAL (GMT+offset_hours) timezone — the single source of truth for
+    "this week", shared by get_current_week_events() and the calendar
+    block's header date range."""
+    now_utc = now_utc or datetime.now(timezone.utc)
+    target_tz = timezone(timedelta(hours=offset_hours))
+    now_local = now_utc.astimezone(target_tz)
+    monday_local = (now_local - timedelta(days=now_local.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0,
+    )
+    sunday_end_local = monday_local + timedelta(days=7) - timedelta(microseconds=1)
+    return monday_local, sunday_end_local
+
+
+def _collect_rows_in_range(
     data: list[dict], from_utc: datetime, to_utc: datetime, target_tz: timezone,
 ) -> list[dict]:
-    from app.calendar_impact import event_star_level
-
+    """Every parseable row in [from_utc, to_utc], with NO currency/star
+    filtering — used both as the base for _apply_star_usd_filter() and to
+    detect "the feed has nothing for this week at all" vs "nothing
+    IMPORTANT this week"."""
     rows: list[dict] = []
     for item in data:
         row = _row_from_item(item, target_tz)
@@ -583,15 +604,24 @@ def _collect_window_rows(
             continue
         if not (from_utc <= row["time_utc"] <= to_utc):
             continue
+        rows.append(row)
+    rows.sort(key=lambda r: r["time_utc"])
+    return rows
+
+
+def _apply_star_usd_filter(rows: list[dict]) -> list[dict]:
+    from app.calendar_impact import event_star_level
+
+    result: list[dict] = []
+    for row in rows:
         if row["currency"] != "USD":
             continue
         stars = event_star_level(row["event"])
         if stars < 2:
             continue
-        row["stars"] = stars
-        rows.append(row)
-    rows.sort(key=lambda r: r["time_utc"])
-    return rows
+        row = {**row, "stars": stars}
+        result.append(row)
+    return result
 
 
 def _has_pending_actual(rows: list[dict], now_utc: datetime) -> bool:
@@ -613,50 +643,49 @@ def _mark_window_refresh() -> None:
     _window_force_refresh_ts = time.monotonic()
 
 
-def get_events_in_window(
-    hours_back: float = 24,
-    hours_forward: float = 36,
-    offset_hours: int = 5,
-    db=None,
-    now_utc: datetime | None = None,
-) -> list[dict]:
+def get_current_week_events(
+    offset_hours: int = 5, db=None, now_utc: datetime | None = None,
+) -> tuple[list[dict], bool]:
     """Our own ⭐⭐⭐/⭐⭐ "important" USD events (see
-    app.calendar_impact.event_star_level) released in the last
-    `hours_back` hours or due within the next `hours_forward` hours,
-    sorted by time_utc ascending. Other currencies (ECB/BOJ/PBOC/...) are
-    never included — see the module comment above _collect_window_rows().
+    app.calendar_impact.event_star_level) for the CURRENT Kazakhstan
+    calendar week ONLY — never last week, regardless of what
+    ForexFactory's "thisweek" feed itself contains. Sorted by time_utc
+    ascending. Other currencies (ECB/BOJ/PBOC/...) are never included.
 
-    Uses the same 20-minute calendar cache as get_today_events() /
-    get_week_events() (_fetch_calendar_raw), EXCEPT: if some event in the
-    window already released within the last hour but still shows no
-    `actual`, one early refetch is allowed — never more often than once
-    every _WINDOW_FORCE_REFRESH_MIN_INTERVAL (5 minutes) — so a just-published
-    actual value shows up without waiting out the full 20-minute TTL.
+    Returns (rows, feed_has_week_data): `feed_has_week_data` is False only
+    when the feed returned NOTHING at all for this week's date range (not
+    even a ⭐ event) — the caller shows "календарь этой недели ещё не
+    загружен" in that case, distinct from "nothing important this week".
 
-    If `db` is given, missing actual/forecast/previous are additionally
-    backfilled from the EconomicEvent archive (naive-local event_date,
-    widened by 1h on each side of the window to tolerate feed/archive
-    timezone rounding).
+    Uses the same 20-minute calendar cache as get_today_events() (plus the
+    same rate-limited early-refresh-on-pending-actual as the old
+    get_events_in_window did). If `db` is given, missing actual/forecast/
+    previous are additionally backfilled from the EconomicEvent archive.
     """
     now_utc = now_utc or datetime.now(timezone.utc)
-    from_utc = now_utc - timedelta(hours=hours_back)
-    to_utc = now_utc + timedelta(hours=hours_forward)
     target_tz = timezone(timedelta(hours=offset_hours))
+    monday_local, sunday_end_local = current_week_bounds(offset_hours, now_utc)
+    from_utc = monday_local.astimezone(timezone.utc)
+    to_utc = sunday_end_local.astimezone(timezone.utc)
 
     data = _fetch_calendar_raw(CALENDAR_URL)
-    rows = _collect_window_rows(data, from_utc, to_utc, target_tz)
+    raw_rows = _collect_rows_in_range(data, from_utc, to_utc, target_tz)
+    rows = _apply_star_usd_filter(raw_rows)
 
     if _has_pending_actual(rows, now_utc) and _window_refresh_allowed():
         _mark_window_refresh()
         fresh_data = _fetch_calendar_raw(CALENDAR_URL, force=True)
-        rows = _collect_window_rows(fresh_data, from_utc, to_utc, target_tz)
+        raw_rows = _collect_rows_in_range(fresh_data, from_utc, to_utc, target_tz)
+        rows = _apply_star_usd_filter(raw_rows)
+
+    feed_has_week_data = bool(raw_rows)
 
     if db is not None:
         day_start = (from_utc.astimezone(target_tz).replace(tzinfo=None) - timedelta(hours=1))
         day_end = (to_utc.astimezone(target_tz).replace(tzinfo=None) + timedelta(hours=1))
         rows = _enrich_events_from_archive_in_range(rows, db, day_start, day_end)
 
-    return rows
+    return rows, feed_has_week_data
 
 
 def get_week_events(
