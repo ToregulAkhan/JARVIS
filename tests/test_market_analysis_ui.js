@@ -88,7 +88,7 @@ function baseAnalysisPayload(extra) {
   return { analysis: Object.assign({ asset: 'XAUUSD', price: 2650.5, verdict_label: '⏳ Better to Wait' }, extra) };
 }
 
-test('renders the new calendar/sentiment/COT block instead of the old news-risk line', () => {
+test('renders the new calendar/COT block instead of the old news-risk line, with no sentiment block', () => {
   const sb = makeSandbox();
   const payload = baseAnalysisPayload({
     calendar_impact: {
@@ -110,14 +110,6 @@ test('renders the new calendar/sentiment/COT block instead of the old news-risk 
         },
       ],
     },
-    news_sentiment: {
-      overall_emoji: '🔴', overall_text: 'преобладает негатив для золота',
-      counts: { UP: 3, DOWN: 6, NEUTRAL: 2 }, last_news_time: '21:45', partial: false,
-      top_news: [
-        { title: 'Fed hints at hike', translated_title: 'ФРС намекает на повышение', expected_direction: 'DOWN', tag: '🏛 ФРС',
-          market_reaction: { status: 'ok', windows: [{ hours: 1, change_pct: -0.3 }] } },
-      ],
-    },
     cot_summary: { report_date: '2026-10-27', net_position: 150000, change_net_position: -12000, direction: 'reducing_longs' },
   });
   sb.setNextResponse(payload);
@@ -131,13 +123,10 @@ test('renders the new calendar/sentiment/COT block instead of the old news-risk 
   assert.ok(text.includes('инфляция горячее'));
   assert.ok(text.includes('Реакция золота'));
   assert.ok(text.includes('через'));
-  assert.ok(text.includes('Настроение новостей'));
-  assert.ok(text.includes('6 🔴 / 3 🟢 / 2 ⚪'));
-  assert.ok(text.includes('последняя новость 21:45'));
-  assert.ok(text.includes('🏛 ФРС'));
   assert.ok(text.includes('COT'));
   assert.ok(text.includes('сократили лонги'));
   assert.ok(!text.includes('Новостной риск'));
+  assert.ok(!text.includes('Настроение новостей'));
 });
 
 test('falls back to the old "Новостной риск" line when calendar/sentiment keys are absent', () => {

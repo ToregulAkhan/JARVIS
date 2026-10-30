@@ -63,9 +63,24 @@ def test_nearest_zones_for_ai_returns_two_per_side_with_strength_and_distance():
 
 
 def test_nearest_zones_for_ai_marks_at_zone_when_within_0_3_atr():
-    zones = [_zone(4016.30, 4020.00, "Daily", "resistance", strength="средняя")]
-    out = _nearest_zones_for_ai(zones, current_price=4017.72, atr=10.0)
+    zone = _zone(4016.30, 4020.00, "Daily", "resistance", strength="средняя")
+    # near edge is the LOW (4016.30), nudge current_price just outside the
+    # zone but still within 0.3xATR of that edge, so this exercises the
+    # "у зоны" (near, not inside) branch specifically.
+    out = _nearest_zones_for_ai([zone], current_price=4016.00, atr=10.0)
     assert out["resistance_above"][0]["distance"] == "📍 цена у зоны"
+    assert out["resistance_above"][0]["price_inside"] is False
+
+
+def test_nearest_zones_for_ai_marks_price_inside_zone():
+    """When price is literally inside a zone's [low, high], that zone
+    must not be described as just "near" — it carries price_inside=True
+    and the "цена в зоне" distance text, so the AI prompt can avoid
+    calling it the "nearest resistance/support zone" (item 5)."""
+    zone = _zone(4016.30, 4020.00, "Daily", "resistance", strength="средняя")
+    out = _nearest_zones_for_ai([zone], current_price=4017.72, atr=10.0)
+    assert out["resistance_above"][0]["distance"] == "📍 цена в зоне"
+    assert out["resistance_above"][0]["price_inside"] is True
 
 
 def test_scenarios_for_ai_has_name_probability_and_trigger_only():

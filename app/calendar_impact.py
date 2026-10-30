@@ -74,7 +74,9 @@ _EVENT_RULES: list[tuple[str, Polarity]] = [
 ]
 
 _MECHANISM: dict[Polarity, tuple[str, str]] = {
-    # (hot/above-forecast mechanism, cold/below-forecast mechanism)
+    # (hot/above-forecast mechanism, cold/below-forecast mechanism) — generic
+    # fallback for higher_bad/higher_good events that don't match a more
+    # specific category below (e.g. Consumer Confidence, Durable Goods, JOLTS).
     "higher_bad": (
         "инфляция/данные горячее ожиданий → ФРС жёстче → доллар↑ → золото↓",
         "данные слабее ожиданий → ожидания смягчения ФРС растут → золото↑",
@@ -84,6 +86,48 @@ _MECHANISM: dict[Polarity, tuple[str, str]] = {
         "данные крепче ожиданий → ФРС может быть жёстче → золото↓",
     ),
 }
+
+# Category-specific mechanism wording, keyed by event title keywords — more
+# precise than the generic higher_bad/higher_good pair above: inflation
+# releases get "инфляция горячее/холоднее", growth/activity releases get
+# "экономика сильнее/слабее", and the labor-market (higher_good) releases
+# get "рынок труда слабее/крепче" instead of a generic "данные" phrasing.
+_INFLATION_KEYWORDS: tuple[str, ...] = ("cpi", "pce", "ppi", "average hourly earnings")
+_GROWTH_KEYWORDS: tuple[str, ...] = (
+    "non-farm payrolls", "non farm payrolls", "nfp", "adp employment",
+    "gdp", "retail sales", "ism manufacturing", "ism services", "pmi",
+)
+_LABOR_WEAK_KEYWORDS: tuple[str, ...] = (
+    "jobless claims", "unemployment claims", "unemployment rate",
+)
+
+_MECHANISM_INFLATION: tuple[str, str] = (
+    "инфляция горячее ожиданий → ФРС жёстче → доллар↑ → золото↓",
+    "инфляция холоднее ожиданий → ожидания смягчения ФРС растут → золото↑",
+)
+_MECHANISM_GROWTH: tuple[str, str] = (
+    "экономика сильнее ожиданий → ФРС может быть жёстче → доллар↑ → золото↓",
+    "экономика слабее ожиданий → ожидания смягчения ФРС растут → золото↑",
+)
+_MECHANISM_LABOR_WEAK_GOOD: tuple[str, str] = (
+    "рынок труда слабее ожиданий → ожидания смягчения ФРС растут → золото↑",
+    "рынок труда крепче ожиданий → ФРС может быть жёстче → доллар↑ → золото↓",
+)
+
+
+def _mechanism_pair(title: str, polarity: Polarity) -> tuple[str, str]:
+    """(hot, cold) mechanism text for a higher_bad/higher_good event,
+    picking the category-specific wording when the title matches one."""
+    title_lower = (title or "").lower()
+    if polarity == "higher_bad":
+        if any(kw in title_lower for kw in _INFLATION_KEYWORDS):
+            return _MECHANISM_INFLATION
+        if any(kw in title_lower for kw in _GROWTH_KEYWORDS):
+            return _MECHANISM_GROWTH
+    elif polarity == "higher_good":
+        if any(kw in title_lower for kw in _LABOR_WEAK_KEYWORDS):
+            return _MECHANISM_LABOR_WEAK_GOOD
+    return _MECHANISM[polarity]
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +153,28 @@ _STAR_2_KEYWORDS: tuple[str, ...] = (
     "ism manufacturing", "ism services", "pmi",
     "jolts",
 )
+
+# "Advance GDP Price Index q/q" (the GDP deflator) is a DIFFERENT metric
+# from "Advance GDP q/q" (growth) that happens to also match the "gdp"
+# keyword above — it's not in our ⭐⭐⭐/⭐⭐ list at all, so the generic
+# "gdp" match must not accidentally promote it to ⭐⭐. Deliberately scoped
+# to GDP only (via is_gdp_price_index_variant, not a bare "price index"
+# check) — PCE's full standard name IS "PCE Price Index", with no
+# separate "plain PCE growth" sibling metric to disambiguate from, so a
+# generic price-index guard would wrongly break normal PCE matching.
+_PRICE_INDEX_RE = re.compile(r"\b(price index|deflator)\b", re.IGNORECASE)
+_GDP_RE = re.compile(r"\bgdp\b", re.IGNORECASE)
+
+
+def is_gdp_price_index_variant(title: str) -> bool:
+    """Whether `title` is the GDP price index/deflator release (distinct
+    from plain "GDP q/q" growth, which happens to share the "gdp"
+    keyword). Shared with app.calendar_actuals' Core-style guard: a GDP
+    event WITH this in its title must only match headlines that also
+    have it, and vice versa — otherwise a plain "GDP grows 3.4%" headline
+    gets misapplied as the GDP Price Index's own actual."""
+    title = title or ""
+    return bool(_GDP_RE.search(title)) and bool(_PRICE_INDEX_RE.search(title))
 
 
 # ---------------------------------------------------------------------------
@@ -176,6 +242,8 @@ def event_star_level(title: str) -> int:
     title_lower = (title or "").lower()
     if any(keyword in title_lower for keyword in _STAR_3_KEYWORDS):
         return 3
+    if is_gdp_price_index_variant(title):
+        return 1  # the GDP deflator is NOT in our ⭐⭐⭐/⭐⭐ list — only plain GDP growth is
     if any(keyword in title_lower for keyword in _STAR_2_KEYWORDS):
         return 2
     return 1
@@ -342,7 +410,7 @@ def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | No
         return {"emoji": "⚪", "text": "нет прогноза для сравнения", "mechanism": None,
                 "surprise": None, "available": True, "polarity": polarity}
 
-    hot_mechanism, cold_mechanism = _MECHANISM[polarity]
+    hot_mechanism, cold_mechanism = _mechanism_pair(title, polarity)
     if surprise["in_line"]:
         return {"emoji": "⚪", "text": "в рамках ожиданий", "mechanism": None,
                 "surprise": surprise, "available": True, "polarity": polarity}

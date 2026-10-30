@@ -98,6 +98,30 @@ def test_core_event_matches_core_headline():
 
 
 # ---------------------------------------------------------------------------
+# GDP vs GDP Price Index guard — live bug: "US GDP Advance for the 3rd
+# quarter 3.4% vs 3.2% estimate" (plain growth) got misapplied as the
+# Advance GDP Price Index q/q event's own actual, because both match the
+# generic "gdp" search term.
+# ---------------------------------------------------------------------------
+
+def test_gdp_growth_event_rejects_gdp_price_index_headline():
+    headlines = _news("US GDP Price Index for the 3rd quarter rises 3.4% vs 3.2% estimate")
+    assert ca.extract_actual_from_news("Advance GDP q/q", "USD", "3.2%", "1.5%", headlines) is None
+
+
+def test_gdp_price_index_event_rejects_plain_gdp_growth_headline():
+    headlines = _news("US GDP Advance for the 3rd quarter 3.4% vs 3.2% estimate")
+    assert ca.extract_actual_from_news("Advance GDP Price Index q/q", "USD", "3.2%", "6.2%", headlines) is None
+
+
+def test_gdp_price_index_event_matches_its_own_headline():
+    headlines = _news("US GDP Price Index for the 3rd quarter rises 3.4% vs 3.2% estimate")
+    result = ca.extract_actual_from_news("Advance GDP Price Index q/q", "USD", "3.2%", "6.2%", headlines)
+    assert result is not None
+    assert result["actual"] == "3.4%"
+
+
+# ---------------------------------------------------------------------------
 # Period guard: m/m vs q/q vs y/y
 # ---------------------------------------------------------------------------
 

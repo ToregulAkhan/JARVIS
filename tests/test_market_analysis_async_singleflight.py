@@ -1,6 +1,6 @@
 """build_market_analysis_async() must coalesce concurrent callers (Telegram
 + web asking at the same moment) into ONE run of the technical engine AND
-ONE run of news classification — never two independent collections racing."""
+ONE run of each enrichment step — never two independent collections racing."""
 from __future__ import annotations
 
 import asyncio
@@ -32,12 +32,15 @@ def test_concurrent_calls_run_the_technical_engine_and_classification_once(db_se
         calendar_calls.append(1)
         return {"events": []}
 
-    sentiment_calls = []
+    crowd_calls = []
 
-    async def fake_sentiment_block(db, now=None):
-        sentiment_calls.append(1)
-        return {"overall_emoji": "⚪", "overall_text": "x", "counts": {"UP": 0, "DOWN": 0, "NEUTRAL": 0},
-                "top_news": [], "last_news_time": None, "partial": False}
+    async def fake_crowd_sentiment(db, calendar_block, now):
+        crowd_calls.append(1)
+
+    actuals_calls = []
+
+    async def fake_fill_actuals(db, calendar_block, m15, h1, now):
+        actuals_calls.append(1)
 
     cot_calls = []
 
@@ -45,10 +48,15 @@ def test_concurrent_calls_run_the_technical_engine_and_classification_once(db_se
         cot_calls.append(1)
         return None
 
+    async def fake_refresh_rss(db):
+        return None
+
     import app.market_analysis as ma_module
     monkeypatch.setattr(ma_module, "build_market_analysis", fake_build_market_analysis)
     monkeypatch.setattr(ma_module, "build_calendar_impact_block", fake_calendar_block)
-    monkeypatch.setattr(async_helpers, "build_news_sentiment_block", fake_sentiment_block)
+    monkeypatch.setattr(async_helpers, "_build_crowd_sentiment_for_upcoming_events", fake_crowd_sentiment)
+    monkeypatch.setattr(async_helpers, "_fill_calendar_actuals_from_news", fake_fill_actuals)
+    monkeypatch.setattr(async_helpers, "_maybe_refresh_rss", fake_refresh_rss)
     import app.cot_service as cot_module
     monkeypatch.setattr(cot_module, "latest_cot_summary", fake_cot_summary)
 
@@ -62,6 +70,7 @@ def test_concurrent_calls_run_the_technical_engine_and_classification_once(db_se
 
     assert len(build_calls) == 1
     assert len(calendar_calls) == 1
-    assert len(sentiment_calls) == 1
+    assert len(crowd_calls) == 1
+    assert len(actuals_calls) == 1
     assert len(cot_calls) == 1
     assert result_a is result_b

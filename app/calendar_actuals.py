@@ -17,7 +17,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from app.calendar_impact import classify_event, parse_value
+from app.calendar_impact import classify_event, is_gdp_price_index_variant, parse_value
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +264,11 @@ def filter_candidate_news(event_title: str, currency: str, news_items: list[dict
         return []
     period = _event_period_token(event_title)
     wants_core = bool(_CORE_RE.search(event_title or ""))
+    # "Advance GDP Price Index q/q" (the deflator) vs "Advance GDP q/q"
+    # (growth) — same keyword match ("gdp"), different metric. Without
+    # this, a plain "US GDP grows 3.4%" headline (about growth) would get
+    # misapplied as the GDP Price Index event's own actual, and vice versa.
+    wants_gdp_price_index = is_gdp_price_index_variant(event_title)
 
     candidates = []
     for item in news_items:
@@ -274,6 +279,8 @@ def filter_candidate_news(event_title: str, currency: str, news_items: list[dict
         if not any(term in lower for term in search_terms):
             continue
         if bool(_CORE_RE.search(lower)) != wants_core:
+            continue
+        if is_gdp_price_index_variant(title) != wants_gdp_price_index:
             continue
         if not _headline_matches_period(lower, period):
             continue

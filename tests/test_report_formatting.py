@@ -322,6 +322,21 @@ def test_zone_line_renders_at_zone_text_instead_of_distance():
     assert "+$" not in line
 
 
+def test_distance_segment_shows_in_zone_text_when_price_truly_inside():
+    """When price is literally inside [low, high], the label must be
+    "цена в зоне", not "цена у зоны" — even if the raw delta happens to
+    be large (far from the near edge but still within the zone)."""
+    seg = _format_distance_segment(50.0, 10000.0, atr=1.0, inside=True)
+    assert seg == "📍 цена в зоне"
+
+
+def test_zone_line_renders_in_zone_text_when_price_truly_inside():
+    zone = _zone(4010.00, 4020.00, "Daily", "resistance", touches=2)
+    line = _format_zone_line(zone, 4015.00, is_reversal=False, atr=2.0)
+    assert "📍 цена в зоне" in line
+    assert "у зоны" not in line
+
+
 # ---------------------------------------------------------------------------
 # Remaining Russian label translations (follow-up item 4) — display only.
 # ---------------------------------------------------------------------------
@@ -447,13 +462,15 @@ def test_zone_line_uses_russian_tf_label():
 
 
 # ---------------------------------------------------------------------------
-# "📅 Важные события и настроение рынка" — replaces "⚠ Новостной риск" in
-# the Telegram core report ONLY when the async orchestrator (app/async_helpers.py)
-# has added the new keys; callers that still pass a bare build_market_analysis()
+# "📅 События недели" — replaces "⚠ Новостной риск" in the Telegram core
+# report ONLY when the async orchestrator (app/async_helpers.py) has added
+# the new keys; callers that still pass a bare build_market_analysis()
 # dict keep getting the old news_risk line (no public key removed).
+# The standalone "🗣 Настроение новостей" block (news_sentiment) has been
+# removed entirely — it duplicated the dedicated "Новости" report.
 # ---------------------------------------------------------------------------
 
-def test_core_report_renders_new_calendar_sentiment_block_when_present():
+def test_core_report_renders_new_calendar_block_when_present():
     ma = _base_ma(
         calendar_impact={"events": [{
             "title": "Core PCE Price Index m/m", "country": "США", "currency": "USD",
@@ -464,12 +481,6 @@ def test_core_report_renders_new_calendar_sentiment_block_when_present():
             "surprise": {"diff": 0.1, "unit": "percent", "forecast": 0.3},
             "reaction": {"status": "ok", "windows": [{"hours": 1, "change_pct": -0.4}]},
         }]},
-        news_sentiment={
-            "overall_emoji": "🔴", "overall_text": "преобладает негатив для золота",
-            "counts": {"UP": 3, "DOWN": 6, "NEUTRAL": 2}, "last_news_time": "21:45", "partial": False,
-            "top_news": [{"title": "x", "translated_title": "ФРС намекает на повышение",
-                           "expected_direction": "DOWN", "tag": "🏛 ФРС", "market_reaction": None}],
-        },
         cot_summary={"report_date": "2026-10-27", "net_position": 100000,
                      "change_net_position": -12000, "direction": "reducing_longs"},
     )
@@ -477,24 +488,22 @@ def test_core_report_renders_new_calendar_sentiment_block_when_present():
     assert "📅 <b>События недели</b>" in core
     assert "Core PCE Price Index m/m" in core
     assert "плохо для золота" in core
-    assert "Настроение новостей" in core
-    assert "6 🔴 / 3 🟢 / 2 ⚪" in core
-    assert "🏛 ФРС" in core
     assert "сократили лонги" in core
     assert "⚠ <b>Новостной риск</b>" not in core
+    assert "Настроение новостей" not in core
 
 
 def test_core_report_falls_back_to_old_news_risk_without_new_keys():
-    ma = _base_ma()  # no calendar_impact / news_sentiment keys
+    ma = _base_ma()  # no calendar_impact key
     core = _format_core_report(ma)
     assert "⚠ <b>Новостной риск</b>" in core
     assert "📅 <b>События недели</b>" not in core
 
 
 def test_format_market_analysis_with_large_calendar_block_stays_under_telegram_limit():
-    """Many events + a long sentiment block must never push the core
-    message (the part WITHOUT the Zones&Scenarios split) over the
-    Telegram 4000-char limit — _truncate() must still apply."""
+    """Many events must never push the core message (the part WITHOUT the
+    Zones&Scenarios split) over the Telegram 4000-char limit — _truncate()
+    must still apply."""
     events = [{
         "title": f"Event number {i} with a fairly long descriptive title",
         "country": "США", "currency": "USD",
@@ -505,13 +514,7 @@ def test_format_market_analysis_with_large_calendar_block_stays_under_telegram_l
         "surprise": {"diff": 0.1, "unit": "percent", "forecast": 0.3},
         "reaction": {"status": "ok", "windows": [{"hours": 1, "change_pct": -0.4}, {"hours": 4, "change_pct": -0.6}]},
     } for i in range(40)]
-    ma = _base_ma(
-        calendar_impact={"events": events},
-        news_sentiment={"overall_emoji": "🔴", "overall_text": "преобладает негатив для золота",
-                         "counts": {"UP": 3, "DOWN": 6, "NEUTRAL": 2}, "last_news_time": "21:45",
-                         "partial": False, "top_news": []},
-        cot_summary=None,
-    )
+    ma = _base_ma(calendar_impact={"events": events}, cot_summary=None)
     text = format_market_analysis(ma)
     core_part = text.split("\x00--SPLIT--\x00")[0]
     assert len(core_part) <= 4000

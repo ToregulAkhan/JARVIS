@@ -3,7 +3,19 @@ import pytest
 
 from app.calendar_impact import (
     classify_event, parse_value, compute_surprise, pre_release_hint, verdict_for_event, event_star_level,
+    is_gdp_price_index_variant,
 )
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("Advance GDP Price Index q/q", True),
+    ("GDP Deflator q/q", True),
+    ("Advance GDP q/q", False),
+    ("GDP q/q", False),
+    ("Core PCE Price Index m/m", False),  # has "price index" but no "gdp" -> not the GDP ambiguity
+])
+def test_is_gdp_price_index_variant(title, expected):
+    assert is_gdp_price_index_variant(title) is expected
 
 
 # --- event_star_level: our own tiering, independent of ForexFactory's High/Medium ---
@@ -21,6 +33,8 @@ from app.calendar_impact import (
     ("PCE Price Index m/m", 3),
     ("PPI m/m", 2),
     ("Advance GDP q/q", 2),
+    ("Advance GDP Price Index q/q", 1),  # the deflator, not growth — not in our ⭐⭐⭐/⭐⭐ list
+    ("GDP Deflator q/q", 1),
     ("Retail Sales m/m", 2),
     ("ISM Manufacturing PMI", 2),
     ("ISM Services PMI", 2),
@@ -219,6 +233,57 @@ def test_fomc_press_conference_still_matches_its_own_specific_rule_first():
     """The generic "press conference" tone_dependent rule must not shadow
     the more specific FOMC rule it sits after in the keyword table."""
     assert classify_event("FOMC Press Conference") == "tone_dependent"
+
+
+# --- mechanism text differs by event category (item 6) ---
+
+@pytest.mark.parametrize("title", ["CPI m/m", "Core CPI m/m", "Core PCE Price Index m/m", "PPI m/m", "Average Hourly Earnings m/m"])
+def test_mechanism_inflation_category_hot(title):
+    v = verdict_for_event(title, "0.5%", "0.3%", "0.3%")
+    assert "инфляция горячее" in v["mechanism"]
+
+
+@pytest.mark.parametrize("title", ["CPI m/m", "PPI m/m"])
+def test_mechanism_inflation_category_cold(title):
+    v = verdict_for_event(title, "0.1%", "0.3%", "0.3%")
+    assert "инфляция холоднее" in v["mechanism"]
+
+
+@pytest.mark.parametrize("title", ["Non-Farm Payrolls", "Advance GDP q/q", "ISM Manufacturing PMI", "Retail Sales m/m"])
+def test_mechanism_growth_category_hot(title):
+    v = verdict_for_event(title, "5%", "3%", "3%")
+    assert "экономика сильнее" in v["mechanism"]
+
+
+@pytest.mark.parametrize("title", ["Non-Farm Payrolls", "Advance GDP q/q", "ISM Manufacturing PMI", "Retail Sales m/m"])
+def test_mechanism_growth_category_cold(title):
+    v = verdict_for_event(title, "1%", "3%", "3%")
+    assert "экономика слабее" in v["mechanism"]
+
+
+@pytest.mark.parametrize("title", ["Initial Jobless Claims", "Unemployment Rate"])
+def test_mechanism_labor_category_weak_is_good_for_gold(title):
+    """higher_good polarity: actual ABOVE forecast means the labor market
+    is weaker than expected (good for gold)."""
+    v = verdict_for_event(title, "5%", "3%", "3%")
+    assert "рынок труда слабее" in v["mechanism"]
+    assert v["emoji"] == "🟢"
+
+
+@pytest.mark.parametrize("title", ["Initial Jobless Claims", "Unemployment Rate"])
+def test_mechanism_labor_category_strong_is_bad_for_gold(title):
+    v = verdict_for_event(title, "1%", "3%", "3%")
+    assert "рынок труда крепче" in v["mechanism"]
+    assert v["emoji"] == "🔴"
+
+
+def test_mechanism_falls_back_to_generic_for_unlisted_higher_bad_event():
+    """Consumer Confidence is higher_bad but not inflation or growth —
+    must keep the generic fallback wording, not crash or mislabel."""
+    v = verdict_for_event("Consumer Confidence", "110", "100", "100")
+    assert "инфляция горячее" not in v["mechanism"]
+    assert "экономика сильнее" not in v["mechanism"]
+    assert "ФРС жёстче" in v["mechanism"]
 
 
 def test_verdict_tone_dependent_event():

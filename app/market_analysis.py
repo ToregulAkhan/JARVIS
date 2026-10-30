@@ -590,9 +590,11 @@ def _build_verdict(
 
     if agree_count >= 3 and confluence_matches_bias and not divergence_contradicts:
         if momentum_contradicts or zone_contradicts:
+            pd_ru = _PREMIUM_DISCOUNT_RU.get(premium_discount, premium_discount)
+            momentum_ru = _MOMENTUM_RU.get(momentum_label, momentum_label)
             reason = (
-                f"{agree_count}/{total_tf} таймфреймов согласны с {bias_ru}, но цена в "
-                f"{premium_discount} при моментуме «{momentum_label}» — дождитесь отката/"
+                f"{agree_count}/{total_tf} таймфреймов согласны с {bias_ru}, но цена в зоне "
+                f"«{pd_ru}» при моментуме «{momentum_ru}» — дождитесь отката/"
                 f"подтверждения, прежде чем считать это благоприятным"
             )
             return "⚠️ Favorable Bias, Wait for Confirmation", reason
@@ -1235,31 +1237,34 @@ def _next_chain_candidate(
 
 def _chain_targets(
     zones: list[dict], start_zone: dict, side: str, current_price: float, atr: float | None, count: int = 2,
-) -> list[float | None]:
+) -> list[tuple[float | None, bool]]:
     """
-    Up to `count` successive target prices strictly beyond `start_zone`'s
-    edge (the one facing `side`), each one further than the last, never
-    the trigger edge itself (item 1). Each target must come from a
-    DIFFERENT zone than the previous one when a separate zone qualifies
-    within range — the far edge of the zone the previous target came from
-    is only a fallback once no other zone is available. No target may sit
-    further than 3xATR(D1) from the trigger edge — a "target" a market
-    veteran would call unrealistic is worse than no target at all. If
-    nothing qualifies within that range, the target is None (the caller
-    renders "следующая цель не определена").
+    Up to `count` successive (target_price, by_atr) pairs strictly beyond
+    `start_zone`'s edge (the one facing `side`), each one further than the
+    last, never the trigger edge itself (item 1). Each target must come
+    from a DIFFERENT zone than the previous one when a separate zone
+    qualifies within range — the far edge of the zone the previous target
+    came from is only a fallback once no other zone is available. No
+    target may sit further than 3xATR(D1) from the trigger edge.
+
+    If NO zone qualifies at all for a given target (neither another zone
+    nor the ref zone's far edge), fall back to the trigger edge offset by
+    N×ATR(D1) (N = 1 for the first target, 2 for the second) — flagged
+    `by_atr=True` so the caller can label it "(по ATR)". Genuinely
+    "не определена" (value None) only when ATR itself is unavailable.
     "above": near edge = zone's LOW, far edge = zone's HIGH (price rising
     INTO the zone from below). "below": mirrored.
     """
     max_dist = 3 * atr if atr else current_price * 0.03
     trigger_edge = start_zone["high"] if side == "above" else start_zone["low"]
-    targets: list[float | None] = []
+    targets: list[tuple[float | None, bool]] = []
     last_price = trigger_edge
     ref_key = _zone_key(start_zone)
 
-    for _ in range(count):
+    for i in range(count):
         found = _next_chain_candidate(zones, last_price, trigger_edge, side, max_dist, ref_key)
         if found is None:
-            # Fallback: the far edge of the zone the previous target came
+            # Fallback #1: the far edge of the zone the previous target came
             # from, since no OTHER zone qualifies within range.
             ref_zone = next((z for z in zones if _zone_key(z) == ref_key), None)
             far_edge = None
@@ -1269,14 +1274,21 @@ def _chain_targets(
                 if not (beyond_ok and abs(far_edge - trigger_edge) <= max_dist):
                     far_edge = None
             if far_edge is None:
-                targets.append(None)
+                # Fallback #2: N×ATR(D1) from the trigger edge itself.
+                if atr:
+                    sign = 1 if side == "above" else -1
+                    atr_target = round(trigger_edge + sign * (i + 1) * atr, 2)
+                    targets.append((atr_target, True))
+                    last_price = atr_target
+                    continue
+                targets.append((None, False))
                 continue
-            targets.append(round(far_edge, 2))
+            targets.append((round(far_edge, 2), False))
             last_price = far_edge
             continue
 
         candidate, candidate_key = found
-        targets.append(round(candidate, 2))
+        targets.append((round(candidate, 2), False))
         last_price = candidate
         ref_key = candidate_key
 
@@ -1369,26 +1381,34 @@ def _build_scenarios(
     zone_below = _nearest_zone(zones, current_price, "below")
 
     if zone_above:
-        target1, target2 = _chain_targets(zones, zone_above, "above", current_price, atr, count=2)
+        (target1, target1_atr), (target2, target2_atr) = _chain_targets(
+            zones, zone_above, "above", current_price, atr, count=2,
+        )
         invalidation = zone_below["low"] if zone_below else round(current_price * 0.98, 2)
         scenarios.append({
             "name": "Бычий сценарий",
             "trigger": f"закрытие 4H/D1 выше {zone_above['high']:.2f}",
             "target1": target1,
             "target2": target2,
+            "target1_by_atr": target1_atr,
+            "target2_by_atr": target2_atr,
             "invalidation": round(invalidation, 2),
             "bias": "bullish",
             "zone_strength": zone_above["strength"],
         })
 
     if zone_below:
-        target1, target2 = _chain_targets(zones, zone_below, "below", current_price, atr, count=2)
+        (target1, target1_atr), (target2, target2_atr) = _chain_targets(
+            zones, zone_below, "below", current_price, atr, count=2,
+        )
         invalidation = zone_above["high"] if zone_above else round(current_price * 1.02, 2)
         scenarios.append({
             "name": "Медвежий сценарий",
             "trigger": f"закрытие 4H/D1 ниже {zone_below['low']:.2f}",
             "target1": target1,
             "target2": target2,
+            "target1_by_atr": target1_atr,
+            "target2_by_atr": target2_atr,
             "invalidation": round(invalidation, 2),
             "bias": "bearish",
             "zone_strength": zone_below["strength"],
@@ -1445,7 +1465,9 @@ def _build_scenarios(
                 # reversal rejects a zone ABOVE price but then targets
                 # move DOWN, not further up.
                 chain_side = "below" if direction == "bearish" else "above"
-                target1, target2 = _chain_targets(zones, rz, chain_side, current_price, atr, count=2)
+                (target1, target1_atr), (target2, target2_atr) = _chain_targets(
+                    zones, rz, chain_side, current_price, atr, count=2,
+                )
                 if direction == "bearish":
                     invalidation = round(rz["high"], 2)
                     trigger = f"отказ от зоны {rz['low']:.2f}-{rz['high']:.2f} ({rz['timeframe']}) после теста и закрытие ниже неё"
@@ -1468,6 +1490,8 @@ def _build_scenarios(
                         "trigger": trigger,
                         "target1": target1,
                         "target2": target2,
+                        "target1_by_atr": target1_atr,
+                        "target2_by_atr": target2_atr,
                         "invalidation": invalidation,
                         "bias": "reversal",
                         "zone_strength": rz["strength"],
@@ -1511,10 +1535,12 @@ def _nearest_zones_for_ai(
     noise. Without this the model never sees the zones at all and stays
     silent about them."""
     def _fmt(z: dict) -> dict:
+        inside = z["low"] <= current_price <= z["high"]
         return {
             "range": f"{z['low']:.2f}-{z['high']:.2f}",
             "strength": z["strength"],
-            "distance": _format_distance_segment(_zone_distance(z, current_price), current_price, atr),
+            "distance": _format_distance_segment(_zone_distance(z, current_price), current_price, atr, inside=inside),
+            "price_inside": inside,
         }
 
     ordered = sorted(zones, key=lambda z: abs(_zone_distance(z, current_price)))
@@ -1560,6 +1586,11 @@ STRICT RULES:
   zone from "зоны" (resistance_above[0] / support_below[0]), and what a
   break of EACH one would mean structurally (using the matching
   scenario's trigger from "сценарии" if one exists for that direction).
+  EXCEPTION: if a zone's "price_inside" is true, do NOT call it the
+  "nearest resistance/support zone" — price is literally trading inside
+  it right now, so say "цена внутри зоны" (price inside the zone)
+  instead, and describe what breaking OUT of it in either direction
+  would mean.
 - Every scenario's "trigger" already states the exact direction (выше/
   ниже) and price. If you restate a trigger, copy that direction
   EXACTLY — never flip it (a bullish trigger is a close ABOVE its price,
@@ -2460,32 +2491,6 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
     return lines
 
 
-_SEVERITY_EMOJI_TAG = {"UP": "🟢", "DOWN": "🔴", "NEUTRAL": "⚪", None: "⚪"}
-
-
-def _format_news_sentiment_ru(block: dict | None) -> list[str]:
-    if not block:
-        return []
-    counts = block.get("counts", {})
-    header = (
-        f"🗣 Настроение новостей (24ч): {block.get('overall_emoji', '⚪')} {block.get('overall_text', '')} "
-        f"({counts.get('DOWN', 0)} 🔴 / {counts.get('UP', 0)} 🟢 / {counts.get('NEUTRAL', 0)} ⚪)"
-    )
-    if block.get("last_news_time"):
-        header += f" · последняя новость {block['last_news_time']}"
-    if block.get("partial"):
-        header += " · часть свежих новостей ещё обрабатывается"
-    lines = [header]
-    for item in block.get("top_news", []):
-        emoji = _SEVERITY_EMOJI_TAG.get(item.get("expected_direction"), "⚪")
-        tag = (item.get("tag") + " ") if item.get("tag") else ""
-        line = f"   {tag}{emoji} «{item.get('translated_title') or item.get('title')}»"
-        reaction = item.get("market_reaction")
-        if reaction and reaction.get("status") == "ok":
-            changes = " / ".join(f"{w['change_pct']:+.2f}% за {w['hours']}ч" for w in reaction["windows"][-1:])
-            line += f" · {changes}"
-        lines.append(line)
-    return lines
 
 
 def false_breakout_risk_note(calendar_block: dict | None, now_utc: datetime | None = None) -> str | None:
@@ -2846,17 +2851,14 @@ def _format_core_report(ma: dict) -> str:
         f"Согласованность ТФ: {_alignment_text_ru(ma['alignment_text'])}",
         "────────────────────────",
     ]
-    if "calendar_impact" in ma or "news_sentiment" in ma:
+    if "calendar_impact" in ma:
         lines.extend(_format_calendar_impact_ru(ma.get("calendar_impact")))
-        sentiment_lines = _format_news_sentiment_ru(ma.get("news_sentiment"))
-        if sentiment_lines:
-            lines.extend(sentiment_lines)
         cot_line = format_cot_line_ru(ma.get("cot_summary"))
         if cot_line:
             lines.append(cot_line)
     else:
         # Fallback for callers that still pass a bare build_market_analysis()
-        # dict without the async calendar/sentiment/COT enrichment.
+        # dict without the async calendar/COT enrichment.
         lines.append("⚠ <b>Новостной риск</b>")
         for nl in (ma["news_risk"] or "").split("\n"):
             lines.append(_news_risk_ru(nl))
@@ -2890,12 +2892,15 @@ def _zone_distance(z: dict, current_price: float) -> float:
     return _zone_near_edge(z, current_price) - current_price
 
 
-def _format_distance_segment(delta: float, current_price: float, atr: float | None) -> str:
-    """$/% distance segment, or "📍 цена у зоны" when price is already
-    inside/within 0.3xATR(D1) of the near edge — a $/% figure that small
-    is noise, not a useful distance. Percentages under 0.1% get 2 decimal
-    places instead of 1, so they don't all collapse to a meaningless
-    "0.0%"."""
+def _format_distance_segment(delta: float, current_price: float, atr: float | None, inside: bool = False) -> str:
+    """$/% distance segment. "📍 цена в зоне" when price is literally
+    inside the zone's [low, high] range; "📍 цена у зоны" when price is
+    outside but within 0.3xATR(D1) of the near edge — a $/% figure that
+    small is noise, not a useful distance. Percentages under 0.1% get 2
+    decimal places instead of 1, so they don't all collapse to a
+    meaningless "0.0%"."""
+    if inside:
+        return "📍 цена в зоне"
     at_zone_threshold = 0.3 * atr if atr else current_price * 0.0008
     if abs(delta) < at_zone_threshold:
         return "📍 цена у зоны"
@@ -2924,7 +2929,8 @@ def _format_zone_line(
         parts.extend(tags)
 
     delta = _zone_distance(z, current_price)
-    parts.append(_format_distance_segment(delta, current_price, atr))
+    inside = z["low"] <= current_price <= z["high"]
+    parts.append(_format_distance_segment(delta, current_price, atr, inside=inside))
 
     line = "• " + " · ".join(parts)
     if is_reversal:
@@ -2942,7 +2948,8 @@ def _format_extra_line(item: dict, current_price: float, atr: float | None = Non
         parts.append(_tf_label_ru(item["timeframe"]))
 
     delta = _zone_distance(item, current_price)
-    parts.append(_format_distance_segment(delta, current_price, atr))
+    inside = item["low"] <= current_price <= item["high"]
+    parts.append(_format_distance_segment(delta, current_price, atr, inside=inside))
     return "• " + " · ".join(parts)
 
 
@@ -3022,8 +3029,10 @@ def _match_ob_fvg_liquidity(
     return tag_map, extra_items
 
 
-def _fmt_target(v: float | None) -> str:
-    return f"{v:.2f}" if isinstance(v, (int, float)) else "следующая цель не определена"
+def _fmt_target(v: float | None, by_atr: bool = False) -> str:
+    if not isinstance(v, (int, float)):
+        return "следующая цель не определена"
+    return f"{v:.2f} (по ATR)" if by_atr else f"{v:.2f}"
 
 
 def _format_scenario_line(s: dict) -> str:
@@ -3038,7 +3047,9 @@ def _format_scenario_line(s: dict) -> str:
             f"или выше {s['range_high']:.2f}"
         )
     else:
-        body.append(f"   Цель 1: {_fmt_target(s['target1'])} | Цель 2: {_fmt_target(s['target2'])}")
+        t1 = _fmt_target(s["target1"], s.get("target1_by_atr", False))
+        t2 = _fmt_target(s["target2"], s.get("target2_by_atr", False))
+        body.append(f"   Цель 1: {t1} | Цель 2: {t2}")
         inv = s["invalidation"]
         inv_str = f"{inv:.2f}" if isinstance(inv, (int, float)) else str(inv)
         body.append(f"   Отмена сценария: {inv_str}")

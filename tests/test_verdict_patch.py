@@ -33,6 +33,25 @@ def test_verdict_favorable_bias_wait_for_confirmation():
     assert "дождитесь" in reason.lower()
 
 
+def test_verdict_favorable_bias_wait_reason_has_no_english_leftovers():
+    """Caught live: the reason string embedded the raw English
+    premium_discount/momentum_label values ("цена в Discount Zone при
+    моментуме «Strong Bearish»") even though the rest of the sentence is
+    Russian. Must use the translated dicts instead."""
+    _, reason = _build_verdict(
+        agree_count=3,
+        overall_bias="bullish",
+        confluence_text="Bullish OB + Bullish FVG near 2410",
+        divergence_text=None,
+        premium_discount="Premium Zone",
+        momentum_label="Strong Bearish",
+    )
+    assert "Premium Zone" not in reason
+    assert "Strong Bearish" not in reason
+    assert "премиум" in reason
+    assert "медвежий (сильный)" in reason
+
+
 def test_verdict_bearish_wait_premium():
     """Test case: 3/4 bearish, confluence matches, but price in Discount Zone (wrong for bearish).
     Expected: Wait (contradiction between bearish bias and discount zone).

@@ -381,7 +381,7 @@ def test_reversal_scenario_omitted_when_duplicate_of_existing_scenario(monkeypat
     stubbed to force the collision deterministically."""
     import app.market_analysis as ma
 
-    monkeypatch.setattr(ma, "_chain_targets", lambda *a, **k: [2435.0, 2445.0])
+    monkeypatch.setattr(ma, "_chain_targets", lambda *a, **k: [(2435.0, False), (2445.0, False)])
     distinct_zone = _BASE_ZONES[1]
     scenarios = ma._build_scenarios(
         _BASE_ZONES, [distinct_zone], "bullish", _BASE_STRUCTURES, 4, 5, _CURRENT_PRICE, atr=None,
@@ -417,14 +417,15 @@ def test_build_scenarios_never_empty_even_with_no_zones():
 # ---------------------------------------------------------------------------
 
 
-def test_chain_targets_rejects_next_zone_beyond_3x_atr_cap():
+def test_chain_targets_rejects_next_zone_beyond_3x_atr_cap_and_falls_back_to_atr():
     zones = [_zone(2430, 2435, "Daily", "resistance"), _zone(2440, 2445, "Weekly", "resistance")]
     start = zones[0]
     # max_dist = 3 * 1.0 = 3.0; the next zone's near edge (2440) is 5 away
     # from the trigger edge (2435) -> capped out, and falling back to the
-    # start zone's own far edge would just equal the trigger itself -> None.
+    # start zone's own far edge would just equal the trigger itself -> no
+    # zone qualifies at all -> ATR fallback: trigger ± N*ATR(D1).
     targets = _chain_targets(zones, start, "above", current_price=2410.0, atr=1.0, count=2)
-    assert targets == [None, None]
+    assert targets == [(2436.0, True), (2437.0, True)]
 
 
 def test_chain_targets_falls_back_to_far_edge_of_target1_zone():
@@ -434,23 +435,30 @@ def test_chain_targets_falls_back_to_far_edge_of_target1_zone():
     zones = [_zone(2430, 2435, "Daily", "resistance"), _zone(2440, 2445, "Weekly", "resistance")]
     start = zones[0]
     targets = _chain_targets(zones, start, "above", current_price=2410.0, atr=None, count=2)
-    assert targets[0] == 2440  # next zone's near edge
-    assert targets[1] == 2445  # that same zone's far edge (no zone beyond it)
+    assert targets[0] == (2440, False)  # next zone's near edge
+    assert targets[1] == (2445, False)  # that same zone's far edge (no zone beyond it)
 
 
-def test_chain_targets_none_when_only_the_trigger_zone_exists():
-    """No other zone at all beyond the trigger -> target1 can't legitimately
-    be anything (falling back to the trigger zone's own far edge would just
-    reproduce the trigger edge) -> None, not an invented number."""
+def test_chain_targets_none_when_only_the_trigger_zone_exists_and_no_atr():
+    """No other zone at all beyond the trigger, and ATR unavailable ->
+    target1 can't legitimately be anything -> None, not an invented number."""
     zones = [_zone(2430, 2435, "Daily", "resistance")]
     targets = _chain_targets(zones, zones[0], "above", current_price=2410.0, atr=None, count=2)
-    assert targets == [None, None]
+    assert targets == [(None, False), (None, False)]
 
 
-def test_bearish_target2_capped_realistic_not_14_percent_away():
+def test_chain_targets_falls_back_to_atr_when_only_the_trigger_zone_exists():
+    """Same as above, but ATR IS available -> target = trigger ± N*ATR(D1),
+    flagged by_atr=True, instead of "не определена"."""
+    zones = [_zone(2430, 2435, "Daily", "resistance")]
+    targets = _chain_targets(zones, zones[0], "above", current_price=2410.0, atr=1.5, count=2)
+    assert targets == [(2436.5, True), (2438.0, True)]
+
+
+def test_bearish_target2_falls_back_to_atr_not_a_distant_guess():
     """Regression for the live report showing target2 at -12.4% — with a
-    tight cap and no qualifying zone within it, target2 must be None
-    (rendered as "следующая цель не определена"), never a distant guess."""
+    tight cap and no qualifying zone within it, target2 must fall back to
+    ATR(D1) from the trigger (close, realistic), never a distant guess."""
     zones = [
         _zone(2430, 2435, "Daily", "resistance"),
         _zone(2390, 2395, "Daily", "support"),
@@ -461,8 +469,9 @@ def test_bearish_target2_capped_realistic_not_14_percent_away():
     )
     bear = next(s for s in scenarios if s["bias"] == "bearish")
     assert bear["target1"] is None or abs(bear["target1"] - 2390) <= 6.0
-    assert bear["target2"] is None
-    assert "следующая цель не определена" in _fmt_target(bear["target2"]) or bear["target2"] is None
+    assert bear["target2"] == 2386.0  # trigger (2390, the support zone's low) - 2*ATR(2.0)
+    assert bear["target2_by_atr"] is True
+    assert "(по ATR)" in _fmt_target(bear["target2"], bear["target2_by_atr"])
 
 
 def test_fmt_target_renders_none_as_russian_placeholder():
@@ -575,16 +584,23 @@ def test_chain_targets_uses_overlapping_weak_zone_via_its_far_edge():
     zones = [trigger_zone, overlapping_weak, farther]
 
     targets = _chain_targets(zones, trigger_zone, "below", current_price=4029.20, atr=71.89, count=2)
-    assert targets[0] == 3955.40  # overlapping_weak's FAR edge, not its (unusable) near edge
-    assert targets[1] == 3912.08  # farther zone's near edge, now legitimately beyond
-    assert all(t is not None for t in targets)
+    assert targets[0] == (3955.40, False)  # overlapping_weak's FAR edge, not its (unusable) near edge
+    assert targets[1] == (3912.08, False)  # farther zone's near edge, now legitimately beyond
+    assert all(t[0] is not None for t in targets)
 
 
-def test_chain_targets_none_only_when_truly_nothing_within_cap():
+def test_chain_targets_falls_back_to_atr_when_truly_nothing_within_cap():
     trigger_zone = _zone(3983.02, 4004.58, "Daily", "support", touches=1, strength="слабая")
     zones = [trigger_zone]  # nothing else at all
     targets = _chain_targets(zones, trigger_zone, "below", current_price=4029.20, atr=2.0, count=2)
-    assert targets == [None, None]
+    assert targets == [(3981.02, True), (3979.02, True)]
+
+
+def test_chain_targets_none_when_truly_nothing_within_cap_and_no_atr():
+    trigger_zone = _zone(3983.02, 4004.58, "Daily", "support", touches=1, strength="слабая")
+    zones = [trigger_zone]  # nothing else at all, and no ATR either
+    targets = _chain_targets(zones, trigger_zone, "below", current_price=4029.20, atr=None, count=2)
+    assert targets == [(None, False), (None, False)]
 
 
 def test_build_scenarios_bearish_main_scenario_gets_real_targets_not_none():
@@ -689,8 +705,8 @@ def test_chain_targets_bullish_target2_uses_next_separate_zone_not_same_zone_far
     zones = [trigger_zone, zone2, zone3, zone4]
 
     targets = _chain_targets(zones, trigger_zone, "above", current_price=4017.72, atr=47.94, count=2)
-    assert targets[0] == 4060.59
-    assert targets[1] == 4098.87  # NOT 4074.97 (zone2's own far edge)
+    assert targets[0] == (4060.59, False)
+    assert targets[1] == (4098.87, False)  # NOT 4074.97 (zone2's own far edge)
 
 
 def test_chain_targets_falls_back_to_same_zone_far_edge_when_no_other_zone_qualifies():
@@ -701,8 +717,8 @@ def test_chain_targets_falls_back_to_same_zone_far_edge_when_no_other_zone_quali
     zones = [trigger_zone, zone2]  # nothing beyond zone2
 
     targets = _chain_targets(zones, trigger_zone, "above", current_price=4017.72, atr=47.94, count=2)
-    assert targets[0] == 4060.59
-    assert targets[1] == 4074.97  # fallback: zone2's own far edge, no other zone exists
+    assert targets[0] == (4060.59, False)
+    assert targets[1] == (4074.97, False)  # fallback: zone2's own far edge, no other zone exists
 
 
 def test_build_scenarios_bullish_targets_match_live_report_numbers():
