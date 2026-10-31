@@ -16,6 +16,7 @@ import pytest
 
 from app.market_analysis import (
     _atr,
+    _closed_candles,
     _detect_structure_with_recency,
     _drop_closed_market_candles,
     _is_closed_market_time,
@@ -340,3 +341,104 @@ def test_weekly_bars_with_sunday_or_monday_label_both_kept():
     )
     out = _drop_closed_market_candles(df, "1w")
     assert len(out) == 2
+
+
+# ---------------------------------------------------------------------------
+# Live-bug follow-up #2: the PRODUCTION pipeline is
+#   _drop_closed_market_candles -> _merge_sunday_fragment_into_next_bar ->
+#   _closed_candles -> _atr
+# (see _build_market_analysis_impl). A trailing Sunday fragment with no
+# Monday bar yet is a _merge_sunday_fragment_into_next_bar no-op (see
+# test_merge_sunday_fragment_noop_when_fragment_is_the_last_row above,
+# which fixes that as intentional and is NOT touched here) -- so whether
+# it reaches _atr at all depends entirely on _closed_candles, which must
+# drop it while it's still forming.
+# ---------------------------------------------------------------------------
+
+
+def _business_days_frame(end: str, n: int) -> pd.DataFrame:
+    """n consecutive weekday (Mon-Fri) D1 bars ending on `end`, a steady
+    uptrend with a realistic ~30-50 point daily range -- deterministic,
+    no RNG, so the only thing that can move ATR between two runs is the
+    trailing fragment under test."""
+    dates = pd.bdate_range(end=end, periods=n)
+    rows = []
+    base = 4000.0
+    for i, d in enumerate(dates):
+        o = base + i * 3.0
+        c = o + (12.0 if i % 2 == 0 else -8.0)
+        h = max(o, c) + 20.0
+        low = min(o, c) - 15.0
+        rows.append((d.strftime("%Y-%m-%d"), o, h, low, c))
+    return _daily_frame(rows)
+
+
+def _production_d1_atr(df: pd.DataFrame) -> float:
+    """Exactly the chain _build_market_analysis_impl runs on Daily."""
+    dropped = _drop_closed_market_candles(df, "1d")
+    merged = _merge_sunday_fragment_into_next_bar(dropped)
+    closed = _closed_candles(merged, "1d")
+    return _atr(closed)
+
+
+def test_closed_candles_drops_a_still_forming_tail_fragment_before_atr(monkeypatch):
+    """Sunday 1 Nov 2026 is still only 23:00 UTC -- the fragment bar
+    (open 2026-11-01T00:00 UTC) hasn't closed yet (open + 1 day =
+    2026-11-02T00:00 UTC > now). _closed_candles must strip it from the
+    frame _atr actually sees, same as it would strip any other
+    still-forming last bar -- so ATR with the fragment present in the
+    raw data must come out IDENTICAL (not just close) to ATR computed
+    without it at all, because after _closed_candles both chains end up
+    looking at the exact same 60 closed bars."""
+    base = _business_days_frame("2026-10-30", 60)  # ends Friday
+    fragment = _daily_frame([("2026-11-01", 4200.0, 4201.0, 4199.0, 4200.5)])  # Sunday, tiny range
+    with_fragment = pd.concat([base, fragment])
+
+    fake_now = pd.Timestamp("2026-11-01T23:00:00Z")
+    monkeypatch.setattr(pd.Timestamp, "now", staticmethod(lambda *a, **k: fake_now))
+
+    atr_with_fragment = _production_d1_atr(with_fragment)
+    atr_without_fragment = _production_d1_atr(base)
+
+    assert atr_with_fragment is not None
+    assert atr_without_fragment is not None
+    assert abs(atr_with_fragment - atr_without_fragment) < 1e-9
+
+
+def test_closed_tail_fragment_with_no_monday_bar_yet_skews_atr(monkeypatch):
+    """Monday 2 Nov 2026, 02:00 UTC -- the Sunday fragment HAS now closed
+    (open + 1 day = 2026-11-02T00:00 UTC <= now), but there's still no
+    Monday bar in the data yet. _merge_sunday_fragment_into_next_bar is a
+    documented no-op here (nothing to merge into -- see
+    test_merge_sunday_fragment_noop_when_fragment_is_the_last_row), so
+    the fragment reaches _atr as its own near-zero-range bar, pulling
+    ATR down relative to a world without it.
+
+    This is CURRENT, INTENTIONAL behavior (that other test fixes it) --
+    this test only measures and records the resulting ATR skew, it does
+    not assert the skew should be smaller or fix anything.
+
+    Measured on this fixture: ATR with the closed tail fragment ≈ 43.93,
+    ATR without it = 45.00 -- about a 2.4% understatement while the live
+    report is briefly caught between Sunday close and the first Monday
+    bar actually landing."""
+    base = _business_days_frame("2026-10-30", 60)  # ends Friday
+    fragment = _daily_frame([("2026-11-01", 4200.0, 4201.0, 4199.0, 4200.5)])  # Sunday, tiny range
+    with_fragment = pd.concat([base, fragment])
+
+    fake_now = pd.Timestamp("2026-11-02T02:00:00Z")
+    monkeypatch.setattr(pd.Timestamp, "now", staticmethod(lambda *a, **k: fake_now))
+
+    atr_with_fragment = _production_d1_atr(with_fragment)
+    atr_without_fragment = _production_d1_atr(base)
+
+    assert atr_with_fragment is not None
+    assert atr_without_fragment is not None
+    diff_pct = abs(atr_with_fragment - atr_without_fragment) / atr_without_fragment * 100
+    print(
+        f"\n[tail-fragment ATR skew] with={atr_with_fragment:.4f} "
+        f"without={atr_without_fragment:.4f} diff={diff_pct:.2f}%"
+    )
+    # No assertion on the skew's size -- recording it only, per task
+    # instructions ("ничего не чини, только покажи цифру в отчёте").
+    assert atr_with_fragment < atr_without_fragment  # documents the direction of the skew

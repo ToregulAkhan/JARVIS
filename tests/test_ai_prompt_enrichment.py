@@ -24,9 +24,13 @@ from app.market_analysis import (
     _ob_fvg_for_ai,
     _position_ru,
     _scenarios_for_ai,
+    _sentence_blames_liquidity_or_ob_for_stability,
     _sentence_has_wrong_position_claim,
     _sentence_has_wrong_trigger_direction,
+    _sentence_has_wrong_zone_role_claim,
+    _sentence_misattributes_ob_beyond_target_as_trigger,
     _sentence_overstates_non_top_probability,
+    _sentence_states_premium_discount_as_cause,
     _strip_confluence_leak,
     _strip_duplicate_position_tag,
 )
@@ -106,7 +110,7 @@ def test_build_ai_prompt_enforces_no_generalization_and_mentions_zones():
 
 def test_build_scenarios_prompt_handles_ties_and_keeps_smc_terms():
     prompt = _build_scenarios_prompt({"price": 4017.72, "scenarios": []})
-    assert "equally likely" in prompt.lower()
+    assert "equal weight" in prompt.lower()
     assert "Order Block (OB)" in prompt
     assert "FVG" in prompt
 
@@ -132,7 +136,7 @@ def test_main_scenario_summary_reports_tie_instead_of_picking_one():
         {"name": "Бычий сценарий", "probability": 20, "bias": "bullish"},
     ]
     summary = _main_scenario_summary_ru(scenarios)
-    assert summary == "Равновероятны боковик и медвежий (по 40%)."
+    assert summary == "Равный вес у боковик и медвежий (по 40%)."
 
 
 def test_main_scenario_summary_empty_scenarios():
@@ -525,4 +529,361 @@ def test_build_ai_prompt_instructs_not_flipping_trigger_direction():
 def test_build_scenarios_prompt_instructs_probability_wording():
     prompt = _build_scenarios_prompt({"price": 4017.72, "scenarios": []})
     assert "возможен (N%)" in prompt
-    assert "наиболее вероятен" in prompt.lower()
+    assert "наибольший вес" in prompt.lower()
+    assert "weight" in prompt.lower()
+
+
+def test_build_ai_prompt_instructs_premium_discount_is_not_a_cause():
+    prompt = _build_ai_prompt({"price": 4017.72})
+    assert "premium/discount is a position only" in prompt.lower()
+
+
+def test_build_ai_prompt_instructs_liquidity_ob_not_a_stability_cause():
+    prompt = _build_ai_prompt({"price": 4017.72})
+    assert "устойчив" in prompt.lower()
+
+
+def test_build_ai_prompt_instructs_against_ob_overcome_phrasing():
+    prompt = _build_ai_prompt({"price": 4017.72})
+    assert "потребуется преодолеть" in prompt.lower() or "requires overcoming" in prompt.lower()
+
+
+# ---------------------------------------------------------------------------
+# Item A: premium/discount and liquidity/OB used as an unsupported CAUSE
+# — live-report phrases from 31.10 as negative examples, neutral
+# positional facts as positive examples that must survive.
+# ---------------------------------------------------------------------------
+
+
+def test_sentence_states_premium_discount_as_cause_detects_live_phrase_limits_decline():
+    sentence = "Текущий discount ограничивает потенциал снижения без структурного пробоя."
+    assert _sentence_states_premium_discount_as_cause(sentence) is True
+
+
+def test_sentence_states_premium_discount_as_cause_detects_live_phrase_continuation_zone():
+    sentence = (
+        "При цене в дисконте указывает на то, что текущая точка скорее "
+        "является зоной продолжения, а не разворота."
+    )
+    assert _sentence_states_premium_discount_as_cause(sentence) is True
+
+
+def test_sentence_states_premium_discount_as_cause_false_for_neutral_position():
+    sentence = "Цена находится в discount, ближайшая зона сопротивления выше текущей цены."
+    assert _sentence_states_premium_discount_as_cause(sentence) is False
+
+
+def test_sentence_states_premium_discount_as_cause_false_without_premium_discount_word():
+    sentence = "Momentum ограничивает потенциал снижения без структурного пробоя."
+    assert _sentence_states_premium_discount_as_cause(sentence) is False
+
+
+def test_sentence_states_premium_discount_as_cause_detects_live_phrase_reduces_probability():
+    sentence = "Дисконт снижает вероятность пробоя вниз."
+    assert _sentence_states_premium_discount_as_cause(sentence) is True
+
+
+def test_sentence_states_premium_discount_as_cause_detects_continuation_zone_phrase_exact():
+    """Exact (shorter) wording from the live report, without the trailing
+    "а не разворота" clause — "указывает на" alone is already causal."""
+    sentence = (
+        "При цене в дисконте указывает на то, что текущая точка скорее "
+        "является зоной продолжения."
+    )
+    assert _sentence_states_premium_discount_as_cause(sentence) is True
+
+
+def test_sentence_states_premium_discount_as_cause_false_for_decline_target_noun():
+    """Regression: "сниж\\w*" used to also match the neutral NOUN
+    "снижения" in a plain target label ("цель снижения 3708.97") — that
+    is not a causal claim, just a number restated. Narrowed to finite
+    VERB forms only (снижает/снижают/снизит/снизят)."""
+    sentence = "Цена в дисконте, цель снижения 3708.97."
+    assert _sentence_states_premium_discount_as_cause(sentence) is False
+
+
+def test_sentence_states_premium_discount_as_cause_false_for_decline_as_scenario_outcome():
+    sentence = "Медвежий сценарий предполагает снижение при закрытии ниже 3780.40, цена в discount."
+    assert _sentence_states_premium_discount_as_cause(sentence) is False
+
+
+def test_sentence_blames_liquidity_or_ob_for_stability_detects_live_phrase():
+    sentence = "Ликвидность сверху на 4003.86 делает боковик менее устойчивым."
+    assert _sentence_blames_liquidity_or_ob_for_stability(sentence) is True
+
+
+def test_sentence_blames_liquidity_or_ob_for_stability_detects_ob_variant():
+    sentence = "Bearish OB выше цены делает текущий диапазон более устойчивым к пробою вверх."
+    assert _sentence_blames_liquidity_or_ob_for_stability(sentence) is True
+
+
+def test_sentence_blames_liquidity_or_ob_for_stability_false_for_neutral_liquidity_fact():
+    sentence = "Ликвидность сверху на 4003.86 остаётся непротестированной."
+    assert _sentence_blames_liquidity_or_ob_for_stability(sentence) is False
+
+
+def test_sentence_blames_liquidity_or_ob_for_stability_false_for_neutral_ob_fact():
+    sentence = "В зоне есть OB, который пока не протестирован."
+    assert _sentence_blames_liquidity_or_ob_for_stability(sentence) is False
+
+
+def test_drop_flawed_sentences_removes_premium_discount_causal_claim():
+    text = (
+        "Структура бычья на Daily. "
+        "Текущий discount ограничивает потенциал снижения без структурного пробоя. "
+        "Momentum слабый."
+    )
+    fixed = _drop_flawed_sentences(text, "fallback", {})
+    assert fixed != "fallback"
+    assert "ограничивает потенциал" not in fixed
+    assert "Структура бычья на Daily." in fixed
+    assert "Momentum слабый." in fixed
+
+
+def test_drop_flawed_sentences_removes_liquidity_stability_claim_but_keeps_neutral_facts():
+    text = (
+        "Цена находится в discount, ближайшая зона сопротивления выше текущей цены. "
+        "Ликвидность сверху на 4003.86 делает боковик менее устойчивым. "
+        "В зоне есть OB, который пока не протестирован."
+    )
+    fixed = _drop_flawed_sentences(text, "fallback", {})
+    assert fixed != "fallback"
+    assert "менее устойчивым" not in fixed
+    assert "Цена находится в discount, ближайшая зона сопротивления выше текущей цены." in fixed
+    assert "В зоне есть OB, который пока не протестирован." in fixed
+
+
+# ---------------------------------------------------------------------------
+# Item B: an OB/FVG described as something that must be "преодолён"
+# (overcome) to open a scenario, while its own range lies BEYOND that
+# scenario's target1 — deterministic and intentionally narrow: only
+# fires for a sentence naming exactly ONE scenario by keyword and
+# quoting the OB/FVG's own numeric range verbatim.
+# ---------------------------------------------------------------------------
+
+
+def _ob_trigger_payload():
+    return {
+        "price": 3870.0,
+        "bearish_ob": {"range": "4042.48-4057.68", "position": "выше цены"},
+        "сценарии": [
+            # target1 = 3944.23 is the live 31.10 report's actual bullish
+            # target1, not a round placeholder.
+            {"name": "Бычий сценарий", "probability_pct": 30,
+             "trigger": "закрытие выше 3897.20", "target1": 3944.23},
+            {"name": "Медвежий сценарий", "probability_pct": 45,
+             "trigger": "закрытие ниже 3850.00", "target1": 3820.0},
+        ],
+    }
+
+
+def test_sentence_misattributes_ob_beyond_target_detects_live_bug():
+    """Regression: a live report's bullish trigger was a close above
+    3897.20 (just +27.20 from price), but the AI described a bearish OB
+    at 4042.48-4057.68 — +172.48 away, well past the bullish scenario's
+    own target1 (3944.23, +74.23) — as something that needed to be
+    "overcome" to open the bullish scenario."""
+    payload = _ob_trigger_payload()
+    sentence = "Для открытия бычьего сценария потребуется преодолеть bearish OB 4042.48-4057.68."
+    assert _sentence_misattributes_ob_beyond_target_as_trigger(sentence, payload) is True
+
+
+def test_sentence_misattributes_ob_beyond_target_false_when_ob_is_before_target1():
+    """Same OB range, but now the named scenario's target1 is FARTHER
+    than the OB — the OB sits on the way to the target, so calling it
+    something to overcome is at least plausible; this check only flags
+    the OB being BEYOND target1, not any OB-overcome phrasing at all."""
+    payload = _ob_trigger_payload()
+    payload["сценарии"][0]["target1"] = 4100.0  # now farther than the OB (+230 vs +172.48)
+    sentence = "Для открытия бычьего сценария потребуется преодолеть bearish OB 4042.48-4057.68."
+    assert _sentence_misattributes_ob_beyond_target_as_trigger(sentence, payload) is False
+
+
+def test_sentence_misattributes_ob_beyond_target_false_without_overcome_word():
+    payload = _ob_trigger_payload()
+    sentence = "Bearish OB 4042.48-4057.68 расположен выше обеих целей бычьего сценария."
+    assert _sentence_misattributes_ob_beyond_target_as_trigger(sentence, payload) is False
+
+
+def test_sentence_misattributes_ob_beyond_target_false_when_scenario_ambiguous():
+    """Naming BOTH scenarios (or neither) in the sentence is ambiguous —
+    left alone rather than guessed at."""
+    payload = _ob_trigger_payload()
+    sentence = (
+        "Для бычьего и медвежьего сценариев потребуется преодолеть "
+        "bearish OB 4042.48-4057.68."
+    )
+    assert _sentence_misattributes_ob_beyond_target_as_trigger(sentence, payload) is False
+
+
+def test_sentence_misattributes_ob_beyond_target_false_without_matching_range_quoted():
+    """The sentence must quote the OB/FVG's OWN numeric range — a vague
+    reference without the exact numbers has nothing to verify."""
+    payload = _ob_trigger_payload()
+    sentence = "Для открытия бычьего сценария потребуется преодолеть bearish OB."
+    assert _sentence_misattributes_ob_beyond_target_as_trigger(sentence, payload) is False
+
+
+def test_drop_flawed_sentences_removes_ob_beyond_target_misattribution():
+    payload = _ob_trigger_payload()
+    text = (
+        "Структура бычья на 4H. "
+        "Для открытия бычьего сценария потребуется преодолеть bearish OB 4042.48-4057.68. "
+        "Momentum поддерживает рост."
+    )
+    fixed = _drop_flawed_sentences(text, "fallback", payload)
+    assert fixed != "fallback"
+    assert "потребуется преодолеть" not in fixed
+    assert "Структура бычья на 4H." in fixed
+    assert "Momentum поддерживает рост." in fixed
+
+
+# ---------------------------------------------------------------------------
+# Item C: "вес" wording replaces "вероятен" for scenario weight claims —
+# the old protection (only the top scenario may be called the main one)
+# must keep working with the new words too.
+# ---------------------------------------------------------------------------
+
+
+def test_sentence_overstates_non_top_probability_detects_weight_wording():
+    payload = _scenarios_payload(("Бычий сценарий", 45, "x"), ("Медвежий сценарий", 25, "y"))
+    sentence = "Медвежий сценарий сейчас имеет наибольший вес."
+    assert _sentence_overstates_non_top_probability(sentence, payload) is True
+
+
+def test_sentence_overstates_non_top_probability_detects_comparative_weight_wording():
+    payload = _scenarios_payload(("Бычий сценарий", 45, "x"), ("Медвежий сценарий", 25, "y"))
+    sentence = "У медвежьего сценария больший вес на этом участке."
+    assert _sentence_overstates_non_top_probability(sentence, payload) is True
+
+
+def test_sentence_overstates_non_top_probability_false_for_top_scenario_weight_wording():
+    payload = _scenarios_payload(("Бычий сценарий", 45, "x"), ("Медвежий сценарий", 25, "y"))
+    sentence = "Бычий сценарий сейчас имеет наибольший вес."
+    assert _sentence_overstates_non_top_probability(sentence, payload) is False
+
+
+def test_sentence_overstates_non_top_probability_does_not_touch_bare_weight_disclaimer():
+    """The report's own disclaimer ("оценка веса сценария, не
+    статистическая вероятность") has no comparative word next to "вес"
+    — must never be flagged, even mentioning a non-top scenario's name."""
+    payload = _scenarios_payload(("Бычий сценарий", 45, "x"), ("Медвежий сценарий", 25, "y"))
+    sentence = "Медвежий сценарий (25%) — это оценка веса сценария, не статистическая вероятность."
+    assert _sentence_overstates_non_top_probability(sentence, payload) is False
+
+
+# ---------------------------------------------------------------------------
+# Zone ROLE (resistance/support) stated backwards — a DIFFERENT mistake
+# from _sentence_has_wrong_position_claim (над/под/выше/ниже цены): the
+# model can call a zone the wrong ROLE without ever using those
+# above/below words. The live 31.10 report said a range BELOW price
+# (correctly tagged "Поддержка ниже" elsewhere in the same report) was a
+# "сопротивление" (resistance) — _sentence_has_wrong_position_claim
+# never checks role, only над/под/выше/ниже, and let it through.
+# ---------------------------------------------------------------------------
+
+
+def test_sentence_has_wrong_zone_role_claim_detects_live_phrase_support_called_resistance():
+    """Regression: price 3875.51, zone 3780.40-3801.82 lies entirely
+    BELOW price (a support), but the scenario-narration text called it
+    "слабой зоны сопротивления" right next to its own numbers."""
+    data = {
+        "price": 3875.51,
+        "zones": [{"range": "3780.40-3801.82", "type": "support", "strength": "слабая", "reason": "x"}],
+    }
+    sentence = (
+        "Его триггер — закрытие 4H/D1 ниже 3780.40 — опирается на пробой "
+        "слабой зоны сопротивления 3780.40-3801.82."
+    )
+    assert _sentence_has_wrong_zone_role_claim(sentence, data) is True
+
+
+def test_sentence_has_wrong_zone_role_claim_detects_mirror_case_resistance_called_support():
+    """Mirror case: a zone entirely ABOVE price called "поддержка"."""
+    data = {
+        "price": 3875.51,
+        "zones": [{"range": "3900.00-3920.00", "type": "resistance", "strength": "средняя", "reason": "x"}],
+    }
+    sentence = "Цена может найти поддержку 3900.00-3920.00 перед продолжением роста."
+    assert _sentence_has_wrong_zone_role_claim(sentence, data) is True
+
+
+def test_sentence_has_wrong_zone_role_claim_false_for_correct_wording():
+    data = {
+        "price": 3875.51,
+        "zones": [
+            {"range": "3875.78-3897.20", "type": "resistance", "strength": "средняя", "reason": "x"},
+            {"range": "3780.40-3801.82", "type": "support", "strength": "слабая", "reason": "y"},
+        ],
+    }
+    sentence = "Ближайшее сопротивление 3875.78-3897.20, поддержка 3780.40-3801.82."
+    assert _sentence_has_wrong_zone_role_claim(sentence, data) is False
+
+
+def test_sentence_has_wrong_zone_role_claim_skips_zone_containing_price():
+    """A zone the price sits INSIDE has no single role to get wrong —
+    same exclusion _known_ranges_with_position already applies."""
+    data = {
+        "price": 3790.0,
+        "zones": [{"range": "3780.40-3801.82", "type": "support", "strength": "слабая", "reason": "x"}],
+    }
+    sentence = "Зона сопротивления 3780.40-3801.82 содержит текущую цену."
+    assert _sentence_has_wrong_zone_role_claim(sentence, data) is False
+
+
+def test_sentence_has_wrong_zone_role_claim_accepts_main_payload_zones_dict_shape():
+    """The main AI-summary payload groups "зоны" as a dict
+    {resistance_above: [...], support_below: [...]} rather than the
+    scenarios payload's flat list — both shapes must work."""
+    data = {
+        "цена": 3875.51,
+        "зоны": {
+            "resistance_above": [{"range": "3875.78-3897.20", "strength": "средняя", "distance": "x"}],
+            "support_below": [],
+        },
+    }
+    sentence = "Зона поддержки 3875.78-3897.20 защищает текущий диапазон."
+    assert _sentence_has_wrong_zone_role_claim(sentence, data) is True
+
+
+def test_sentence_has_wrong_zone_role_claim_false_without_known_range_quoted():
+    """Known limitation (see task report): without the zone's own
+    numbers immediately next to the role word, this check has nothing
+    to verify and cannot catch it — a range quoted ELSEWHERE in the
+    sentence for an unrelated reason (here, the scenario's trigger
+    price) doesn't make the role claim checkable either."""
+    data = {
+        "price": 3875.51,
+        "zones": [{"range": "3780.40-3801.82", "type": "support", "strength": "слабая", "reason": "x"}],
+    }
+    sentence = "Его триггер — закрытие 4H/D1 ниже 3780.40 — опирается на пробой слабой зоны сопротивления."
+    assert _sentence_has_wrong_zone_role_claim(sentence, data) is False
+
+
+def test_drop_flawed_sentences_removes_wrong_zone_role_claim():
+    data = {
+        "price": 3875.51,
+        "zones": [{"range": "3780.40-3801.82", "type": "support", "strength": "слабая", "reason": "x"}],
+    }
+    text = (
+        "Структура медвежья на Daily. "
+        "Его триггер опирается на пробой слабой зоны сопротивления 3780.40-3801.82. "
+        "Momentum слабый."
+    )
+    fixed = _drop_flawed_sentences(text, "fallback", data)
+    assert fixed != "fallback"
+    assert "зоны сопротивления 3780.40-3801.82" not in fixed
+    assert "Структура медвежья на Daily." in fixed
+    assert "Momentum слабый." in fixed
+
+
+def test_build_ai_prompt_instructs_zone_role_must_carry_its_own_numbers():
+    prompt = _build_ai_prompt({"price": 4017.72})
+    assert "сопротивление" in prompt.lower()
+    assert "never swap them" in prompt.lower()
+
+
+def test_build_scenarios_prompt_instructs_zone_role_must_carry_its_own_numbers():
+    prompt = _build_scenarios_prompt({"price": 4017.72, "scenarios": []})
+    assert "сопротивление" in prompt.lower()
+    assert "never swap them" in prompt.lower()

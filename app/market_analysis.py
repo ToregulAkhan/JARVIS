@@ -1699,8 +1699,8 @@ _SCENARIO_SHORT_RU = {"bullish": "бычий", "bearish": "медвежий", "r
 
 def _main_scenario_summary_ru(scenarios: list[dict]) -> str:
     """"Главный сценарий" text, aware of ties (item 4) — when two or more
-    scenarios share the same top probability, picking just one would be
-    misleading; say they're equally likely instead."""
+    scenarios share the same top probability (weight), picking just one
+    would be misleading; say they carry equal weight instead."""
     if not scenarios:
         return "Сценарии недоступны — ориентируйтесь на зоны выше."
     max_prob = max(s["probability"] for s in scenarios)
@@ -1708,7 +1708,7 @@ def _main_scenario_summary_ru(scenarios: list[dict]) -> str:
     if len(tied) == 1:
         return f"Главный сценарий — «{tied[0]['name']}» ({max_prob}%)."
     names = " и ".join(_SCENARIO_SHORT_RU.get(s["bias"], s["name"]) for s in tied)
-    return f"Равновероятны {names} (по {max_prob}%)."
+    return f"Равный вес у {names} (по {max_prob}%)."
 
 
 # ---------------------------------------------------------------------------
@@ -1800,6 +1800,27 @@ STRICT RULES:
   a non-top scenario's outcome "вероятное продолжение").
 - NEVER use the absence of confluence as evidence that a future move
   will be weak.
+- premium/discount is a POSITION only ("price is in discount/premium") —
+  NEVER claim it causes, limits, strengthens, or signals anything about
+  what happens next (e.g. never write "discount ограничивает потенциал
+  снижения" or "дисконт указывает на зону продолжения"). You may state
+  the position; you may not draw a causal conclusion from it alone.
+- Liquidity and OB are POSITIONAL facts (a pool/zone sits at a price) —
+  NEVER claim either one makes a range "более/менее устойчивым"
+  (more/less stable) or otherwise determines a range's stability.
+- A scenario's trigger is the exact close level in its own "trigger"
+  field — NEVER say the scenario additionally "requires overcoming"
+  (потребуется преодолеть) an OB/FVG. If an OB/FVG's range lies beyond
+  the scenario's target1, it is NOT a precondition for the scenario —
+  it is a level price could only reach AFTER the first target, if at
+  all; do not describe it as something that must be crossed to open
+  the scenario.
+- If you call a range a "сопротивление"/"resistance" or "поддержка"/
+  "support", you MUST quote that range's own numbers from the JSON
+  immediately next to the word (e.g. "зона сопротивления
+  3875.78-3897.20") — never state a zone's role without its numbers, so
+  the role can be checked against the JSON. Resistance lies ABOVE
+  price, support lies BELOW price — never swap them.
 - Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
   FVG, confluence, BOS, CHoCH, premium/discount, liquidity. Every other
   word must be Russian — the JSON's field VALUES are already in Russian,
@@ -1923,6 +1944,58 @@ def _sentence_has_wrong_position_claim(sentence: str, data: dict) -> bool:
     return False
 
 
+_ZONE_ROLE_RESISTANCE_RE = re.compile(r"сопротивлен\w*|\bresistance\b", re.IGNORECASE)
+_ZONE_ROLE_SUPPORT_RE = re.compile(r"поддержк\w*|\bsupport\b", re.IGNORECASE)
+_ZONE_ROLE_WINDOW = 50
+# A role word only counts if it's in the SAME clause as the range's own
+# numbers — splitting on these keeps a PREVIOUS clause's role word
+# ("Ближайшее сопротивление X, поддержка Y") from bleeding into this
+# range's check (a flat char-count window previously treated "Y" as
+# backwards because "сопротивление" was still within N chars of it,
+# even though "поддержка" — the word actually next to Y — was correct).
+_CLAUSE_DELIMS = (",", ";", ":", ".", "—", "–")
+
+
+def _clause_window(sentence: str, start: int, end: int) -> tuple[str, str]:
+    before_full, after_full = sentence[:start], sentence[end:]
+    last_sep = max((before_full.rfind(d) for d in _CLAUSE_DELIMS), default=-1)
+    before = before_full[last_sep + 1:][-_ZONE_ROLE_WINDOW:]
+    seps_after = [p for p in (after_full.find(d) for d in _CLAUSE_DELIMS) if p != -1]
+    next_sep = min(seps_after) if seps_after else len(after_full)
+    after = after_full[:next_sep][:_ZONE_ROLE_WINDOW]
+    return before, after
+
+
+def _sentence_has_wrong_zone_role_claim(sentence: str, data: dict) -> bool:
+    """True if `sentence` calls a known zone/OB/FVG range (quoted
+    VERBATIM, exactly as it appears in the payload) a "сопротивление"/
+    "resistance" while that range lies ENTIRELY BELOW price, or a
+    "поддержка"/"support" while it lies ENTIRELY ABOVE price — the live
+    bug: "...опирается на пробой слабой зоны сопротивления
+    3780.40-3801.82" calling a range below price (a support) a
+    resistance. This is a DIFFERENT mistake from
+    _sentence_has_wrong_position_claim (над/под/выше/ниже цены) — a
+    sentence can get the role backwards while never using those words
+    at all.
+
+    Reuses _known_ranges_with_position (same price-inside-range
+    exclusion: a zone the price sits inside has no single role to get
+    wrong). The role word is looked for in the SAME CLAUSE as the
+    range's own numbers (see _clause_window) — it commonly precedes
+    them ("зоны сопротивления 3780.40-3801.82") but could follow
+    instead."""
+    for lo, hi, position in _known_ranges_with_position(data):
+        pattern = re.compile(rf"{lo:.2f}".replace(".", r"\.") + r"\s*[-–—]\s*" + rf"{hi:.2f}".replace(".", r"\."))
+        for m in pattern.finditer(sentence):
+            before, after = _clause_window(sentence, m.start(), m.end())
+            window = before + " " + after
+            if position == "below" and _ZONE_ROLE_RESISTANCE_RE.search(window):
+                return True
+            if position == "above" and _ZONE_ROLE_SUPPORT_RE.search(window):
+                return True
+    return False
+
+
 _TRIGGER_DIRECTION_WORD_RE = re.compile(r"(выше|ниже)\s*(\d+(?:[.,]\d+)?)", re.IGNORECASE)
 _TRIGGER_CONTEXT_WORDS_RE = re.compile(r"закрыти\w*|пробо\w*", re.IGNORECASE)
 
@@ -2039,22 +2112,32 @@ any new price level or percentage that is not present in this JSON):
 {json.dumps(data, ensure_ascii=False)}
 
 Write a VERY SHORT note in Russian (1-2 sentences, not more) stating which
-scenario is the MAIN one (by probability_pct) and the single key reason
-why — do NOT restate target/invalidation numbers or list the other
-scenarios, those are already shown separately. You MAY use the words
-"бычий сценарий", "медвежий сценарий", "пробой", "цель", "отмена сценария".
-If two or more scenarios share the SAME highest probability_pct, do NOT
-pick one of them as "the main one" — say they are equally likely instead
-(e.g. "равновероятны боковик и медвежий сценарий (по 40%)").
+scenario carries the MAIN (biggest) WEIGHT — probability_pct is a WEIGHT
+assigned to the scenario, NOT a statistical probability — and the single
+key reason why. Do NOT restate target/invalidation numbers or list the
+other scenarios, those are already shown separately. You MAY use the
+words "бычий сценарий", "медвежий сценарий", "пробой", "цель", "отмена
+сценария". If two or more scenarios share the SAME highest
+probability_pct, do NOT pick one of them as "the main one" — say they
+carry equal weight instead (e.g. "равный вес у боковика и медвежьего
+сценария (по 40%)").
 
 STRICT RULES:
 - Do NOT mention: Entry, Stop Loss, Take Profit, Buy, Sell, Signal, Confidence.
 - Any number you mention MUST be copied from the JSON above.
-- Only the scenario with the SINGLE HIGHEST probability_pct may be called
-  "вероятен" or "наиболее вероятен". If you mention any OTHER scenario,
-  call it "возможен (N%)" using ITS OWN probability_pct — never "вероятен".
+- Only the scenario with the SINGLE HIGHEST probability_pct may be
+  described as having the "наибольший вес" / "больший вес". NEVER call
+  it "вероятен" or "наиболее вероятен" — probability_pct is a weight, not
+  a probability. If you mention any OTHER scenario, call it
+  "возможен (N%)" using ITS OWN probability_pct — never imply it carries
+  equal or greater weight than the top one.
 - If you reference a trigger's direction (выше/ниже), copy it EXACTLY
   from that scenario's own "trigger" field — never flip it.
+- If you call a zone a "сопротивление"/"resistance" or "поддержка"/
+  "support", you MUST quote that zone's own "range" from the JSON
+  immediately next to the word — never state a zone's role without its
+  numbers. Resistance lies ABOVE price, support lies BELOW price —
+  never swap them.
 - Keep SMC/ICT terms in English, do not translate them: Order Block (OB),
   FVG, confluence, BOS, CHoCH, premium/discount, liquidity.
 - Max 2 sentences.
@@ -2159,17 +2242,34 @@ def _validate_scenario_numbers(text: str, payload: dict, current_price: float) -
     return True
 
 
-_PROBABLE_WORD_RE = re.compile(r"(наиболее\s+)?вероят(?!ност)\w*", re.IGNORECASE)
+# probability_pct is a WEIGHT the model is told to describe with
+# "наибольший вес"/"больший вес" wording, not a statistical probability
+# — but a model can still slip back into the old "вероятен" root (kept
+# as a defense-in-depth catch) or phrase the NEW weight wording as a
+# comparative claim ("наибольший вес", "больший вес", "вес выше/больше")
+# attached to the wrong scenario. A bare, non-comparative "вес сценария"
+# (the report's own disclaimer: "оценка веса сценария, не статистическая
+# вероятность") matches neither branch and is never flagged.
+_PROBABLE_WORD_RE = re.compile(
+    r"(наиболее\s+)?вероят(?!ност)\w*"
+    r"|(?:наи)?больш\w*\s+вес\w*"
+    r"|вес\w*\s+(?:выше|больше)",
+    re.IGNORECASE,
+)
 
-# Every word that could plausibly point at a given scenario, keyed by the
-# word that appears in its own name (so matching isn't limited to the
-# single first word — "сохранение диапазона" is the range scenario too,
-# even though its name leads with "Боковик").
+# Every STEM that could plausibly point at a given scenario in free-form
+# Russian text, keyed by the word that appears in the scenario's own
+# (always-nominative) name. Synonyms are STEMS, not full inflected words
+# — "сохранение диапазона" is the range scenario too (its name leads
+# with "Боковик"), and a genitive "бычьего сценария" or "медвежьего
+# сценария" (common AI phrasing, e.g. the live "для открытия бычьего
+# сценария потребуется...") must still match "бычий"/"медвежий" despite
+# the irregular ый->ьего ending that a full-word substring check misses.
 _SCENARIO_NAME_KEYWORDS = [
-    ("бычий", ("бычий",)),
-    ("медвежий", ("медвежий",)),
+    ("бычий", ("быч",)),
+    ("медвежий", ("медвеж",)),
     ("боковик", ("боковик", "диапазон")),
-    ("альтернативный", ("альтернативный", "разворот")),
+    ("альтернативный", ("альтернативн", "разворот")),
 ]
 
 
@@ -2191,18 +2291,139 @@ def _non_top_scenario_synonyms(payload: dict) -> list[tuple[tuple[str, ...], int
 
 
 def _sentence_overstates_non_top_probability(sentence: str, payload: dict) -> bool:
-    """True if `sentence` uses a "вероятен"/"вероятное"/... word (any
-    form sharing the "вероят" root, excluding the neutral noun
-    "вероятность") while naming a scenario OTHER than the single
-    highest-probability one (identified by its name's keywords,
-    including synonyms like "диапазон" for the range scenario). Only
-    the top scenario may be called likely — everything else must be
+    """True if `sentence` uses a "наибольший/больший вес" (or "вес
+    выше/больше") phrase — or falls back to the old "вероятен"/
+    "вероятное"/... root, excluding the neutral noun "вероятность" —
+    while naming a scenario OTHER than the single highest-probability
+    one (identified by its name's keywords, including synonyms like
+    "диапазон" for the range scenario). Only the top scenario may be
+    described as carrying the most weight — everything else must be
     "возможен (N%)"."""
     if not _PROBABLE_WORD_RE.search(sentence):
         return False
     low = sentence.lower()
     for synonyms, _prob in _non_top_scenario_synonyms(payload):
         if any(w in low for w in synonyms):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Premium/discount, liquidity, and OB used as an unsupported CAUSE for
+# what price does next — the JSON only ever states a POSITION (price IS
+# in discount/premium; a liquidity pool or OB sits at some range), never
+# a causal effect. A sentence inventing one ("текущий discount
+# ограничивает потенциал снижения", "ликвидность... делает боковик менее
+# устойчивым") is asserting something the data never supports. A bare
+# positional fact ("цена находится в discount", "в зоне есть OB") has no
+# causal verb/phrase nearby and is left alone.
+# ---------------------------------------------------------------------------
+
+_PREMIUM_DISCOUNT_WORD_RE = re.compile(r"дисконт\w*|премиум\w*|\bdiscount\b|\bpremium\b", re.IGNORECASE)
+# "сниж\w*" alone also matched the neutral NOUN "снижение"/"снижения"
+# ("цель снижения 3708.97" is a plain target label, not a causal claim)
+# -- narrowed to the finite VERB forms only (снижает/снижают/снизит/
+# снизят), which is what actually asserts premium/discount CAUSES a
+# decline (e.g. "дисконт снижает вероятность пробоя вниз").
+_CAUSAL_PHRASE_RE = re.compile(
+    r"огранич\w*|усилива\w*|усилит\w*|повыша\w*\s+риск|снижает|снижают|снизит|снизят|"
+    r"указывает\s+на|зон\w*\s+(?:продолжени\w*|разворот\w*)",
+    re.IGNORECASE,
+)
+
+
+def _sentence_states_premium_discount_as_cause(sentence: str) -> bool:
+    """True if `sentence` mentions premium/discount AND a causal verb or
+    phrase in the SAME sentence."""
+    if not _PREMIUM_DISCOUNT_WORD_RE.search(sentence):
+        return False
+    return bool(_CAUSAL_PHRASE_RE.search(sentence))
+
+
+_LIQUIDITY_OR_OB_WORD_RE = re.compile(r"ликвидност\w*|\bOB\b|order\s+block", re.IGNORECASE)
+_STABILITY_WORD_RE = re.compile(r"устойчив\w*", re.IGNORECASE)
+
+
+def _sentence_blames_liquidity_or_ob_for_stability(sentence: str) -> bool:
+    """True if `sentence` names liquidity or an OB as the reason a
+    range/level IS (or isn't) "устойчив" (stable) — e.g. "ликвидность
+    сверху на 4003.86 делает боковик менее устойчивым"."""
+    if not _LIQUIDITY_OR_OB_WORD_RE.search(sentence):
+        return False
+    return bool(_STABILITY_WORD_RE.search(sentence))
+
+
+_OVERCOME_WORD_RE = re.compile(r"преодол\w*", re.IGNORECASE)
+
+
+def _known_ob_fvg_ranges(data: dict) -> list[tuple[float, float, str]]:
+    """Every (low, high, "above"/"below") triple from JUST the OB/FVG
+    ranges (not zones) in an AI payload — the subset _sentence_
+    misattributes_ob_beyond_target_as_trigger needs, separate from
+    _known_ranges_with_position (which also mixes in zones for the
+    above/below-claim check and must not be touched here)."""
+    current_price = data.get("цена", data.get("price"))
+    if current_price is None:
+        return []
+    out: list[tuple[float, float, str]] = []
+    for key in ("bullish_ob", "bearish_ob", "bullish_fvg", "bearish_fvg"):
+        item = data.get(key)
+        rng = item.get("range") if isinstance(item, dict) else item
+        r = _parse_range(rng)
+        if not r:
+            continue
+        lo, hi = min(r), max(r)
+        if lo <= current_price <= hi:
+            continue
+        out.append((lo, hi, "above" if lo > current_price else "below"))
+    return out
+
+
+def _sentence_misattributes_ob_beyond_target_as_trigger(sentence: str, data: dict) -> bool:
+    """True if `sentence` says an OB/FVG must be "преодолён" (overcome)
+    to open a SINGLE, named scenario, while that OB/FVG's own range lies
+    FARTHER from current price than the scenario's own target1 — i.e.
+    it's already past the scenario's first target, so "overcoming" it
+    cannot be a precondition for the scenario even starting (the live
+    bug: a bearish OB sitting above both targets described as something
+    needed to open the bullish scenario, whose real trigger was just a
+    close above a much nearer price).
+
+    Deliberately narrow/deterministic: only fires when exactly ONE
+    scenario is named by its keyword in the sentence (an ambiguous
+    sentence naming zero or several is left alone rather than guessed
+    at) and the OB/FVG's own numeric range is quoted verbatim in the
+    sentence (not matched by proximity/word-order, which would be far
+    less reliable)."""
+    if not _OVERCOME_WORD_RE.search(sentence):
+        return False
+    current_price = data.get("цена", data.get("price"))
+    if current_price is None:
+        return False
+    scenarios = _payload_scenarios(data)
+    if not scenarios:
+        return False
+    low = sentence.lower()
+    named = []
+    for s in scenarios:
+        name_lower = (s.get("name") or "").lower()
+        for lead_word, synonyms in _SCENARIO_NAME_KEYWORDS:
+            if lead_word in name_lower and any(w in low for w in synonyms):
+                named.append(s)
+                break
+    if len(named) != 1:
+        return False
+    target1 = named[0].get("target1")
+    if not isinstance(target1, (int, float)):
+        return False
+    target1_dist = abs(target1 - current_price)
+
+    for lo, hi, _position in _known_ob_fvg_ranges(data):
+        pattern = re.compile(rf"{lo:.2f}".replace(".", r"\.") + r"\s*[-–—]\s*" + rf"{hi:.2f}".replace(".", r"\."))
+        if not pattern.search(sentence):
+            continue
+        ob_dist = min(abs(lo - current_price), abs(hi - current_price))
+        if ob_dist > target1_dist:
             return True
     return False
 
@@ -2217,8 +2438,16 @@ def _sentence_violation(sentence: str, data: dict) -> str | None:
     word = _find_forbidden_word(sentence)
     if word:
         return f"forbidden word '{word}'"
+    if _sentence_states_premium_discount_as_cause(sentence):
+        return "premium/discount stated as unsupported cause"
+    if _sentence_blames_liquidity_or_ob_for_stability(sentence):
+        return "liquidity/OB blamed for range stability"
+    if _sentence_misattributes_ob_beyond_target_as_trigger(sentence, data):
+        return "OB/FVG beyond target1 misstated as trigger condition"
     if _sentence_has_wrong_position_claim(sentence, data):
         return "wrong above/below claim"
+    if _sentence_has_wrong_zone_role_claim(sentence, data):
+        return "wrong zone role (resistance/support) claim"
     if _sentence_has_wrong_trigger_direction(sentence, data):
         return "wrong scenario trigger direction"
     if _sentence_overstates_non_top_probability(sentence, data):

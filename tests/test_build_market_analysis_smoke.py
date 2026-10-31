@@ -71,6 +71,77 @@ def test_build_market_analysis_runs_end_to_end_without_crashing():
     assert isinstance(result["scenarios"], list)
     assert "_charts_data" in result
 
+    # Weekly/Daily structure must actually be computed off non-empty,
+    # post-closed-market-filter data, not silently fall back to "Range"
+    # because the filter wiped the frame -- the zigzag fixture always
+    # produces a real trend, so "Range" here is itself proof the input
+    # was empty/too short (see _detect_structure_with_recency).
+    assert result["structures"]["Weekly"] != "Range"
+    assert result["structures"]["Daily"] != "Range"
+    assert result["recency"]["Weekly"] >= 0
+    assert result["recency"]["Daily"] >= 0
+    # atr is computed from the post-filter Daily frame (_build_zones ->
+    # _atr(daily_c)) -- a zero/None ATR means Daily collapsed to empty.
+    assert result["atr"] is not None and result["atr"] > 0
+    assert not result["_charts_data"]["daily_df"].empty
+
+
+def test_fixture_weekly_and_daily_frames_survive_the_closed_market_filter():
+    """Guards the smoke-test fixture itself: Weekly through
+    _drop_closed_market_candles, and Daily through
+    _drop_closed_market_candles + _merge_sunday_fragment_into_next_bar,
+    must still have plenty of bars left -- if a future change to the
+    filter (or to _FREQ_BY_INTERVAL/the fixture) started wiping most of
+    either frame, the structure/atr assertions above could still pass by
+    accident on a short-but-nonempty remainder. N is picked with margin
+    below the actual counts measured on this fixture (220 raw Weekly ->
+    220 kept, 220 raw Daily -> 158 kept after drop+merge)."""
+    weekly_raw = _zigzag_ohlc(2400.0, 2.0, 220, "W-MON")
+    daily_raw = _zigzag_ohlc(2400.0, 2.0, 220, "1D")
+
+    weekly_filtered = ma._drop_closed_market_candles(weekly_raw, "1w")
+    daily_filtered = ma._merge_sunday_fragment_into_next_bar(
+        ma._drop_closed_market_candles(daily_raw, "1d")
+    )
+
+    assert len(weekly_filtered) >= 200
+    assert len(daily_filtered) >= 140
+
+
+def test_build_market_analysis_survives_weekly_entirely_in_closed_window(monkeypatch):
+    """Regression: a Weekly bar's own 7-day span can never read as "fully
+    closed" (see _is_fully_closed_span's weekly-duration guard), so
+    _drop_closed_market_candles only ever drops a Weekly row via its
+    OTHER rule -- flat (O==H==L==C) AND opening inside the window. A feed
+    emitting flat filler Weekly candles that all happen to open on a
+    Saturday is exactly that case, and wipes the whole Weekly frame. The
+    report must not crash on an empty Weekly frame -- it must fall back
+    to structures["Weekly"] == "Range" with recency 0, exactly like
+    _detect_structure_with_recency already does for an empty df, and
+    every other timeframe/field must still build normally."""
+    all_closed_idx = pd.date_range("2024-01-06", periods=10, freq="7D", tz="UTC")  # every Saturday
+    all_closed_weekly = pd.DataFrame(
+        {"Open": 2400.0, "High": 2400.0, "Low": 2400.0, "Close": 2400.0, "Volume": 1000.0},
+        index=all_closed_idx,
+    )
+    assert all((ma._is_closed_market_time(ts) for ts in all_closed_idx))
+    assert ma._drop_closed_market_candles(all_closed_weekly, "1w").empty
+
+    def fake_download_ohlc(asset, period="60d", interval="1h", source="auto"):
+        if interval == "1w":
+            return all_closed_weekly, "yfinance"
+        freq = _FREQ_BY_INTERVAL.get(interval, "1h")
+        return _zigzag_ohlc(2400.0, 2.0, 220, freq), "yfinance"
+
+    monkeypatch.setattr(ma, "_download_ohlc", fake_download_ohlc)
+
+    result = ma.build_market_analysis()
+
+    assert result["structures"]["Weekly"] == "Range"
+    assert result["recency"]["Weekly"] == 0
+    assert result["structures"]["Daily"] != "Range"
+    assert result["atr"] is not None and result["atr"] > 0
+
 
 def test_build_market_analysis_chart_data_is_reusable_without_refetching(monkeypatch):
     """generate_market_analysis_chart() must be able to render straight off
