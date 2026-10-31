@@ -215,8 +215,7 @@ def _drop_closed_market_candles(df: pd.DataFrame) -> pd.DataFrame:
     return df[~closed_mask]
 
 
-_WEEKDAY_NOMINATIVE_RU = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
-_WEEKDAY_GENITIVE_RU = ["понедельника", "вторника", "среды", "четверга", "пятницы", "субботы", "воскресенья"]
+_WEEKDAY_SHORT_RU = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 
 
 def _market_closed_banner(
@@ -229,21 +228,26 @@ def _market_closed_banner(
     `price_time_utc` MUST come from the weekend-filtered candle cascade
     (see _build_market_analysis_impl), not the raw "freshest candle" one —
     otherwise this would just restate the same stale weekend filler price
-    it's meant to warn about."""
+    it's meant to warn about.
+
+    REPLACES the normal "💲 Цена: ..." line entirely (one line, not two)
+    — the market being closed since Friday 17:00 America/New_York has
+    nothing to do with what weekday it happens to be RIGHT NOW in the
+    user's own (Kazakhstan) timezone, so the weekday/time shown here is
+    explicitly the last real candle's, not "today"."""
     if now_utc.tzinfo is None:
         now_utc = now_utc.tz_localize("UTC")
     if not _is_closed_market_time(now_utc):
         return None
     if price_time_utc is None:
-        return f"⚠️ Рынок закрыт (выходные). Анализ по последней доступной цене: {price:.2f}"
+        return f"⚠️ Рынок закрыт (выходные). Последняя свеча: {price:.2f}"
     if price_time_utc.tzinfo is None:
         price_time_utc = price_time_utc.tz_localize("UTC")
     local_dt = price_time_utc.tz_convert(timezone(timedelta(hours=offset_hours)))
-    weekday_idx = local_dt.weekday()
+    weekday_short = _WEEKDAY_SHORT_RU[local_dt.weekday()]
     return (
-        f"⚠️ Рынок закрыт (выходные). Анализ по закрытию {_WEEKDAY_GENITIVE_RU[weekday_idx]}, "
-        f"цена: {price:.2f} · {_WEEKDAY_NOMINATIVE_RU[weekday_idx]} {local_dt.strftime('%H:%M')} "
-        f"(GMT+{offset_hours})"
+        f"⚠️ Рынок закрыт (выходные). Последняя свеча: {price:.2f} · "
+        f"{weekday_short} {local_dt.strftime('%H:%M')} (GMT+{offset_hours})"
     )
 
 
@@ -2731,17 +2735,21 @@ def _build_market_analysis_impl() -> dict:
     else:
         current_price, price_time = 0.0, None
 
+    offset_hours = settings.USER_TIMEZONE_OFFSET_HOURS
     price_time_utc = None
     if price_time is not None:
         price_time_utc = pd.Timestamp(price_time)
-        if price_time_utc.tzinfo is not None:
-            price_time_utc = price_time_utc.tz_convert("UTC")
-        price_time_str = price_time_utc.strftime("%d.%m %H:%M")
+        price_time_utc = (
+            price_time_utc.tz_localize("UTC") if price_time_utc.tzinfo is None
+            else price_time_utc.tz_convert("UTC")
+        )
+        local_dt = price_time_utc.tz_convert(timezone(timedelta(hours=offset_hours)))
+        price_time_str = f"{local_dt.strftime('%d.%m %H:%M')} (GMT+{offset_hours})"
     else:
         price_time_str = "—"
 
     market_closed_banner = _market_closed_banner(
-        pd.Timestamp.now(tz="UTC"), current_price, price_time_utc, settings.USER_TIMEZONE_OFFSET_HOURS,
+        pd.Timestamp.now(tz="UTC"), current_price, price_time_utc, offset_hours,
     )
 
     weekly_c = _closed_candles(weekly_w, "1w")
@@ -2775,6 +2783,7 @@ def _build_market_analysis_impl() -> dict:
     bull_fvg, bear_fvg = _find_fvg(ob_source)
 
     # --- premium / discount ---
+    pd_source_tf = "1H" if not h1_c.empty else "4H"
     pd_source = h1_c if not h1_c.empty else h4_c
     high, low = _find_impulse_leg_range(pd_source, current_price, lookback=100)
     zone = get_premium_discount_zone(high, low, current_price)
@@ -2883,6 +2892,7 @@ def _build_market_analysis_impl() -> dict:
         "bearish_fvg": bear_fvg,
         "confluence_text": confluence_text,
         "premium_discount": premium_discount,
+        "premium_discount_source_tf": pd_source_tf,
         "momentum_label": momentum_label,
         "divergence_text": divergence_text,
         "data_source": data_source,
@@ -2961,6 +2971,22 @@ def _alignment_text_ru(text: str) -> str:
     return text
 
 
+def _alignment_breakdown_suffix_ru(structures: dict[str, str], overall_bias: str) -> str:
+    """"(N из них без подтверждения EMA)" when some of the AGREEING
+    timeframes are a "Pullback" variant (swing bias matches the overall
+    direction, but EMA20/50 doesn't confirm it) rather than a clean
+    "Trend". The agreement count itself already includes pullbacks (see
+    _structure_bias) — this only DISCLOSES how many of them are
+    pullbacks, so "3/5 медвежье" doesn't read as stronger than it is."""
+    if overall_bias not in ("bullish", "bearish"):
+        return ""
+    pullback_label = "Bullish Pullback" if overall_bias == "bullish" else "Bearish Pullback"
+    n = sum(1 for lbl in structures.values() if lbl == pullback_label)
+    if n == 0:
+        return ""
+    return f" ({n} из них без подтверждения EMA)"
+
+
 def _news_risk_ru(text: str) -> str:
     return "Важных новостей нет" if text == "No High Impact News" else text
 
@@ -2969,8 +2995,16 @@ def _context_line_ru(ma: dict) -> str:
     """Display-only (item: simplification) — collapses Premium/Discount,
     Momentum, Confluence and Divergence into one line under the Verdict,
     instead of four separate blocks. Pure formatting; none of the
-    underlying computed values change."""
+    underlying computed values change.
+
+    Premium/discount is labelled with its source timeframe ("1H"/"4H",
+    see premium_discount_source_tf) so it's never read as being based on
+    the same Weekly/Daily/4H zone-clustering range the "боковик" scenario
+    uses — they're deliberately independent constructs and can disagree."""
     pd_ru = _PREMIUM_DISCOUNT_RU.get(ma["premium_discount"], ma["premium_discount"])
+    pd_source_tf = ma.get("premium_discount_source_tf")
+    if pd_source_tf:
+        pd_ru = f"{pd_ru} ({pd_source_tf}, от последнего импульса)"
     momentum_ru = _MOMENTUM_RU.get(ma["momentum_label"], ma["momentum_label"])
     confluence_ru = "есть" if ma["confluence_text"] else "нет"
     line = f"📊 Контекст: {pd_ru} · импульс {momentum_ru} · confluence {confluence_ru}"
@@ -2991,10 +3025,14 @@ def _format_core_report(ma: dict) -> str:
         "        🔍 <b>Анализ рынка</b>",
         "═══════════════════════════════",
         source_label,
-        f"💲 Цена: {ma.get('price', 0.0):.2f} · {ma.get('price_time_utc', '—')} UTC",
     ]
+    # One line, never two: while the market is closed, "Рынок закрыт"
+    # REPLACES the normal price line (it already states the last real
+    # candle's own price/time) instead of sitting alongside it.
     if ma.get("market_closed_banner"):
         lines.append(ma["market_closed_banner"])
+    else:
+        lines.append(f"💲 Цена: {ma.get('price', 0.0):.2f} · {ma.get('price_time_utc', '—')}")
     lines += [
         "",
         "🎯 <b>Вердикт</b>",
@@ -3008,9 +3046,11 @@ def _format_core_report(ma: dict) -> str:
         label = ma["structures"].get(tf, "Range")
         ago = ma["recency"].get(tf, 0)
         lines.append(f"{_tf_label_ru(tf)}: {_structure_label_ru(label)} ({_recency_ru(ago)})")
+    _, _, _overall_bias_for_breakdown, _ = _alignment_score(ma["structures"])
+    breakdown_suffix = _alignment_breakdown_suffix_ru(ma["structures"], _overall_bias_for_breakdown)
     lines += [
         "",
-        f"Согласованность ТФ: {_alignment_text_ru(ma['alignment_text'])}",
+        f"Согласованность ТФ: {_alignment_text_ru(ma['alignment_text'])}{breakdown_suffix}",
         "────────────────────────",
     ]
     if "calendar_impact" in ma:
@@ -3274,7 +3314,7 @@ def _format_zones_scenarios_block(ma: dict) -> str:
             lines.append(_render(kind, item))
 
     if scenarios:
-        lines += ["", "🎭 <b>Сценарии</b>"]
+        lines += ["", "🎭 <b>Сценарии</b> (оценка веса сценария, не статистическая вероятность)"]
         for s in scenarios:
             lines.append(_format_scenario_line(s))
         lines += ["", f"🧠 {ma.get('scenarios_ai_summary', '')}"]

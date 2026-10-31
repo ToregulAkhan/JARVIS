@@ -92,13 +92,34 @@ def test_context_line_no_confluence_no_divergence():
     assert "дивергенция" not in line
 
 
+def test_context_line_labels_premium_discount_source_timeframe():
+    """So "дисконт" is never read as based on the same Weekly/Daily/4H
+    zone range the "боковик" scenario uses — they're deliberately
+    independent (impulse-leg vs multi-TF zone clustering)."""
+    ma = _base_ma(premium_discount="Discount Zone", premium_discount_source_tf="1H")
+    line = _context_line_ru(ma)
+    assert "дисконт (1H, от последнего импульса)" in line
+
+
+def test_context_line_omits_source_label_when_not_set():
+    """Callers that still pass a bare build_market_analysis() dict without
+    premium_discount_source_tf must render exactly as before."""
+    ma = _base_ma(premium_discount="Discount Zone")
+    line = _context_line_ru(ma)
+    assert "дисконт" in line
+    assert "от последнего импульса" not in line
+
+
 def test_core_report_shows_market_closed_banner_when_set():
-    ma = _base_ma(market_closed_banner="⚠️ Рынок закрыт (выходные). Анализ по закрытию пятницы, цена: 3875.35 · пятница 23:45 (GMT+5)")
+    """The banner REPLACES the normal price line entirely — one line, not
+    two — since it already states the last real candle's own price/time."""
+    ma = _base_ma(market_closed_banner="⚠️ Рынок закрыт (выходные). Последняя свеча: 3875.35 · пт 23:45 (GMT+5)")
     core = _format_core_report(ma)
     assert "⚠️ Рынок закрыт (выходные)" in core
     lines = core.split("\n")
-    price_idx = next(i for i, l in enumerate(lines) if l.startswith("💲 Цена:"))
-    assert lines[price_idx + 1].startswith("⚠️ Рынок закрыт")
+    assert not any(l.startswith("💲 Цена:") for l in lines)
+    banner_idx = next(i for i, l in enumerate(lines) if l.startswith("⚠️ Рынок закрыт"))
+    assert lines[banner_idx - 1].startswith("🛰 Источник") or lines[banner_idx - 1].startswith("⚠️ Источник")
 
 
 def test_core_report_omits_market_closed_banner_when_market_open():
@@ -267,10 +288,13 @@ def test_zones_scenarios_block_still_filters_extras_beyond_5x_atr():
 
 
 def test_price_line_shown_at_top_of_core_report():
-    ma = _base_ma(price=4016.15, price_time_utc="26.10 12:20")
+    # price_time_utc already carries its own "(GMT+N)" suffix (computed
+    # upstream in _build_market_analysis_impl) -- _format_core_report no
+    # longer appends a literal " UTC" of its own.
+    ma = _base_ma(price=4016.15, price_time_utc="26.10 12:20 (GMT+5)")
     core = _format_core_report(ma)
     lines = core.split("\n")
-    assert "💲 Цена: 4016.15 · 26.10 12:20 UTC" in lines
+    assert "💲 Цена: 4016.15 · 26.10 12:20 (GMT+5)" in lines
 
 
 def test_zone_line_distance_matches_near_edge_minus_same_price():
@@ -388,6 +412,41 @@ def test_core_report_uses_russian_labels():
 
 def test_disclaimer_text_is_russian():
     assert _DISCLAIMER == "⚠️ Эвристический структурный анализ, не торговый сигнал."
+
+
+def test_core_report_discloses_pullback_count_within_agreeing_timeframes():
+    """"3/5 медвежье" must not read as stronger than it is when one of the
+    agreeing timeframes is a "Pullback" (swing bias matches, EMA doesn't
+    confirm it) rather than a clean "Trend" — the count itself is
+    unchanged, only disclosed."""
+    structures = {
+        "Weekly": "Bearish Pullback", "Daily": "Bearish Trend", "4H": "Range",
+        "1H": "Bearish Trend", "15M": "Range",
+    }
+    ma = _base_ma(structures=structures, alignment_text="3/5 Bearish — mixed, transitional phase")
+    core = _format_core_report(ma)
+    assert "Согласованность ТФ: 3/5 медвежье" in core
+    assert "(1 из них без подтверждения EMA)" in core
+
+
+def test_core_report_omits_pullback_breakdown_when_all_agreeing_are_clean_trends():
+    structures = {
+        "Weekly": "Bearish Trend", "Daily": "Bearish Trend", "4H": "Range",
+        "1H": "Bearish Trend", "15M": "Range",
+    }
+    ma = _base_ma(structures=structures, alignment_text="3/5 Bearish — mixed, transitional phase")
+    core = _format_core_report(ma)
+    assert "без подтверждения EMA" not in core
+
+
+def test_core_report_scenarios_header_carries_weight_disclaimer():
+    ma = _base_ma(scenarios=[{
+        "name": "Бычий сценарий", "probability": 60, "bias": "bullish",
+        "trigger": "закрытие выше 4035.41", "target1": 4060.59, "target2": 4098.87,
+        "invalidation": 3975.83,
+    }])
+    block = _format_zones_scenarios_block(ma)
+    assert "🎭 <b>Сценарии</b> (оценка веса сценария, не статистическая вероятность)" in block
 
 
 def test_zones_scenarios_block_title_is_russian():

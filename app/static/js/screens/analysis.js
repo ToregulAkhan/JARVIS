@@ -168,6 +168,28 @@
     return text;
   }
 
+  // alignment_text's raw (untranslated) format is "N/5 Bearish — desc" --
+  // pull the lowercase bias token back out of it so the breakdown suffix
+  // below can be computed without needing a separate overall_bias field.
+  function overallBiasFromAlignmentText(text) {
+    var left = String(text || "").split(" — ")[0];
+    var parts = left.trim().split(/\s+/);
+    return (parts[parts.length - 1] || "").toLowerCase();
+  }
+
+  // "(N из них без подтверждения EMA)" when some of the AGREEING
+  // timeframes are a "Pullback" variant -- mirrors
+  // _alignment_breakdown_suffix_ru from app/market_analysis.py.
+  function alignmentBreakdownSuffixRu(structures, overallBias) {
+    if (overallBias !== "bullish" && overallBias !== "bearish") return "";
+    var pullbackLabel = overallBias === "bullish" ? "Bullish Pullback" : "Bearish Pullback";
+    var n = 0;
+    for (var tf in (structures || {})) {
+      if (structures[tf] === pullbackLabel) n++;
+    }
+    return n > 0 ? (" (" + n + " из них без подтверждения EMA)") : "";
+  }
+
   function newsRiskRu(text) {
     return text === "No High Impact News" ? "Важных новостей нет" : text;
   }
@@ -385,6 +407,12 @@
 
   function buildContextLine(a) {
     var pdRu = PREMIUM_DISCOUNT_RU[a.premium_discount] || a.premium_discount || "—";
+    // Labelled with its source timeframe so it's never read as based on
+    // the same Weekly/Daily/4H zone range the "боковик" scenario uses --
+    // mirrors _context_line_ru's premium_discount_source_tf handling.
+    if (a.premium_discount_source_tf) {
+      pdRu = pdRu + " (" + a.premium_discount_source_tf + ", от последнего импульса)";
+    }
     var momentumRu = MOMENTUM_RU[a.momentum_label] || a.momentum_label || "—";
     var confluenceRu = a.confluence_text ? "есть" : "нет";
     var line = "📊 Контекст: " + pdRu + " · импульс " + momentumRu + " · confluence " + confluenceRu;
@@ -605,7 +633,7 @@
     }
 
     if (scenarios.length) {
-      card.appendChild(mkEl("div", "zs-subtitle", "🎭 Сценарии"));
+      card.appendChild(mkEl("div", "zs-subtitle", "🎭 Сценарии (оценка веса сценария, не статистическая вероятность)"));
       var sList = mkEl("div", "scenarios-list");
       scenarios.forEach(function (s) { sList.appendChild(buildScenarioCard(s)); });
       card.appendChild(sList);
@@ -674,15 +702,15 @@
     if (a.data_source) {
       wrap.appendChild(mkEl("div", "sb-text", dataSourceRu(a.data_source)));
     }
-    if (a.price != null) {
-      wrap.appendChild(mkEl("div", "sb-text", "💲 Цена: " + fmtPrice(a.price) + " · " + (a.price_time_utc || "—") + " UTC"));
-    }
-    // Only set by the backend while "now" itself falls inside the
-    // Fri17:00-Sun17:00 (America/New_York) closed-market window — never
-    // during the trading week. Mirrors market_closed_banner from
-    // _build_market_analysis_impl (app/market_analysis.py).
+    // market_closed_banner (set by the backend only while "now" itself
+    // falls inside the Fri17:00-Sun17:00 America/New_York closed-market
+    // window) REPLACES the normal price line entirely -- one line, not
+    // two -- it already states the last real candle's own price/time.
+    // price_time_utc already carries "(GMT+N)" baked in server-side.
     if (a.market_closed_banner) {
       wrap.appendChild(mkEl("div", "sb-text", a.market_closed_banner));
+    } else if (a.price != null) {
+      wrap.appendChild(mkEl("div", "sb-text", "💲 Цена: " + fmtPrice(a.price) + " · " + (a.price_time_utc || "—")));
     }
 
     // 1. Verdict — акцентный баннер (зелёный для Favorable, жёлтый для Wait)
@@ -721,7 +749,9 @@
     if (a.alignment_text) {
       var align = mkEl("div", "sb-text");
       align.style.marginTop = "10px";
-      align.textContent = "Согласованность ТФ: " + alignmentTextRu(a.alignment_text);
+      var overallBias = overallBiasFromAlignmentText(a.alignment_text);
+      align.textContent = "Согласованность ТФ: " + alignmentTextRu(a.alignment_text) +
+        alignmentBreakdownSuffixRu(a.structures, overallBias);
       tfCard.appendChild(align);
     }
     wrap.appendChild(tfCard);

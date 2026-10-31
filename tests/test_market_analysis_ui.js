@@ -320,16 +320,28 @@ test('group trailer: a standalone event keeps its own reaction line and shows no
   assert.ok(!text.includes('Общий вердикт'), text);
 });
 
-test('shows the market-closed banner line right under the price when the backend sets it', () => {
+test('market-closed banner REPLACES the price line entirely (one line, not two)', () => {
   const sb = makeSandbox();
   const payload = baseAnalysisPayload({
-    market_closed_banner: '⚠️ Рынок закрыт (выходные). Анализ по закрытию пятницы, цена: 3875.35 · пятница 23:45 (GMT+5)',
+    market_closed_banner: '⚠️ Рынок закрыт (выходные). Последняя свеча: 3875.35 · пт 23:45 (GMT+5)',
   });
   sb.setNextResponse(payload);
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
   assert.ok(text.includes('Рынок закрыт (выходные)'), text);
+  assert.ok(!text.includes('💲 Цена:'), text);
+});
+
+test('shows the normal price line (no literal "UTC") when the market is open', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({ price: 3875.35, price_time_utc: '31.10 13:15 (GMT+5)' });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('💲 Цена: 3875.35 · 31.10 13:15 (GMT+5)'), text);
+  assert.ok(!text.includes('Рынок закрыт'), text);
 });
 
 test('omits the market-closed banner line when the backend does not set it', () => {
@@ -340,4 +352,62 @@ test('omits the market-closed banner line when the backend does not set it', () 
   const text = flatten(sb.root);
 
   assert.ok(!text.includes('Рынок закрыт'), text);
+});
+
+test('context line labels premium/discount with its source timeframe', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({ premium_discount: 'Discount Zone', premium_discount_source_tf: '1H' });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('дисконт (1H, от последнего импульса)'), text);
+});
+
+test('alignment line discloses pullback count among agreeing timeframes', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    alignment_text: '3/5 Bearish — mixed, transitional phase',
+    structures: {
+      Weekly: 'Bearish Pullback', Daily: 'Bearish Trend', '4H': 'Range',
+      '1H': 'Bearish Trend', '15M': 'Range',
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Согласованность ТФ: 3/5 медвежье'), text);
+  assert.ok(text.includes('(1 из них без подтверждения EMA)'), text);
+});
+
+test('alignment line omits the pullback breakdown when all agreeing timeframes are clean trends', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    alignment_text: '3/5 Bearish — mixed, transitional phase',
+    structures: {
+      Weekly: 'Bearish Trend', Daily: 'Bearish Trend', '4H': 'Range',
+      '1H': 'Bearish Trend', '15M': 'Range',
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(!text.includes('без подтверждения EMA'), text);
+});
+
+test('scenarios header carries the probability-is-a-weight disclaimer', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    scenarios: [{
+      name: 'Бычий сценарий', probability: 60, bias: 'bullish',
+      trigger: 'закрытие выше 4035.41', target1: 4060.59, target2: 4098.87, invalidation: 3975.83,
+    }],
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('🎭 Сценарии (оценка веса сценария, не статистическая вероятность)'), text);
 });

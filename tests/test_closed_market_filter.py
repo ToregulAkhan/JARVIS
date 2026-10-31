@@ -157,12 +157,7 @@ def test_market_closed_banner_shown_when_market_closed():
     now = pd.Timestamp("2026-10-31T08:15:00Z")  # Saturday -- the live bug's own timestamp
     price_time = pd.Timestamp("2026-10-30T18:45:00Z")  # Friday 23:45 GMT+5
     banner = _market_closed_banner(now, 3875.35, price_time, 5)
-    assert banner is not None
-    assert "Рынок закрыт" in banner
-    assert "3875.35" in banner
-    assert "пятниц" in banner  # "пятницы"/"пятница" (genitive + nominative)
-    assert "23:45" in banner
-    assert "GMT+5" in banner
+    assert banner == "⚠️ Рынок закрыт (выходные). Последняя свеча: 3875.35 · пт 23:45 (GMT+5)"
 
 
 def test_market_closed_banner_handles_missing_price_time():
