@@ -464,6 +464,64 @@ def test_group_trailer_single_event_format_unchanged(monkeypatch):
     assert "Общий вердикт" not in text
 
 
+def _minimal_full_ma(calendar_impact, now):
+    """Just enough of a build_market_analysis()-shaped dict for
+    format_market_analysis() to render without crashing — mirrors
+    tests/test_report_formatting.py's _base_ma(), kept local here so this
+    file's real-path test doesn't depend on importing from another test
+    module."""
+    return {
+        "data_source": "twelvedata",
+        "verdict_label": "⏳ Better to Wait", "verdict_reason": "тест",
+        "premium_discount": "Equilibrium", "momentum_label": "Neutral",
+        "confluence_text": None, "divergence_text": None,
+        "structures": {"Weekly": "Range", "Daily": "Range", "4H": "Range", "1H": "Range", "15M": "Range"},
+        "recency": {"Weekly": 0, "Daily": 0, "4H": 0, "1H": 0, "15M": 0},
+        "alignment_text": "0/5 Neutral — смешанно",
+        "ai_summary": "test summary",
+        "price": 2410.0, "price_time_utc": "01.01 00:00", "atr": 2.0,
+        "zones": [], "vulnerable_zones": [], "reversal_zones": [], "scenarios": [],
+        "scenarios_ai_summary": "",
+        "bullish_ob": None, "bearish_ob": None, "bullish_fvg": None, "bearish_fvg": None,
+        "buy_liquidity": "—", "sell_liquidity": "—",
+        "calendar_impact": calendar_impact,
+        "cot_summary": None,
+    }
+
+
+def test_real_telegram_report_path_orders_group_trailer_after_last_member(monkeypatch):
+    """End-to-end regression for the live bug report: exercises the exact
+    function app/bot/handlers/market.py's show_market_analysis_handler
+    calls (format_market_analysis), not just the isolated formatter — a
+    second formatter, stale cache, or anything else sitting between
+    build_calendar_impact_block and the Telegram text would show up here
+    even if _format_calendar_impact_ru alone looked correct."""
+    t = datetime(2026, 10, 29, 17, 30, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [
+        _row("Core PCE Price Index m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.5%"),  # 🔴
+        _row("Advance GDP q/q", 2, t, forecast="3.2%", previous="1.5%", actual="3.4%"),  # 🔴
+    ]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    frame = _m15_frame(t)
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
+    assert block["events"][0]["verdict_emoji"] == "🔴"
+    assert block["events"][1]["verdict_emoji"] == "🔴"
+
+    full_ma = _minimal_full_ma(block, now)
+    text = ma.format_market_analysis(full_ma)
+
+    assert "Общий вердикт" not in text, "same-verdict group must not show the redundant combined line"
+    assert text.count("📊 Реакция золота") == 1, "the shared reaction must print once, not once per member"
+    idx_pce = text.index("Core PCE Price Index m/m")
+    idx_gdp = text.index("Advance GDP q/q")
+    idx_reaction = text.index("📊 Реакция золота")
+    assert idx_pce < idx_gdp < idx_reaction, (
+        "reaction/combined-verdict must come after BOTH members, not between them"
+    )
+
+
 def test_false_breakout_risk_note_within_6h_only():
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
     near_block = {"events": [{
