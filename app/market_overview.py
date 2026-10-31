@@ -215,9 +215,20 @@ def _detect_trend(df: pd.DataFrame) -> str:
 def _find_swing_points(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.DataFrame:
     """
     Fractal swing-point detector on the HIGH / LOW series: a candle is a
-    swing high if its High is the max of the `left` candles before it, the
-    `right` candles after it, and itself; symmetrically for swing low. A
-    candle CAN be both (e.g. a long-wick reversal candle).
+    swing high if its High is STRICTLY greater than each of the `left`
+    candles before it, and greater than or equal to each of the `right`
+    candles after it; symmetrically (with < / <=) for swing low. A candle
+    CAN be both (e.g. a long-wick reversal candle).
+
+    The left/right asymmetry (strict vs non-strict) is deliberate: on a
+    PLATEAU of equal values (e.g. a closed-market feed repeating the same
+    flat candle), a symmetric `== window.max()` check would mark EVERY
+    candle in the plateau as its own swing point. Requiring the left side
+    to be strictly exceeded means only the FIRST candle of a plateau ever
+    qualifies — later candles in the same plateau see that first one (an
+    equal value) among their own left neighbours and fail the strict
+    check. For a genuine, non-tied fractal extremum this gives the exact
+    same result as the old symmetric check (nothing to disambiguate).
 
     Unlike a trailing ±window scan, this only requires `right` candles of
     confirmation — so swings near the END of `df` (the most recent price
@@ -238,11 +249,11 @@ def _find_swing_points(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Da
     is_low = np.zeros(n, dtype=bool)
 
     for i in range(left, n - right):
-        window_high = highs[i - left : i + right + 1]
-        window_low = lows[i - left : i + right + 1]
-        if highs[i] == window_high.max():
+        left_high, right_high = highs[i - left : i], highs[i + 1 : i + right + 1]
+        left_low, right_low = lows[i - left : i], lows[i + 1 : i + right + 1]
+        if highs[i] > left_high.max() and (right_high.size == 0 or highs[i] >= right_high.max()):
             is_high[i] = True
-        if lows[i] == window_low.min():
+        if lows[i] < left_low.min() and (right_low.size == 0 or lows[i] <= right_low.min()):
             is_low[i] = True
 
     mask = is_high | is_low

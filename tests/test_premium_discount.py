@@ -40,3 +40,39 @@ def test_build_uses_impulse_zone(monkeypatch, price, label):
     # shows), not the internal English label — see _PREMIUM_DISCOUNT_RU.
     assert payloads[0]["premium_discount"] == ma._PREMIUM_DISCOUNT_RU[label]
     assert result["asset"] == "XAUUSD"
+
+
+def _ohlc_df(highs, lows):
+    closes = [(h + l) / 2 for h, l in zip(highs, lows)]
+    return pd.DataFrame({"Open": closes, "High": highs, "Low": lows, "Close": closes})
+
+
+def test_find_impulse_leg_range_unique_extremum_regression():
+    """Regression for the left-strict/right-non-strict plateau fix (shared
+    with _find_swing_points): on data with NO ties at all, the most recent
+    significant swing high/low must be found exactly as before."""
+    highs = [100, 101, 102, 103, 104, 105, 106, 107, 108, 120,
+             108, 107, 106, 105, 104, 103, 102, 101, 100, 99,
+             98, 97, 96, 95, 80, 96, 97, 98, 99, 100]
+    lows = [h - 5 for h in highs]
+    df = _ohlc_df(highs, lows)
+    high, low = ma._find_impulse_leg_range(df, current_price=100, lookback=10)
+    assert high == 120
+    assert low == 75
+
+
+def test_find_impulse_leg_range_trailing_plateau_does_not_crash_or_misread():
+    """A run of identical filler candles (closed-market feed repeating the
+    last bar) must not change the detected impulse leg — the plateau's
+    value is the same regardless of which member of it the left-strict/
+    right-non-strict rule resolves to, so this is a stability/no-crash
+    check, not a value-changing one (a tied plateau is, by definition,
+    the same value everywhere in it)."""
+    highs = [100, 101, 102, 103, 104, 105, 106, 107, 108, 120, 120, 120, 120,
+             108, 107, 106, 105, 104, 103, 102, 101, 100, 99,
+             98, 97, 96, 95, 80, 96, 97, 98, 99, 100]
+    lows = [h - 5 for h in highs]
+    df = _ohlc_df(highs, lows)
+    high, low = ma._find_impulse_leg_range(df, current_price=100, lookback=10)
+    assert high == 120
+    assert low == 75

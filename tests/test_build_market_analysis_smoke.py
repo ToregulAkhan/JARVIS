@@ -39,7 +39,12 @@ def _zigzag_ohlc(start: float, step: float, n: int, freq: str) -> pd.DataFrame:
     )
 
 
-_FREQ_BY_INTERVAL = {"1w": "1W", "1d": "1D", "4h": "4h", "1h": "1h", "15m": "15min"}
+# "W-MON" (week anchored on Monday), not bare "1W" (pandas default:
+# anchored on SUNDAY 00:00 UTC, which lands Saturday evening in
+# America/New_York -- i.e. always inside the closed-market window added
+# in app/market_analysis.py, which would silently wipe every synthetic
+# Weekly candle in these fixtures). Real Weekly bars open on Monday.
+_FREQ_BY_INTERVAL = {"1w": "W-MON", "1d": "1D", "4h": "4h", "1h": "1h", "15m": "15min"}
 
 
 @pytest.fixture(autouse=True)
@@ -105,7 +110,7 @@ def test_two_concurrent_build_market_analysis_calls_fetch_only_once(monkeypatch)
         # genuinely racing on the SAME build_market_analysis() execution,
         # not just happening to run sequentially fast enough to look ok.
         time_module.sleep(0.05)
-        freq = {"1w": "1W", "1d": "1D", "4h": "4h", "1h": "1h", "15m": "15min"}.get(timeframe, "1h")
+        freq = _FREQ_BY_INTERVAL.get(timeframe, "1h")
         return _zigzag_ohlc(2400.0, 2.0, 220, freq)
 
     monkeypatch.setattr(mo, "get_twelvedata_ohlc", fake_get_twelvedata_ohlc)

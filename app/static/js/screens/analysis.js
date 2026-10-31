@@ -677,6 +677,13 @@
     if (a.price != null) {
       wrap.appendChild(mkEl("div", "sb-text", "💲 Цена: " + fmtPrice(a.price) + " · " + (a.price_time_utc || "—") + " UTC"));
     }
+    // Only set by the backend while "now" itself falls inside the
+    // Fri17:00-Sun17:00 (America/New_York) closed-market window — never
+    // during the trading week. Mirrors market_closed_banner from
+    // _build_market_analysis_impl (app/market_analysis.py).
+    if (a.market_closed_banner) {
+      wrap.appendChild(mkEl("div", "sb-text", a.market_closed_banner));
+    }
 
     // 1. Verdict — акцентный баннер (зелёный для Favorable, жёлтый для Wait)
     // Verdict status: green for Conditions Favorable, yellow for Wait for Confirmation, gray for Better to Wait

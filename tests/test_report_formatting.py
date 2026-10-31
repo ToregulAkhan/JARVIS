@@ -92,6 +92,21 @@ def test_context_line_no_confluence_no_divergence():
     assert "дивергенция" not in line
 
 
+def test_core_report_shows_market_closed_banner_when_set():
+    ma = _base_ma(market_closed_banner="⚠️ Рынок закрыт (выходные). Анализ по закрытию пятницы, цена: 3875.35 · пятница 23:45 (GMT+5)")
+    core = _format_core_report(ma)
+    assert "⚠️ Рынок закрыт (выходные)" in core
+    lines = core.split("\n")
+    price_idx = next(i for i, l in enumerate(lines) if l.startswith("💲 Цена:"))
+    assert lines[price_idx + 1].startswith("⚠️ Рынок закрыт")
+
+
+def test_core_report_omits_market_closed_banner_when_market_open():
+    ma = _base_ma()  # _base_ma doesn't set market_closed_banner -> defaults to absent/None
+    core = _format_core_report(ma)
+    assert "Рынок закрыт" not in core
+
+
 def test_core_report_no_longer_has_removed_blocks():
     ma = _base_ma()
     core = _format_core_report(ma)

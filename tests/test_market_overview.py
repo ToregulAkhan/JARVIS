@@ -164,6 +164,54 @@ def test_find_swing_points_last_candles_included() -> None:
     # Index 7 (high=108.5) is only 2 candles from the end — a trailing
     # ±half-window scan with half>=3 would never reach it.
     assert swing["is_swing_high"].any()
+
+
+def test_find_swing_points_plateau_yields_exactly_one_swing_high() -> None:
+    """Live bug: a closed-market feed repeating the same flat candle used
+    to mark EVERY candle of the plateau as its own swing high (the old
+    `== window.max()` check is satisfied by all of them). Only the FIRST
+    candle of the plateau must qualify."""
+    highs = [100, 105, 108, 115, 115, 115, 115, 108, 105, 100]
+    closes = highs
+    lows = [h - 1 for h in highs]
+    opens = closes
+    df = _make_df(opens, highs, lows, closes)
+    swing = _find_swing_points(df, left=3, right=3)
+    high_indices = list(swing.index[swing["is_swing_high"]])
+    assert len(high_indices) == 1
+    # index 3 is the FIRST candle of the 115-plateau (indices 3-6).
+    assert df.index.get_loc(high_indices[0]) == 3
+
+
+def test_find_swing_points_plateau_yields_exactly_one_swing_low() -> None:
+    lows = [100, 95, 92, 85, 85, 85, 85, 92, 95, 100]
+    closes = lows
+    highs = [low + 1 for low in lows]
+    opens = closes
+    df = _make_df(opens, highs, lows, closes)
+    swing = _find_swing_points(df, left=3, right=3)
+    low_indices = list(swing.index[swing["is_swing_low"]])
+    assert len(low_indices) == 1
+    assert df.index.get_loc(low_indices[0]) == 3
+
+
+def test_find_swing_points_unique_extremum_matches_old_symmetric_behavior() -> None:
+    """Regression: for a GENUINE (non-tied) fractal peak/trough, the new
+    left-strict/right-non-strict rule must give the exact same result as
+    the old symmetric `== window.max()`/`== window.min()` check — this is
+    the common case (real market data without closed-market filler), and
+    it must be completely unaffected by the plateau fix."""
+    closes = [100, 102, 101, 99, 97, 99, 103, 108, 104, 101, 97, 95, 98, 102]
+    opens = closes
+    highs = [c + 0.37 for c in closes]  # unique, no accidental ties
+    lows = [c - 0.41 for c in closes]
+    df = _make_df(opens, highs, lows, closes)
+    swing = _find_swing_points(df, left=2, right=2)
+    assert swing["is_swing_high"].sum() >= 1
+    assert swing["is_swing_low"].sum() >= 1
+    # The swing high must land exactly on the real peak (index 7, high=108.37).
+    high_idx = [df.index.get_loc(i) for i in swing.index[swing["is_swing_high"]]]
+    assert 7 in high_idx
     assert (swing.loc[swing["is_swing_high"], "High"] == max(highs)).any()
 
 

@@ -36,6 +36,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -159,6 +160,91 @@ def _closed_candles(df: pd.DataFrame, interval: str) -> pd.DataFrame:
     if last_open + duration > now:
         return df.iloc[:-1]
     return df
+
+
+# Gold/XAU trading week convention: closed from Friday 17:00 to Sunday
+# 17:00 America/New_York (COMEX/FX standard) -- zoneinfo, not a fixed UTC
+# offset, since the US DST boundary (e.g. 2026-11-01) shifts the UTC
+# equivalent of "17:00 NY" by an hour either side of it.
+_NY_TZ = ZoneInfo("America/New_York")
+
+
+def _is_closed_market_time(ts: pd.Timestamp) -> bool:
+    """Whether `ts` (a candle's OPEN time) falls inside the weekly closed
+    window. Naive timestamps are treated as UTC (matches _closed_candles'
+    own convention for Twelve Data)."""
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")
+    ny = ts.tz_convert(_NY_TZ)
+    weekday = ny.weekday()  # Mon=0 ... Sun=6
+    if weekday == 5:  # Saturday: closed all day
+        return True
+    if weekday == 4:  # Friday: closed from 17:00 NY
+        return ny.hour >= 17
+    if weekday == 6:  # Sunday: closed until 17:00 NY
+        return ny.hour < 17
+    return False
+
+
+def _drop_closed_market_candles(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop every candle whose OPEN time falls inside the closed-market
+    window (see _is_closed_market_time) -- gold doesn't trade then, so any
+    bar a feed still emits there (flat filler, repeated last price, or an
+    artificial "Saturday" daily/weekly bar) is not real price action and
+    must never reach a detector. Candles OUTSIDE the window are never
+    touched here, even if flat -- a flat bar on a real trading day can be
+    genuine low-volatility price action, not filler, so only being INSIDE
+    the closed window (not flatness itself) is what disqualifies a candle;
+    since every closed-window candle is dropped regardless of its OHLC
+    shape, a flat one inside the window is dropped by the very same rule,
+    with nothing left over for a separate flat-only check to do.
+
+    No-op for frames without a real DatetimeIndex (e.g. synthetic test
+    frames using a plain positional index) -- there's no timestamp to
+    classify, so nothing is dropped."""
+    if df is None or df.empty:
+        return df
+    idx = df.index
+    if not isinstance(idx, pd.DatetimeIndex):
+        return df
+    idx_utc = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    ny = idx_utc.tz_convert(_NY_TZ)
+    weekday = ny.weekday
+    hour = ny.hour
+    closed_mask = (weekday == 5) | ((weekday == 4) & (hour >= 17)) | ((weekday == 6) & (hour < 17))
+    return df[~closed_mask]
+
+
+_WEEKDAY_NOMINATIVE_RU = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+_WEEKDAY_GENITIVE_RU = ["понедельника", "вторника", "среды", "четверга", "пятницы", "субботы", "воскресенья"]
+
+
+def _market_closed_banner(
+    now_utc: pd.Timestamp, price: float, price_time_utc: pd.Timestamp | None, offset_hours: int,
+) -> str | None:
+    """"⚠️ Рынок закрыт (выходные)..." banner — shown only while `now_utc`
+    itself falls inside the closed-market window (see
+    _is_closed_market_time), i.e. only while the user is actually looking
+    at a Friday-close snapshot, never during the trading week. `price`/
+    `price_time_utc` MUST come from the weekend-filtered candle cascade
+    (see _build_market_analysis_impl), not the raw "freshest candle" one —
+    otherwise this would just restate the same stale weekend filler price
+    it's meant to warn about."""
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.tz_localize("UTC")
+    if not _is_closed_market_time(now_utc):
+        return None
+    if price_time_utc is None:
+        return f"⚠️ Рынок закрыт (выходные). Анализ по последней доступной цене: {price:.2f}"
+    if price_time_utc.tzinfo is None:
+        price_time_utc = price_time_utc.tz_localize("UTC")
+    local_dt = price_time_utc.tz_convert(timezone(timedelta(hours=offset_hours)))
+    weekday_idx = local_dt.weekday()
+    return (
+        f"⚠️ Рынок закрыт (выходные). Анализ по закрытию {_WEEKDAY_GENITIVE_RU[weekday_idx]}, "
+        f"цена: {price:.2f} · {_WEEKDAY_NOMINATIVE_RU[weekday_idx]} {local_dt.strftime('%H:%M')} "
+        f"(GMT+{offset_hours})"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -289,6 +375,13 @@ def _find_impulse_leg_range(
     swing high and the most recent significant swing low (the actual last
     impulse leg), instead of just the 2 nearest swing points in each
     direction.
+
+    Left-strict / right-non-strict comparison (see _find_swing_points for
+    the full rationale): on a plateau of equal values this keeps only the
+    FIRST candle of the plateau as the match, instead of every member of
+    the plateau overwriting `last_high_idx`/`last_low_idx` in turn (which
+    the old symmetric `== window.max()` check did, silently ending on the
+    LAST, most arbitrary, member).
     """
     if df is None or len(df) < 5:
         return current_price * 1.01, current_price * 0.99
@@ -302,11 +395,11 @@ def _find_impulse_leg_range(
     last_low_idx: int | None = None
 
     for i in range(half, n - half):
-        window_high = highs[i - half : i + half + 1]
-        window_low = lows[i - half : i + half + 1]
-        if highs[i] == window_high.max():
+        left_high, right_high = highs[i - half : i], highs[i + 1 : i + half + 1]
+        left_low, right_low = lows[i - half : i], lows[i + 1 : i + half + 1]
+        if highs[i] > left_high.max() and (right_high.size == 0 or highs[i] >= right_high.max()):
             last_high_idx = i
-        if lows[i] == window_low.min():
+        if lows[i] < left_low.min() and (right_low.size == 0 or lows[i] <= right_low.min()):
             last_low_idx = i
 
     if last_high_idx is not None and last_low_idx is not None:
@@ -2608,24 +2701,37 @@ def _build_market_analysis_impl() -> dict:
     h1, h1_source = raw["1H"]
     m15, m15_source = raw["15M"]
 
-    # Current price always comes from the freshest RAW (not closed-filtered)
-    # candle — a still-forming candle is a perfectly valid price quote. The
-    # SAME candle's timestamp is kept alongside it (item: single current
-    # price) so the report can show exactly which candle the price (and
-    # every distance computed from it) is as of.
-    if not m15.empty:
-        current_price, price_time = float(m15["Close"].iloc[-1]), m15.index[-1]
-    elif not h1.empty:
-        current_price, price_time = float(h1["Close"].iloc[-1]), h1.index[-1]
-    elif not h4.empty:
-        current_price, price_time = float(h4["Close"].iloc[-1]), h4.index[-1]
-    elif not daily.empty:
-        current_price, price_time = float(daily["Close"].iloc[-1]), daily.index[-1]
-    elif not weekly.empty:
-        current_price, price_time = float(weekly["Close"].iloc[-1]), weekly.index[-1]
+    # Weekend/closed-market filter FIRST, before anything (including the
+    # "current price" cascade below) reads these frames — a still-forming
+    # candle is a valid quote on a trading day, but a candle a feed keeps
+    # emitting through Friday 17:00-Sunday 17:00 America/New_York isn't
+    # real price action at all (see _drop_closed_market_candles).
+    weekly_w = _drop_closed_market_candles(weekly)
+    daily_w = _drop_closed_market_candles(daily)
+    h4_w = _drop_closed_market_candles(h4)
+    h1_w = _drop_closed_market_candles(h1)
+    m15_w = _drop_closed_market_candles(m15)
+
+    # Current price always comes from the freshest WEEKEND-FILTERED candle
+    # — a still-forming candle is a perfectly valid price quote on a
+    # trading day, but a weekend filler row never is. The SAME candle's
+    # timestamp is kept alongside it (item: single current price) so the
+    # report can show exactly which candle the price (and every distance
+    # computed from it) is as of.
+    if not m15_w.empty:
+        current_price, price_time = float(m15_w["Close"].iloc[-1]), m15_w.index[-1]
+    elif not h1_w.empty:
+        current_price, price_time = float(h1_w["Close"].iloc[-1]), h1_w.index[-1]
+    elif not h4_w.empty:
+        current_price, price_time = float(h4_w["Close"].iloc[-1]), h4_w.index[-1]
+    elif not daily_w.empty:
+        current_price, price_time = float(daily_w["Close"].iloc[-1]), daily_w.index[-1]
+    elif not weekly_w.empty:
+        current_price, price_time = float(weekly_w["Close"].iloc[-1]), weekly_w.index[-1]
     else:
         current_price, price_time = 0.0, None
 
+    price_time_utc = None
     if price_time is not None:
         price_time_utc = pd.Timestamp(price_time)
         if price_time_utc.tzinfo is not None:
@@ -2634,11 +2740,15 @@ def _build_market_analysis_impl() -> dict:
     else:
         price_time_str = "—"
 
-    weekly_c = _closed_candles(weekly, "1w")
-    daily_c = _closed_candles(daily, "1d")
-    h4_c = _closed_candles(h4, "4h")
-    h1_c = _closed_candles(h1, "1h")
-    m15_c = _closed_candles(m15, "15m")
+    market_closed_banner = _market_closed_banner(
+        pd.Timestamp.now(tz="UTC"), current_price, price_time_utc, settings.USER_TIMEZONE_OFFSET_HOURS,
+    )
+
+    weekly_c = _closed_candles(weekly_w, "1w")
+    daily_c = _closed_candles(daily_w, "1d")
+    h4_c = _closed_candles(h4_w, "4h")
+    h1_c = _closed_candles(h1_w, "1h")
+    m15_c = _closed_candles(m15_w, "15m")
 
     # --- per-timeframe structure + recency ---
     tf_frames = {"Weekly": weekly_c, "Daily": daily_c, "4H": h4_c, "1H": h1_c, "15M": m15_c}
@@ -2759,6 +2869,7 @@ def _build_market_analysis_impl() -> dict:
         "name": cfg["name"] if cfg else "Gold",
         "price": round(current_price, 2),
         "price_time_utc": price_time_str,
+        "market_closed_banner": market_closed_banner,
         "verdict_label": verdict_label,
         "verdict_reason": verdict_reason,
         "structures": structures,
@@ -2881,6 +2992,10 @@ def _format_core_report(ma: dict) -> str:
         "═══════════════════════════════",
         source_label,
         f"💲 Цена: {ma.get('price', 0.0):.2f} · {ma.get('price_time_utc', '—')} UTC",
+    ]
+    if ma.get("market_closed_banner"):
+        lines.append(ma["market_closed_banner"])
+    lines += [
         "",
         "🎯 <b>Вердикт</b>",
         f"{_verdict_label_ru(ma['verdict_label'])} — {ma['verdict_reason']}",

@@ -319,3 +319,25 @@ test('group trailer: a standalone event keeps its own reaction line and shows no
   assert.equal((text.match(/Реакция золота/g) || []).length, 1, text);
   assert.ok(!text.includes('Общий вердикт'), text);
 });
+
+test('shows the market-closed banner line right under the price when the backend sets it', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    market_closed_banner: '⚠️ Рынок закрыт (выходные). Анализ по закрытию пятницы, цена: 3875.35 · пятница 23:45 (GMT+5)',
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Рынок закрыт (выходные)'), text);
+});
+
+test('omits the market-closed banner line when the backend does not set it', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({});
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(!text.includes('Рынок закрыт'), text);
+});
