@@ -15,10 +15,13 @@ import pandas as pd
 import pytest
 
 from app.market_analysis import (
+    _atr,
     _detect_structure_with_recency,
     _drop_closed_market_candles,
     _is_closed_market_time,
+    _is_fully_closed_span,
     _market_closed_banner,
+    _merge_sunday_fragment_into_next_bar,
 )
 
 
@@ -172,3 +175,168 @@ def test_market_closed_banner_localizes_naive_timestamps_as_utc():
     price_time = pd.Timestamp("2026-10-30T18:45:00")  # naive
     banner = _market_closed_banner(now, 3875.35, price_time, 5)
     assert banner is not None
+
+
+# ---------------------------------------------------------------------------
+# Live-bug follow-up: a boundary-crossing Sunday/4H fragment has REAL
+# trading in it and must never be dropped outright -- only a bar FULLY
+# contained in the closed window (or flat) may be. D1 merges the
+# surviving fragment into the next trading day instead of leaving it as
+# its own (range-understating) bar.
+# ---------------------------------------------------------------------------
+
+from datetime import timedelta  # noqa: E402
+
+
+def _daily_frame(rows: list[tuple[str, float, float, float, float]]) -> pd.DataFrame:
+    """rows: (iso_date, open, high, low, close), one UTC-midnight bar each."""
+    idx = pd.DatetimeIndex([pd.Timestamp(r[0], tz="UTC") for r in rows])
+    return pd.DataFrame(
+        {"Open": [r[1] for r in rows], "High": [r[2] for r in rows],
+         "Low": [r[3] for r in rows], "Close": [r[4] for r in rows]},
+        index=idx,
+    )
+
+
+def test_is_fully_closed_span_sunday_d1_is_not_fully_closed():
+    """A Sunday-dated D1 bar's 24h span runs past the Sun17:00 NY
+    reopen -- it has real trading in its last ~3-7 hours, so it must NOT
+    read as fully closed."""
+    open_ts = pd.Timestamp("2026-10-18T00:00:00Z")  # Sunday, EDT period
+    assert _is_fully_closed_span(open_ts, timedelta(days=1)) is False
+
+
+def test_is_fully_closed_span_saturday_d1_is_fully_closed():
+    open_ts = pd.Timestamp("2026-10-17T00:00:00Z")  # Saturday
+    assert _is_fully_closed_span(open_ts, timedelta(days=1)) is True
+
+
+def test_is_fully_closed_span_4h_sunday_2000_utc_not_closed_edt():
+    """From the task spec: 4H bar opening Sunday 20:00 UTC during EDT —
+    crosses the Sun17:00 EDT (=21:00 UTC) reopen, must not be fully closed."""
+    open_ts = pd.Timestamp("2026-10-18T20:00:00Z")  # Sunday, EDT period
+    assert _is_fully_closed_span(open_ts, timedelta(hours=4)) is False
+
+
+def test_is_fully_closed_span_4h_sunday_2100_utc_not_closed_est():
+    """Same shape, one hour later, in the EST period (after the Nov 1
+    2026 DST transition) -- the window boundary itself shifted by an
+    hour (22:00 UTC instead of 21:00), but the bar still crosses it."""
+    open_ts = pd.Timestamp("2026-11-08T21:00:00Z")  # Sunday, EST period
+    assert _is_fully_closed_span(open_ts, timedelta(hours=4)) is False
+
+
+def test_is_fully_closed_span_never_true_for_weekly_duration():
+    """A W1 bar's 7-day span can't ever be fully closed -- even a
+    Sunday-dated or Saturday-dated one -- the window is only ~48h."""
+    for open_str in ("2026-10-18T00:00:00Z", "2026-10-17T00:00:00Z"):
+        assert _is_fully_closed_span(pd.Timestamp(open_str), timedelta(weeks=1)) is False
+
+
+def test_drop_closed_market_candles_with_interval_keeps_sunday_d1_fragment():
+    """The Sunday fragment survives the drop (not fully closed); the
+    fully-closed Saturday bar is removed."""
+    df = _daily_frame([
+        ("2026-10-16", 4173.5, 4198.9, 4147.5, 4168.2),  # Friday
+        ("2026-10-17", 4168.2, 4169.4, 4163.5, 4164.7),  # Saturday -- fully closed
+        ("2026-10-18", 4164.7, 4165.7, 4164.6, 4165.5),  # Sunday fragment -- real trading
+        ("2026-10-19", 4165.5, 4190.1, 4137.0, 4141.5),  # Monday
+    ])
+    out = _drop_closed_market_candles(df, "1d")
+    assert "2026-10-17" not in [ts.strftime("%Y-%m-%d") for ts in out.index]
+    assert "2026-10-18" in [ts.strftime("%Y-%m-%d") for ts in out.index]
+
+
+def test_drop_closed_market_candles_with_interval_4h_sunday_not_dropped():
+    idx = pd.DatetimeIndex([pd.Timestamp("2026-10-18T20:00:00Z")])
+    df = pd.DataFrame({"Open": [100.0], "High": [101.0], "Low": [99.0], "Close": [100.5]}, index=idx)
+    out = _drop_closed_market_candles(df, "4h")
+    assert len(out) == 1
+
+
+def test_merge_sunday_fragment_reduces_row_count_and_widens_monday_range():
+    """Merging removes the Sunday row entirely (folded into Monday) --
+    fewer rows than before -- and Monday's High/Low widen to cover
+    whatever the Sunday fragment reached beyond them."""
+    df = _daily_frame([
+        ("2026-10-16", 4173.5, 4198.9, 4147.5, 4168.2),  # Friday
+        ("2026-10-18", 4164.7, 4200.0, 4160.0, 4165.5),  # Sunday fragment: High 4200 > Monday's 4190.1
+        ("2026-10-19", 4165.5, 4190.1, 4137.0, 4141.5),  # Monday
+    ])
+    merged = _merge_sunday_fragment_into_next_bar(df)
+    assert len(merged) == 2  # Friday, Monday(merged) -- Sunday no longer its own row
+    monday = merged.loc[pd.Timestamp("2026-10-19", tz="UTC")]
+    assert monday["Open"] == 4164.7  # Sunday's own open
+    assert monday["High"] == 4200.0  # widened by Sunday's higher high
+    assert monday["Low"] == 4137.0  # Monday's own low was already lower
+    assert monday["Close"] == 4141.5  # Monday's own close
+
+
+def test_merge_sunday_fragment_noop_when_fragment_is_the_last_row():
+    """A still-forming trailing Sunday fragment with nothing after it yet
+    must be left alone, not dropped or merged into nothing."""
+    df = _daily_frame([
+        ("2026-10-16", 4173.5, 4198.9, 4147.5, 4168.2),  # Friday
+        ("2026-10-18", 4164.7, 4165.7, 4164.6, 4165.5),  # Sunday fragment, nothing after it yet
+    ])
+    merged = _merge_sunday_fragment_into_next_bar(df)
+    assert len(merged) == 2
+
+
+def test_merge_then_atr_is_higher_than_leaving_the_fragment_as_its_own_bar():
+    """ATR on a series where Sunday fragments are MERGED into Monday must
+    be higher than on the same series with the fragments left as their
+    own (near-zero-range) standalone rows -- a tiny fragment sitting in
+    the rolling(14) window as its own sample pulls the average down."""
+    data = [
+        ("2026-09-28", 4000.0, 4050.0, 3995.0, 4015.0),
+        ("2026-09-29", 4015.0, 4075.0, 4010.0, 4033.0),
+        ("2026-09-30", 4033.0, 4078.0, 4028.0, 4046.5),
+        ("2026-10-01", 4046.5, 4101.5, 4041.5, 4063.0),
+        ("2026-10-02", 4063.0, 4128.0, 4058.0, 4082.5),
+        ("2026-10-04", 4082.5, 4083.5, 4082.0, 4082.8),  # Sunday fragment: tiny range
+        ("2026-10-05", 4082.8, 4082.0, 4027.0, 4057.8),  # Monday: High LOWER than Sunday's 4083.5
+        ("2026-10-06", 4057.8, 4117.8, 4052.8, 4075.8),
+        ("2026-10-07", 4075.8, 4120.8, 4070.8, 4089.3),
+        ("2026-10-08", 4089.3, 4144.3, 4084.3, 4105.8),
+        ("2026-10-09", 4105.8, 4170.8, 4100.8, 4125.3),
+        ("2026-10-11", 4125.3, 4126.3, 4124.8, 4125.5),  # Sunday fragment: tiny range
+        ("2026-10-12", 4125.5, 4175.5, 4075.5, 4100.5),
+        ("2026-10-13", 4100.5, 4160.5, 4095.5, 4118.0),
+        ("2026-10-14", 4118.0, 4178.0, 4113.0, 4135.5),
+        ("2026-10-15", 4135.5, 4195.5, 4130.5, 4153.0),
+        ("2026-10-16", 4153.0, 4213.0, 4148.0, 4170.5),
+    ]
+    df = _daily_frame(data)
+
+    kept_separate = _atr(df)
+    merged_df = _merge_sunday_fragment_into_next_bar(df)
+    atr_merged = _atr(merged_df)
+
+    assert len(merged_df) == len(df) - 2  # both Sunday fragments folded away
+    assert atr_merged > kept_separate
+
+
+def test_regression_weekday_only_daily_data_unaffected_by_new_rule():
+    """No weekend bars at all -- drop + merge must be a complete no-op,
+    identical to the data going in."""
+    data = [
+        ("2026-10-12", 4194.25, 4217.47, 4154.60, 4171.69),
+        ("2026-10-13", 4171.69, 4200.64, 4147.01, 4157.95),
+        ("2026-10-14", 4161.00, 4170.48, 4073.44, 4105.70),
+        ("2026-10-15", 4105.20, 4177.59, 4099.77, 4156.11),
+        ("2026-10-16", 4173.55, 4198.87, 4147.48, 4168.17),
+    ]
+    df = _daily_frame(data)
+    out = _merge_sunday_fragment_into_next_bar(_drop_closed_market_candles(df, "1d"))
+    pd.testing.assert_frame_equal(out, df)
+
+
+def test_weekly_bars_with_sunday_or_monday_label_both_kept():
+    idx = pd.DatetimeIndex([pd.Timestamp("2026-10-18T00:00:00Z"), pd.Timestamp("2026-10-19T00:00:00Z")])
+    df = pd.DataFrame(
+        {"Open": [4100.0, 4105.0], "High": [4250.0, 4260.0], "Low": [4050.0, 4055.0], "Close": [4150.0, 4160.0]},
+        index=idx,
+    )
+    out = _drop_closed_market_candles(df, "1w")
+    assert len(out) == 2

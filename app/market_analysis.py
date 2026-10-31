@@ -186,18 +186,48 @@ def _is_closed_market_time(ts: pd.Timestamp) -> bool:
     return False
 
 
-def _drop_closed_market_candles(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop every candle whose OPEN time falls inside the closed-market
-    window (see _is_closed_market_time) -- gold doesn't trade then, so any
-    bar a feed still emits there (flat filler, repeated last price, or an
-    artificial "Saturday" daily/weekly bar) is not real price action and
-    must never reach a detector. Candles OUTSIDE the window are never
-    touched here, even if flat -- a flat bar on a real trading day can be
-    genuine low-volatility price action, not filler, so only being INSIDE
-    the closed window (not flatness itself) is what disqualifies a candle;
-    since every closed-window candle is dropped regardless of its OHLC
-    shape, a flat one inside the window is dropped by the very same rule,
-    with nothing left over for a separate flat-only check to do.
+_MAX_CLOSED_WINDOW_SPAN = timedelta(hours=49)  # Fri17:00-Sun17:00 NY, +1h slack for DST
+
+
+def _is_fully_closed_span(open_ts: pd.Timestamp, duration: timedelta) -> bool:
+    """Whether the ENTIRE [open, open+duration) span of a candle lies
+    inside the closed-market window -- i.e. there was no real trading at
+    ANY point during it, not just at its open. A candle that only
+    PARTIALLY overlaps the window (its open is closed, but trading
+    resumes before it ends -- e.g. a Sunday-dated D1/4H bar, or a Friday
+    bar that closes mid-evening) must NOT be treated as fully closed.
+
+    Bars whose nominal duration is >= the window's own span (Weekly) can
+    NEVER be fully closed -- without this guard, checking just the two
+    endpoints would alias: a W1 bar's open+7days lands on the exact same
+    weekday/hour one week later, which could itself read as "closed"
+    purely from the window's weekly periodicity, even though the 7-day
+    span in between is overwhelmingly real trading."""
+    if duration >= _MAX_CLOSED_WINDOW_SPAN:
+        return False
+    if open_ts.tzinfo is None:
+        open_ts = open_ts.tz_localize("UTC")
+    end_ts = open_ts + duration - pd.Timedelta(seconds=1)
+    return _is_closed_market_time(open_ts) and _is_closed_market_time(end_ts)
+
+
+def _drop_closed_market_candles(df: pd.DataFrame, interval: str | None = None) -> pd.DataFrame:
+    """Drop candles that have NO real trading in them at all -- either
+    the candle's whole span lies inside the closed-market window (see
+    _is_fully_closed_span), or its open does and it's flat
+    (Open==High==Low==Close), which is itself proof nothing happened in
+    it regardless of span. A candle that only PARTIALLY overlaps the
+    window (e.g. a Sunday-dated D1/4H bar whose open is closed but which
+    runs into real trading before it ends) is NEVER dropped here --
+    D1 handles that case by merging the fragment forward instead (see
+    _merge_sunday_fragment_into_next_bar), never by discarding it.
+
+    `interval` ("1w"/"1d"/"4h"/"1h"/"15m", matching _TIMEFRAME_DURATIONS)
+    selects the full-containment check; without it (back-compat for
+    callers that don't know their own timeframe), falls back to the
+    simpler "drop if open is in the window" rule -- equivalent in
+    practice for intraday granularities, which never meaningfully
+    straddle the window boundary.
 
     No-op for frames without a real DatetimeIndex (e.g. synthetic test
     frames using a plain positional index) -- there's no timestamp to
@@ -211,8 +241,62 @@ def _drop_closed_market_candles(df: pd.DataFrame) -> pd.DataFrame:
     ny = idx_utc.tz_convert(_NY_TZ)
     weekday = ny.weekday
     hour = ny.hour
-    closed_mask = (weekday == 5) | ((weekday == 4) & (hour >= 17)) | ((weekday == 6) & (hour < 17))
-    return df[~closed_mask]
+    open_is_closed = pd.Series(
+        (weekday == 5) | ((weekday == 4) & (hour >= 17)) | ((weekday == 6) & (hour < 17)), index=df.index,
+    )
+    is_flat = (df["Open"] == df["High"]) & (df["High"] == df["Low"]) & (df["Low"] == df["Close"])
+
+    duration = _TIMEFRAME_DURATIONS.get(interval) if interval else None
+    if duration is None:
+        drop_mask = open_is_closed
+    else:
+        fully_closed = pd.Series(
+            [_is_fully_closed_span(ts, duration) for ts in idx_utc], index=df.index,
+        )
+        drop_mask = fully_closed | (is_flat & open_is_closed)
+    return df[~drop_mask]
+
+
+def _merge_sunday_fragment_into_next_bar(df: pd.DataFrame) -> pd.DataFrame:
+    """D1-only: a boundary-crossing Sunday fragment (its open is in the
+    closed window, but it survived _drop_closed_market_candles because
+    real trading resumes before it ends) must not stand alone as its own
+    bar -- a ~3-7h partial session masquerading as a full trading day
+    would understate its True Range relative to a real full day,
+    skewing ATR(D1) low. Merge it into the FOLLOWING bar instead: Open
+    stays the fragment's own open, High/Low become the combined extremes,
+    Close becomes the following bar's close, Volume (if present) summed.
+    Never drops the fragment outright -- its range is still real data,
+    just not a standalone trading day."""
+    if df is None or df.empty or len(df) < 2:
+        return df
+    idx = df.index
+    if not isinstance(idx, pd.DatetimeIndex):
+        return df
+    idx_utc = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+    is_fragment = [_is_closed_market_time(ts) for ts in idx_utc]
+
+    rows = df.to_dict("records")
+    out_rows: list[dict] = []
+    out_index: list = []
+    i, n = 0, len(rows)
+    while i < n:
+        if is_fragment[i] and i + 1 < n:
+            fragment, following = rows[i], rows[i + 1]
+            merged = dict(following)
+            merged["Open"] = fragment["Open"]
+            merged["High"] = max(fragment["High"], following["High"])
+            merged["Low"] = min(fragment["Low"], following["Low"])
+            if "Volume" in fragment and "Volume" in following:
+                merged["Volume"] = fragment["Volume"] + following["Volume"]
+            out_rows.append(merged)
+            out_index.append(df.index[i + 1])
+            i += 2
+        else:
+            out_rows.append(rows[i])
+            out_index.append(df.index[i])
+            i += 1
+    return pd.DataFrame(out_rows, index=pd.DatetimeIndex(out_index, name=df.index.name))
 
 
 _WEEKDAY_SHORT_RU = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
@@ -2710,11 +2794,14 @@ def _build_market_analysis_impl() -> dict:
     # candle is a valid quote on a trading day, but a candle a feed keeps
     # emitting through Friday 17:00-Sunday 17:00 America/New_York isn't
     # real price action at all (see _drop_closed_market_candles).
-    weekly_w = _drop_closed_market_candles(weekly)
-    daily_w = _drop_closed_market_candles(daily)
-    h4_w = _drop_closed_market_candles(h4)
-    h1_w = _drop_closed_market_candles(h1)
-    m15_w = _drop_closed_market_candles(m15)
+    weekly_w = _drop_closed_market_candles(weekly, "1w")
+    # Daily: a boundary-crossing Sunday fragment survives the drop (its
+    # span isn't FULLY closed) but must never stand alone as its own
+    # "trading day" -- merge it into Monday instead of discarding it.
+    daily_w = _merge_sunday_fragment_into_next_bar(_drop_closed_market_candles(daily, "1d"))
+    h4_w = _drop_closed_market_candles(h4, "4h")
+    h1_w = _drop_closed_market_candles(h1, "1h")
+    m15_w = _drop_closed_market_candles(m15, "15m")
 
     # Current price always comes from the freshest WEEKEND-FILTERED candle
     # — a still-forming candle is a perfectly valid price quote on a
