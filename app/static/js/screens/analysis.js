@@ -256,7 +256,13 @@
         var changes = ev.reaction.windows.map(function (w) {
           return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + formatReactionHoursRu(w.hours);
         }).join(" / ");
-        var label = REACTION_LABELS_RU[ev.reaction.reaction_type] || "нет данных";
+        // "neutral" + a ⚪ verdict means there was no expectation to react
+        // to in the first place -- use "без вердикта" instead of the
+        // shared "нейтральное ожидание" label (which fits a genuinely
+        // neutral-expected News item, not a calendar event with no verdict).
+        var label = (ev.reaction.reaction_type === "neutral" && emoji === "⚪")
+          ? "без вердикта"
+          : (REACTION_LABELS_RU[ev.reaction.reaction_type] || "нет данных");
         var reactionLine = "   📊 Реакция золота: " + changes + " · " + label;
         if (ev.reaction.shared_news_count > 1) {
           reactionLine += " · общая реакция для " + pluralEventsRu(ev.reaction.shared_news_count);

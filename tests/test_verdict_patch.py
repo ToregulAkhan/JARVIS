@@ -67,6 +67,104 @@ def test_verdict_bearish_wait_premium():
     assert verdict_label == "⚠️ Favorable Bias, Wait for Confirmation"
 
 
+# ---------------------------------------------------------------------------
+# verdict_reason only names what actually contradicts the bias — zone-only,
+# momentum-only, both, for bullish and bearish bias.
+# ---------------------------------------------------------------------------
+
+
+def test_verdict_reason_bearish_discount_zone_only_no_momentum_mention():
+    """Bearish bias + Discount Zone, momentum agrees (Bearish) -> only the
+    zone contradiction is named, momentum is never mentioned."""
+    _, reason = _build_verdict(
+        agree_count=3,
+        overall_bias="bearish",
+        confluence_text="Bearish OB + Bearish FVG near 2390",
+        divergence_text=None,
+        premium_discount="Discount Zone",
+        momentum_label="Strong Bearish",
+    )
+    assert "цена в дисконте — невыгодное место для продаж, дождитесь отката вверх/подтверждения" in reason
+    assert "моментум" not in reason
+
+
+def test_verdict_reason_bullish_premium_zone_only_no_momentum_mention():
+    """Bullish bias + Premium Zone, momentum agrees (Bullish) -> only the
+    zone contradiction is named, momentum is never mentioned."""
+    _, reason = _build_verdict(
+        agree_count=3,
+        overall_bias="bullish",
+        confluence_text="Bullish OB + Bullish FVG near 2410",
+        divergence_text=None,
+        premium_discount="Premium Zone",
+        momentum_label="Strong Bullish",
+    )
+    assert "цена в премиуме — невыгодное место для покупок, дождитесь отката вниз" in reason
+    assert "моментум" not in reason
+
+
+def test_verdict_reason_bearish_momentum_only_no_zone_mention():
+    """Bearish bias, zone is Equilibrium (no zone contradiction), but
+    momentum is Bullish (contradicts) -> only momentum is named."""
+    _, reason = _build_verdict(
+        agree_count=3,
+        overall_bias="bearish",
+        confluence_text="Bearish OB + Bearish FVG near 2390",
+        divergence_text=None,
+        premium_discount="Equilibrium",
+        momentum_label="Strong Bullish",
+    )
+    assert "моментум против смещения" in reason
+    assert "дисконт" not in reason
+    assert "премиум" not in reason
+
+
+def test_verdict_reason_bullish_momentum_only_no_zone_mention():
+    """Bullish bias, zone is Equilibrium, but momentum is Bearish
+    (contradicts) -> only momentum is named."""
+    _, reason = _build_verdict(
+        agree_count=3,
+        overall_bias="bullish",
+        confluence_text="Bullish OB + Bullish FVG near 2410",
+        divergence_text=None,
+        premium_discount="Equilibrium",
+        momentum_label="Weak Bearish",
+    )
+    assert "моментум против смещения" in reason
+    assert "дисконт" not in reason
+    assert "премиум" not in reason
+
+
+def test_verdict_reason_bearish_both_zone_and_momentum_contradict():
+    """Bearish bias, Discount Zone AND Bullish momentum both contradict ->
+    both are named in the reason."""
+    _, reason = _build_verdict(
+        agree_count=3,
+        overall_bias="bearish",
+        confluence_text="Bearish OB + Bearish FVG near 2390",
+        divergence_text=None,
+        premium_discount="Discount Zone",
+        momentum_label="Strong Bullish",
+    )
+    assert "цена в дисконте — невыгодное место для продаж" in reason
+    assert "моментум против смещения" in reason
+
+
+def test_verdict_reason_bullish_both_zone_and_momentum_contradict():
+    """Bullish bias, Premium Zone AND Bearish momentum both contradict ->
+    both are named in the reason."""
+    _, reason = _build_verdict(
+        agree_count=3,
+        overall_bias="bullish",
+        confluence_text="Bullish OB + Bullish FVG near 2410",
+        divergence_text=None,
+        premium_discount="Premium Zone",
+        momentum_label="Strong Bearish",
+    )
+    assert "цена в премиуме — невыгодное место для покупок" in reason
+    assert "моментум против смещения" in reason
+
+
 def test_verdict_divergence_wait():
     """Test case: alignment good, confluence good, but bullish divergence contradicts bearish bias."""
     verdict_label, reason = _build_verdict(

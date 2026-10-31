@@ -411,6 +411,28 @@ def test_calendar_reaction_line_uses_minutes_for_sub_hour_window():
     assert "0.25ч" not in line
 
 
+def test_calendar_reaction_line_shows_no_verdict_instead_of_neutral_expectation():
+    """A ⚪ verdict (e.g. "в рамках ожиданий") feeds NEUTRAL as the expected
+    direction into the reaction measurement -- there was never a directional
+    expectation to react to, so the label must say "без вердикта", not the
+    shared "нейтральное ожидание" (which fits a genuinely neutral-expected
+    News item instead)."""
+    reaction = {"status": "ok", "reaction_type": "neutral",
+                "windows": [{"hours": 1, "change_pct": 0.1}]}
+    line = ma._format_calendar_reaction_line(reaction, verdict_emoji="⚪")
+    assert "без вердикта" in line
+    assert "нейтральное ожидание" not in line
+
+
+def test_calendar_reaction_line_keeps_neutral_label_without_verdict_emoji():
+    """Without a verdict_emoji argument (back-compat / other callers), the
+    label falls back to the original shared wording."""
+    reaction = {"status": "ok", "reaction_type": "neutral",
+                "windows": [{"hours": 1, "change_pct": 0.1}]}
+    line = ma._format_calendar_reaction_line(reaction)
+    assert "нейтральное ожидание" in line
+
+
 def test_event_title_used_for_classification_not_combo_display_label(monkeypatch):
     """A merged combo row's "title" is a display label ("CPI m/m + Core CPI
     m/m") that must NEVER be fed to classify_event/verdict_for_event or

@@ -590,13 +590,21 @@ def _build_verdict(
 
     if agree_count >= 3 and confluence_matches_bias and not divergence_contradicts:
         if momentum_contradicts or zone_contradicts:
-            pd_ru = _PREMIUM_DISCOUNT_RU.get(premium_discount, premium_discount)
-            momentum_ru = _MOMENTUM_RU.get(momentum_label, momentum_label)
-            reason = (
-                f"{agree_count}/{total_tf} таймфреймов согласны с {bias_ru}, но цена в зоне "
-                f"«{pd_ru}» при моментуме «{momentum_ru}» — дождитесь отката/"
-                f"подтверждения, прежде чем считать это благоприятным"
-            )
+            if zone_contradicts:
+                zone_clause = (
+                    "цена в дисконте — невыгодное место для продаж, дождитесь отката вверх/подтверждения"
+                    if overall_bias == "bearish"
+                    else "цена в премиуме — невыгодное место для покупок, дождитесь отката вниз"
+                )
+                if momentum_contradicts:
+                    momentum_ru = _MOMENTUM_RU.get(momentum_label, momentum_label)
+                    clause = f"{zone_clause}; к тому же моментум против смещения («{momentum_ru}»)"
+                else:
+                    clause = zone_clause
+            else:
+                momentum_ru = _MOMENTUM_RU.get(momentum_label, momentum_label)
+                clause = f"моментум против смещения («{momentum_ru}») — дождитесь подтверждения"
+            reason = f"{agree_count}/{total_tf} таймфреймов согласны с {bias_ru}, но {clause}"
             return "⚠️ Favorable Bias, Wait for Confirmation", reason
 
         reason = (
@@ -2378,13 +2386,25 @@ def _format_reaction_hours_ru(hours: float) -> str:
     return f"{hours:g}ч"
 
 
-def _format_calendar_reaction_line(reaction: dict | None) -> str | None:
+def _format_calendar_reaction_line(reaction: dict | None, verdict_emoji: str | None = None) -> str | None:
+    """`verdict_emoji` is the event's own verdict (🔴/🟢/⚪), not a property
+    of the reaction itself: a ⚪ verdict feeds "NEUTRAL" as the expected
+    direction into the reaction measurement (see _VERDICT_EMOJI_TO_DIRECTION),
+    which the shared REACTION_LABELS calls "нейтральное ожидание" — correct
+    for a genuinely-neutral-expected NEWS item, but misleading here, since
+    there was never an expectation to react to in the first place. Override
+    that one label to "без вердикта" for calendar events specifically,
+    without touching REACTION_LABELS (still used by the News report for
+    real neutral-expected items)."""
     if not reaction or reaction.get("status") != "ok":
         return None
     changes = " / ".join(
         f"{w['change_pct']:+.2f}% за {_format_reaction_hours_ru(w['hours'])}" for w in reaction["windows"]
     )
-    label = REACTION_LABELS.get(reaction.get("reaction_type"), "нет данных")
+    if reaction.get("reaction_type") == "neutral" and verdict_emoji == "⚪":
+        label = "без вердикта"
+    else:
+        label = REACTION_LABELS.get(reaction.get("reaction_type"), "нет данных")
     line = f"📊 Реакция золота: {changes} · {label}"
     shared = reaction.get("shared_news_count", 1)
     if shared > 1:
@@ -2445,7 +2465,7 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
             if ev.get("mechanism"):
                 text += f": {ev['mechanism']}"
             lines.append(text)
-        reaction_line = _format_calendar_reaction_line(ev.get("reaction"))
+        reaction_line = _format_calendar_reaction_line(ev.get("reaction"), emoji)
         if reaction_line:
             lines.append("   " + reaction_line)
         group_verdict = ev.get("group_verdict")
