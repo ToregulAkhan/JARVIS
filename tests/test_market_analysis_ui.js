@@ -222,3 +222,100 @@ test('no "Толпа ждёт" hint when no event carries crowd_sentiment', () =
   assert.ok(!text.includes('Толпа ждёт'), text);
   assert.ok(!text.includes('не прогноз Jarvis'), text);
 });
+
+// Mirrors tests/test_calendar_impact_block.py's group-trailer-ordering
+// tests: the shared reaction + combined verdict must print once, after
+// the LAST member of a simultaneous-release group, not after the first.
+function simultaneousEvent(title, emoji, extra) {
+  return Object.assign({
+    title, country: 'США', currency: 'USD', stars: 3,
+    time_utc: '2026-10-29T17:30:00+00:00', time_local: '17:30', date_local: '29.10',
+    forecast: '0.3%', previous: '0.2%', actual: '0.5%', released: true,
+    verdict_emoji: emoji, verdict_text: 'выше прогноза', available: true,
+  }, extra);
+}
+
+test('group trailer: same verdict shows one reaction after the last member, no combined-verdict line', () => {
+  const sb = makeSandbox();
+  const sharedReaction = { status: 'ok', windows: [{ hours: 1, change_pct: -0.4 }], shared_news_count: 2 };
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        simultaneousEvent('ISM Manufacturing PMI', '🔴', { reaction: sharedReaction, group_verdict: { size: 2, emoji: '🔴' } }),
+        simultaneousEvent('Retail Sales m/m', '🔴', { reaction: sharedReaction }),
+      ],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(!text.includes('Общий вердикт'), text);
+  assert.equal((text.match(/Реакция золота/g) || []).length, 1, text);
+  const idxIsm = text.indexOf('ISM Manufacturing PMI');
+  const idxRetail = text.indexOf('Retail Sales m/m');
+  const idxReaction = text.indexOf('Реакция золота');
+  assert.ok(idxIsm < idxRetail && idxRetail < idxReaction, text);
+});
+
+test('group trailer: different verdicts show the combined-verdict line after the reaction', () => {
+  const sb = makeSandbox();
+  const sharedReaction = { status: 'ok', windows: [{ hours: 1, change_pct: -0.4 }], shared_news_count: 2 };
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        simultaneousEvent('CPI m/m', '🔴', { reaction: sharedReaction, group_verdict: { size: 2, emoji: null } }),
+        simultaneousEvent('Unemployment Rate', '🟢', { reaction: sharedReaction }),
+      ],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.equal((text.match(/Реакция золота/g) || []).length, 1, text);
+  assert.equal((text.match(/Общий вердикт/g) || []).length, 1, text);
+  const idxCpi = text.indexOf('CPI m/m');
+  const idxUnemp = text.indexOf('Unemployment Rate');
+  const idxReaction = text.indexOf('Реакция золота');
+  const idxGroup = text.indexOf('Общий вердикт');
+  assert.ok(idxCpi < idxUnemp && idxUnemp < idxReaction && idxReaction < idxGroup, text);
+});
+
+test('group trailer: neutral ⚪ mixed with a directional verdict shows the combined-verdict line', () => {
+  const sb = makeSandbox();
+  const sharedReaction = { status: 'ok', windows: [{ hours: 1, change_pct: -0.4 }], shared_news_count: 2 };
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        simultaneousEvent('CPI m/m', '🔴', { reaction: sharedReaction, group_verdict: { size: 2, emoji: null } }),
+        simultaneousEvent('Consumer Confidence', '⚪', { reaction: sharedReaction, verdict_text: 'в рамках ожиданий' }),
+      ],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.equal((text.match(/Общий вердикт/g) || []).length, 1, text);
+  assert.ok(text.includes('⚪ неоднозначно'), text);
+});
+
+test('group trailer: a standalone event keeps its own reaction line and shows no combined-verdict line', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        simultaneousEvent('Core PCE Price Index m/m', '🔴', {
+          reaction: { status: 'ok', windows: [{ hours: 1, change_pct: -0.4 }] },
+        }),
+      ],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.equal((text.match(/Реакция золота/g) || []).length, 1, text);
+  assert.ok(!text.includes('Общий вердикт'), text);
+});

@@ -366,6 +366,104 @@ def test_non_simultaneous_non_combo_events_are_not_grouped(monkeypatch):
     assert "group_verdict" not in block["events"][1]
 
 
+def test_group_trailer_same_verdict_shows_one_reaction_after_last_member_no_combined_line(monkeypatch):
+    """Live bug: the shared reaction and combined verdict used to print
+    right after the FIRST member, before the second member's own line even
+    appeared. They must come after the LAST member instead — and since
+    both participants agree (both 🔴), the combined-verdict line is pure
+    duplication and must not be shown at all."""
+    t = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [
+        _row("ISM Manufacturing PMI", 2, t, forecast="50", previous="49", actual="55"),
+        _row("Retail Sales m/m", 2, t, forecast="0.3%", previous="0.2%", actual="0.6%"),
+    ]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    frame = _m15_frame(t)
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
+    assert block["events"][0]["verdict_emoji"] == "🔴"
+    assert block["events"][1]["verdict_emoji"] == "🔴"
+
+    lines = ma._format_calendar_impact_ru(block, now)
+    text = "\n".join(lines)
+    assert "Общий вердикт" not in text
+    assert text.count("📊 Реакция золота") == 1
+    idx_ism = text.index("ISM Manufacturing PMI")
+    idx_retail = text.index("Retail Sales m/m")
+    idx_reaction = text.index("📊 Реакция золота")
+    assert idx_ism < idx_retail < idx_reaction
+
+
+def test_group_trailer_different_verdicts_shows_combined_line_after_reaction(monkeypatch):
+    """When participants genuinely disagree, the combined-verdict line IS
+    useful and must still print — after the shared reaction, after both
+    members' own lines."""
+    t = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [
+        _row("CPI m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.5%"),  # higher_bad, above -> 🔴
+        _row("Unemployment Rate", 3, t, forecast="4.1%", previous="4.0%", actual="4.5%"),  # higher_good, above -> 🟢
+    ]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    frame = _m15_frame(t)
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
+    assert block["events"][0]["verdict_emoji"] == "🔴"
+    assert block["events"][1]["verdict_emoji"] == "🟢"
+
+    lines = ma._format_calendar_impact_ru(block, now)
+    text = "\n".join(lines)
+    assert text.count("📊 Реакция золота") == 1
+    assert text.count("Общий вердикт") == 1
+    idx_cpi = text.index("CPI m/m")
+    idx_unemp = text.index("Unemployment Rate")
+    idx_reaction = text.index("📊 Реакция золота")
+    idx_group = text.index("Общий вердикт")
+    assert idx_cpi < idx_unemp < idx_reaction < idx_group
+
+
+def test_group_trailer_neutral_mixed_with_directional_shows_combined_line(monkeypatch):
+    """A ⚪ (in-line, numeric) verdict mixed with a directional 🔴/🟢
+    sibling is still a disagreement worth flagging."""
+    t = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [
+        _row("CPI m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.5%"),  # higher_bad, above -> 🔴
+        _row("Consumer Confidence", 1, t, forecast="100", previous="95", actual="100"),  # in-line -> ⚪
+    ]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    frame = _m15_frame(t)
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
+    assert block["events"][0]["verdict_emoji"] == "🔴"
+    assert block["events"][1]["verdict_emoji"] == "⚪"
+
+    lines = ma._format_calendar_impact_ru(block, now)
+    text = "\n".join(lines)
+    assert text.count("Общий вердикт") == 1
+    assert "⚪ неоднозначно" in text
+
+
+def test_group_trailer_single_event_format_unchanged(monkeypatch):
+    """A standalone (non-grouped) event must still show its own reaction
+    line, exactly as before this fix — no group_verdict line, no
+    duplication, no regression from always calling the trailer helper."""
+    t = datetime(2026, 10, 29, 12, 30, tzinfo=timezone.utc)
+    now = t + timedelta(hours=5)
+    rows = [_row("Core PCE Price Index m/m", 3, t, forecast="0.3%", previous="0.2%", actual="0.5%")]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    frame = _m15_frame(t)
+
+    block = ma.build_calendar_impact_block(db=None, m15_frame=frame, h1_frame=None, now_utc=now)
+    assert len(block["events"]) == 1
+
+    lines = ma._format_calendar_impact_ru(block, now)
+    text = "\n".join(lines)
+    assert text.count("📊 Реакция золота") == 1
+    assert "Общий вердикт" not in text
+
+
 def test_false_breakout_risk_note_within_6h_only():
     now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
     near_block = {"events": [{

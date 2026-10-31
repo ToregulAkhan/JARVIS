@@ -2427,6 +2427,10 @@ def _format_countdown_ru(delta_seconds: float) -> str:
 
 
 def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
+    """Header + facts + this event's OWN verdict only — never the shared
+    group reaction/combined-verdict trailer (see
+    _format_calendar_group_trailer_lines), which must print once, after
+    every member of a simultaneous-release group, not under the first one."""
     emoji = ev.get("verdict_emoji") or "⚪"
     star_prefix = _STAR_EMOJI.get(ev.get("stars"))
     header = f"{star_prefix} " if star_prefix else ""
@@ -2465,18 +2469,6 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
             if ev.get("mechanism"):
                 text += f": {ev['mechanism']}"
             lines.append(text)
-        reaction_line = _format_calendar_reaction_line(ev.get("reaction"), emoji)
-        if reaction_line:
-            lines.append("   " + reaction_line)
-        group_verdict = ev.get("group_verdict")
-        if group_verdict:
-            group_emoji = group_verdict["emoji"]
-            if group_emoji:
-                group_prefix = {"🔴": "плохо для золота", "🟢": "хорошо для золота"}.get(group_emoji, "неоднозначно")
-                lines.append(
-                    f"   📌 Общий вердикт для {_plural_events_ru(group_verdict['size'])}: "
-                    f"{group_emoji} {group_prefix}"
-                )
     else:
         parts = []
         if ev["forecast"]:
@@ -2493,6 +2485,30 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
     return lines
 
 
+def _format_calendar_group_trailer_lines(group: list[dict]) -> list[str]:
+    """The shared reaction (printed ONCE, not once per member) and the
+    combined verdict for a simultaneous-release group, both printed AFTER
+    every member's own line — never interleaved between members. The
+    combined-verdict line is shown only when it adds information beyond
+    what each member's own verdict already says: when all participants
+    agree, repeating that single emoji is pure duplication; it's worth
+    showing only when verdicts genuinely differ (or a neutral ⚪ numeric
+    verdict mixes with a directional 🔴/🟢 one) -- group_verdict["emoji"]
+    is already None for exactly that mixed case (see
+    _group_simultaneous_events)."""
+    lines: list[str] = []
+    anchor = next((e for e in group if e.get("reaction")), group[0])
+    reaction_line = _format_calendar_reaction_line(anchor.get("reaction"), anchor.get("verdict_emoji") or "⚪")
+    if reaction_line:
+        lines.append("   " + reaction_line)
+    group_verdict = next((e.get("group_verdict") for e in group if e.get("group_verdict")), None)
+    if group_verdict and group_verdict["emoji"] is None:
+        lines.append(
+            f"   📌 Общий вердикт для {_plural_events_ru(group_verdict['size'])}: ⚪ неоднозначно"
+        )
+    return lines
+
+
 def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = None) -> list[str]:
     if block and block.get("week_start_local") and block.get("week_end_local"):
         header = f"📅 <b>События недели</b> ({block['week_start_local']} – {block['week_end_local']})"
@@ -2506,8 +2522,19 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
         return [header, "Важных событий на этой неделе нет"]
     now_utc = now_utc or datetime.now(timezone.utc)
     lines = [header]
-    for ev in block["events"]:
-        lines.extend(_format_calendar_event_line(ev, now_utc))
+    events = block["events"]
+    i, n = 0, len(events)
+    while i < n:
+        ev = events[i]
+        j = i
+        if ev["released"]:
+            while j + 1 < n and events[j + 1]["released"] and events[j + 1]["time_utc"] == ev["time_utc"]:
+                j += 1
+        group = events[i:j + 1]
+        for member in group:
+            lines.extend(_format_calendar_event_line(member, now_utc))
+        lines.extend(_format_calendar_group_trailer_lines(group))
+        i = j + 1
     return lines
 
 

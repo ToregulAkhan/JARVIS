@@ -219,6 +219,10 @@
     return "через " + hours + "ч " + minutes + "м";
   }
 
+  // Header + facts + this event's OWN verdict only — never the shared
+  // group reaction/combined-verdict trailer (see calendarGroupTrailerLinesJs),
+  // which must print once, after every member of a simultaneous-release
+  // group, not under the first one. Mirrors _format_calendar_event_line.
   function calendarEventLineJs(ev, nowMs) {
     var emoji = ev.verdict_emoji || "⚪";
     var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
@@ -252,30 +256,6 @@
         if (ev.mechanism) text += ": " + ev.mechanism;
         lines.push(text);
       }
-      if (ev.reaction && ev.reaction.status === "ok" && ev.reaction.windows && ev.reaction.windows.length) {
-        var changes = ev.reaction.windows.map(function (w) {
-          return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + formatReactionHoursRu(w.hours);
-        }).join(" / ");
-        // "neutral" + a ⚪ verdict means there was no expectation to react
-        // to in the first place -- use "без вердикта" instead of the
-        // shared "нейтральное ожидание" label (which fits a genuinely
-        // neutral-expected News item, not a calendar event with no verdict).
-        var label = (ev.reaction.reaction_type === "neutral" && emoji === "⚪")
-          ? "без вердикта"
-          : (REACTION_LABELS_RU[ev.reaction.reaction_type] || "нет данных");
-        var reactionLine = "   📊 Реакция золота: " + changes + " · " + label;
-        if (ev.reaction.shared_news_count > 1) {
-          reactionLine += " · общая реакция для " + pluralEventsRu(ev.reaction.shared_news_count);
-        }
-        lines.push(reactionLine);
-      }
-      if (ev.group_verdict) {
-        var groupEmoji = ev.group_verdict.emoji;
-        if (groupEmoji) {
-          var groupPrefix = groupEmoji === "🔴" ? "плохо для золота" : groupEmoji === "🟢" ? "хорошо для золота" : "неоднозначно";
-          lines.push("   📌 Общий вердикт для " + pluralEventsRu(ev.group_verdict.size) + ": " + groupEmoji + " " + groupPrefix);
-        }
-      }
     } else {
       var preParts = [];
       if (ev.forecast) preParts.push("Прогноз " + ev.forecast);
@@ -286,6 +266,45 @@
       if (crowdLine) lines.push("   " + crowdLine);
     }
     return lines.join("\n");
+  }
+
+  // The shared reaction (printed ONCE, not once per member) and the
+  // combined verdict for a simultaneous-release group, both printed AFTER
+  // every member's own line. The combined-verdict line is shown only when
+  // it adds information beyond each member's own verdict: suppressed when
+  // all participants agree (group_verdict.emoji set), shown only when
+  // verdicts genuinely differ or a neutral ⚪ mixes with 🔴/🟢
+  // (group_verdict.emoji is null for exactly that case). Mirrors
+  // _format_calendar_group_trailer_lines.
+  function calendarGroupTrailerLinesJs(group) {
+    var lines = [];
+    var anchor = group.find(function (e) { return e.reaction; }) || group[0];
+    if (anchor.reaction && anchor.reaction.status === "ok" && anchor.reaction.windows && anchor.reaction.windows.length) {
+      var changes = anchor.reaction.windows.map(function (w) {
+        return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + formatReactionHoursRu(w.hours);
+      }).join(" / ");
+      var anchorEmoji = anchor.verdict_emoji || "⚪";
+      // "neutral" + a ⚪ verdict means there was no expectation to react
+      // to in the first place -- use "без вердикта" instead of the
+      // shared "нейтральное ожидание" label (which fits a genuinely
+      // neutral-expected News item, not a calendar event with no verdict).
+      var label = (anchor.reaction.reaction_type === "neutral" && anchorEmoji === "⚪")
+        ? "без вердикта"
+        : (REACTION_LABELS_RU[anchor.reaction.reaction_type] || "нет данных");
+      var reactionLine = "   📊 Реакция золота: " + changes + " · " + label;
+      if (anchor.reaction.shared_news_count > 1) {
+        reactionLine += " · общая реакция для " + pluralEventsRu(anchor.reaction.shared_news_count);
+      }
+      lines.push(reactionLine);
+    }
+    var groupVerdict = null;
+    for (var i = 0; i < group.length; i++) {
+      if (group[i].group_verdict) { groupVerdict = group[i].group_verdict; break; }
+    }
+    if (groupVerdict && !groupVerdict.emoji) {
+      lines.push("   📌 Общий вердикт для " + pluralEventsRu(groupVerdict.size) + ": ⚪ неоднозначно");
+    }
+    return lines;
   }
 
   // Mirrors app.calendar_crowd_sentiment.format_crowd_line_ru.
@@ -307,7 +326,24 @@
       return "Важных событий на этой неделе нет";
     }
     var now = Date.now();
-    var lines = block.events.map(function (ev) { return calendarEventLineJs(ev, now); });
+    var events = block.events;
+    var lines = [];
+    var i = 0;
+    while (i < events.length) {
+      var ev = events[i];
+      var j = i;
+      if (ev.released) {
+        while (j + 1 < events.length && events[j + 1].released && events[j + 1].time_utc === ev.time_utc) {
+          j++;
+        }
+      }
+      var group = events.slice(i, j + 1);
+      for (var k = 0; k < group.length; k++) {
+        lines.push(calendarEventLineJs(group[k], now));
+      }
+      lines = lines.concat(calendarGroupTrailerLinesJs(group));
+      i = j + 1;
+    }
     var hasCrowdSentiment = block.events.some(function (ev) { return !!ev.crowd_sentiment; });
     if (hasCrowdSentiment) {
       lines.push("💬 Это мнение рынка по новостям, не прогноз Jarvis");
