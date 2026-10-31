@@ -18,6 +18,18 @@ function flatten(el) {
   return [el.textContent, ...el.children.flatMap(flatten)].join('\n');
 }
 
+// Structural query (unlike flatten, which only gives concatenated text) —
+// used to check the price card's shape: exactly one pill, no leftover
+// .ma-price number, etc.
+function findAll(el, pred) {
+  const out = pred(el) ? [el] : [];
+  return el.children.reduce((acc, c) => acc.concat(findAll(c, pred)), out);
+}
+
+function hasClass(el, cls) {
+  return (el.className || '').split(/\s+/).includes(cls);
+}
+
 // Builds a fresh sandboxed instance of analysis.js with a stateful
 // sessionStorage mock + a controllable fake network layer, so each test
 // can inspect cache writes and the refresh button's lifecycle in isolation.
@@ -320,7 +332,7 @@ test('group trailer: a standalone event keeps its own reaction line and shows no
   assert.ok(!text.includes('Общий вердикт'), text);
 });
 
-test('market-closed banner REPLACES the price line entirely (one line, not two)', () => {
+test('market-closed banner REPLACES the price line entirely with one pill, price card before verdict', () => {
   const sb = makeSandbox();
   const payload = baseAnalysisPayload({
     market_closed_banner: '⚠️ Рынок закрыт (выходные). Последняя свеча: 3875.35 · пт 23:45 (GMT+5)',
@@ -331,17 +343,33 @@ test('market-closed banner REPLACES the price line entirely (one line, not two)'
 
   assert.ok(text.includes('Рынок закрыт (выходные)'), text);
   assert.ok(!text.includes('💲 Цена:'), text);
+
+  const priceCards = findAll(sb.root, (n) => hasClass(n, 'ma-price-card'));
+  assert.equal(priceCards.length, 1, text);
+  const pills = findAll(priceCards[0], (n) => hasClass(n, 'ma-pill'));
+  assert.equal(pills.length, 1, 'closed market must show exactly one pill in the price card');
+  const priceNumbers = findAll(priceCards[0], (n) => hasClass(n, 'ma-price'));
+  assert.equal(priceNumbers.length, 0, 'closed market must not duplicate a separate price number');
+
+  const idxPriceCard = text.indexOf('Рынок закрыт');
+  const idxVerdict = text.indexOf('Вердикт');
+  assert.ok(idxPriceCard !== -1 && idxVerdict !== -1 && idxPriceCard < idxVerdict, text);
 });
 
-test('shows the normal price line (no literal "UTC") when the market is open', () => {
+test('shows the price and its time in the price card when the market is open, price card before verdict', () => {
   const sb = makeSandbox();
   const payload = baseAnalysisPayload({ price: 3875.35, price_time_utc: '31.10 13:15 (GMT+5)' });
   sb.setNextResponse(payload);
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('💲 Цена: 3875.35 · 31.10 13:15 (GMT+5)'), text);
+  assert.ok(text.includes('3875.35'), text);
+  assert.ok(text.includes('31.10 13:15 (GMT+5)'), text);
   assert.ok(!text.includes('Рынок закрыт'), text);
+
+  const idxPrice = text.indexOf('3875.35');
+  const idxVerdict = text.indexOf('Вердикт');
+  assert.ok(idxPrice !== -1 && idxVerdict !== -1 && idxPrice < idxVerdict, text);
 });
 
 test('omits the market-closed banner line when the backend does not set it', () => {
@@ -410,4 +438,129 @@ test('scenarios header carries the probability-is-a-weight disclaimer', () => {
   const text = flatten(sb.root);
 
   assert.ok(text.includes('🎭 Сценарии (оценка веса сценария, не статистическая вероятность)'), text);
+});
+
+// ---------------------------------------------------------------------------
+// New .ma-* markup (price+verdict hero / events window / zones window) —
+// same underlying logic/data as before, just re-verified against the new
+// DOM shape. flatten() concatenates every textContent regardless of which
+// element it lives in, so these checks still work as plain substring tests.
+// ---------------------------------------------------------------------------
+
+test('zones window carries every inline tag: flip, OB, FVG, liquidity, vulnerable, reversal, touches, timeframe', () => {
+  const sb = makeSandbox();
+  const zone = {
+    low: 4021.03, high: 4035.41, mid: 4028.22, timeframe: 'Daily', type: 'resistance',
+    touches: 3, tf_confirmations: 2, retested: true, strength: 'сильная',
+  };
+  const payload = baseAnalysisPayload({
+    price: 4017.72, atr: 5,
+    zones: [zone],
+    vulnerable_zones: [zone],
+    reversal_zones: [zone],
+    bullish_ob: '4021.00-4035.50',
+    bullish_fvg: '4020.00-4036.00',
+    buy_liquidity: '4028.00',
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Зоны интереса'), text);
+  assert.ok(text.includes('4021.03–4035.41'), text);
+  assert.ok(text.includes('День'), text);
+  assert.ok(text.includes('3 касания'), text);
+  assert.ok(text.includes('2 ТФ'), text);
+  assert.ok(text.includes('flip'), text);
+  assert.ok(text.includes('OB'), text);
+  assert.ok(text.includes('FVG'), text);
+  assert.ok(text.includes('ликвидность'), text);
+  assert.ok(text.includes('⚠️уязвимая'), text);
+  assert.ok(text.includes('🔄'), text);
+  assert.ok(text.includes('Сильная'), text);
+  assert.ok(text.includes('Текущая цена'), text);
+});
+
+test('an upcoming event shows "Толпа ждёт" and a countdown, but no verdict pill', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'Federal Funds Rate', country: 'США', currency: 'USD', stars: 3,
+        time_utc: '2099-01-01T18:00:00+00:00', time_local: '23:00', date_local: '01.01',
+        forecast: '4.50%', previous: '4.25%', actual: '', released: false,
+        pre_hint: 'повышение ставки → 🔴, снижение → 🟢',
+        crowd_sentiment: { gold_direction: 'DOWN', reason: 'ястребиный тон ФРС', materials_count: 6, agree_count: 5 },
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Ожидаются'), text);
+  assert.ok(text.includes('Толпа ждёт'), text);
+  assert.ok(text.includes('через'), text);
+  assert.ok(!text.includes('Хорошо для золота'), text);
+  assert.ok(!text.includes('Плохо для золота'), text);
+  assert.ok(!text.includes('Без вердикта'), text);
+});
+
+test('a released event shows fact/forecast/previous and a verdict with its mechanism', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'Core PCE Price Index m/m', country: 'США', currency: 'USD',
+        time_utc: '2026-10-28T12:30:00+00:00', time_local: '17:30', date_local: '28.10',
+        forecast: '0.3%', previous: '0.3%', actual: '0.4%', released: true,
+        verdict_emoji: '🔴', verdict_text: 'выше прогноза', available: true,
+        mechanism: 'инфляция горячее → ФРС жёстче → доллар↑ → золото↓',
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('вышло 28.10 17:30'), text);
+  assert.ok(text.includes('Факт 0.4%'), text);
+  assert.ok(text.includes('Прогноз 0.3%'), text);
+  assert.ok(text.includes('Пред. 0.3%'), text);
+  assert.ok(text.includes('Плохо для золота'), text);
+  assert.ok(text.includes('инфляция горячее'), text);
+});
+
+test('an empty calendar_impact.events array renders the "no events" note without crashing', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({ calendar_impact: { events: [] } });
+  sb.setNextResponse(payload);
+  assert.doesNotThrow(() => sb.J.menuAnalysis(true));
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Важных событий на этой неделе нет'), text);
+});
+
+test('a missing calendar_impact key falls back to the old "Новостной риск" line without crashing', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({});
+  sb.setNextResponse(payload);
+  assert.doesNotThrow(() => sb.J.menuAnalysis(true));
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Новостной риск'), text);
+});
+
+test('market_closed_banner replaces the price in the price card (pill, not a plain price line)', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    price: 9999.99,
+    market_closed_banner: '⚠️ Рынок закрыт (выходные). Последняя свеча: 3875.35 · пт 23:45 (GMT+5)',
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('Рынок закрыт (выходные)'), text);
+  assert.ok(!text.includes('9999.99'), text);
 });
