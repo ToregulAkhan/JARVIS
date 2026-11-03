@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS — все страницы</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root, :root[data-theme="light"] {
+  --bg:#f2f0ea; --panel:#ffffff; --soft:#f4f2ec; --line:#e8e5dc;
+  --text:#111; --text-2:#4d4b45; --muted:#86837b;
+  --ink:#111; --ink-t:#fbfaf7;
+  --gold:#d9a628; --gold-t:#111; --gold-soft:#f8ecc9; --gold-deep:#7a5a07;
+  --red:#c13f36; --red-soft:#f9e4e1; --green:#2a7a4b; --green-soft:#e1f1e7;
+}
+:root[data-theme="dark"] {
+  --bg:#0d0d0c; --panel:#191917; --soft:#22221f; --line:#2c2c28;
+  --text:#f4f2ec; --text-2:#c4c1b8; --muted:#8f8c84;
+  --ink:#f4f2ec; --ink-t:#141413;
+  --gold:#e3b33d; --gold-t:#141413; --gold-soft:#3a2f12; --gold-deep:#f0cd73;
+  --red:#ef7a70; --red-soft:#3a1f1c; --green:#6cc492; --green-soft:#17301f;
+}
+* { box-sizing:border-box; }
+html { background:var(--bg); }
+body { margin:0; background:var(--bg); color:var(--text); font-family:"Outfit", system-ui, sans-serif; font-size:16px; line-height:1.5; font-variant-numeric:tabular-nums; }
+button { font:inherit; color:inherit; cursor:pointer; }
+:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+
+.wrap { max-width:960px; margin:0 auto; padding:28px 20px 60px; }
+.top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:22px; flex-wrap:wrap; }
+.top h1 { margin:0; font-size:28px; font-weight:600; letter-spacing:-.02em; }
+.top p { margin:2px 0 0; color:var(--muted); font-size:14px; }
+.tools { display:flex; gap:8px; }
+.btn { border:1px solid var(--line); background:var(--panel); border-radius:999px; padding:9px 16px; font-size:14px; }
+
+/* Блок-вопрос */
+.q { background:var(--panel); border:1px solid var(--line); border-radius:24px; padding:26px 28px; margin-top:16px; }
+.q > h2 { margin:0 0 4px; font-size:14px; font-weight:500; color:var(--muted); display:flex; align-items:center; gap:10px; }
+.q > h2 span { width:24px; height:24px; border-radius:50%; background:var(--soft); color:var(--text); display:grid; place-items:center; font-size:12px; font-weight:600; }
+.ans { font-size:24px; font-weight:600; letter-spacing:-.015em; line-height:1.25; margin:8px 0 0; max-width:30ch; }
+.sub { color:var(--text-2); margin:8px 0 0; max-width:62ch; }
+
+/* 1. Сейчас */
+.now { background:var(--ink); color:var(--ink-t); border:0; display:grid; grid-template-columns:auto 1fr; gap:10px 36px; align-items:end; }
+.now > h2 { grid-column:1/-1; color:var(--ink-t); opacity:.65; }
+.now > h2 span { background:rgba(127,127,127,.3); color:var(--ink-t); }
+.now .price { font-size:68px; font-weight:600; letter-spacing:-.045em; line-height:.9; }
+.now .price small { display:block; font-size:14px; font-weight:400; letter-spacing:0; opacity:.6; margin-top:10px; }
+.now .say { font-size:20px; line-height:1.4; max-width:36ch; }
+.now .say b { color:var(--gold); font-weight:600; }
+
+/* 2. Что делать */
+.todo { display:flex; gap:22px; align-items:flex-start; }
+.todo .badge { flex:none; background:var(--gold); color:var(--gold-t); border-radius:20px; padding:16px 20px; font-size:20px; font-weight:700; line-height:1.15; max-width:200px; }
+.why { list-style:none; margin:14px 0 0; padding:0; display:grid; gap:8px; }
+.why li { display:flex; gap:10px; align-items:baseline; color:var(--text-2); }
+.why li::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--gold); flex:none; transform:translateY(-1px); }
+
+/* 3. Уровни — простая шкала */
+.lad { margin-top:20px; display:grid; gap:6px; }
+.lv { display:grid; grid-template-columns:150px 1fr auto; gap:14px; align-items:center; border-radius:14px; padding:12px 16px; background:var(--soft); }
+.lv .p { font-weight:600; }
+.lv .w { color:var(--text-2); font-size:14.5px; }
+.lv .d { color:var(--muted); font-size:14px; white-space:nowrap; }
+.lv.res { border-left:5px solid var(--red); }
+.lv.sup { border-left:5px solid var(--green); }
+.lv.here { background:var(--gold-soft); border-left:5px solid var(--gold); }
+.lv.here .w { color:var(--gold-deep); font-weight:500; }
+.lad-h { font-size:13px; color:var(--muted); margin:10px 0 2px 4px; }
+.lad-h.r { color:var(--red); } .lad-h.g { color:var(--green); }
+.trg { display:flex; align-items:center; gap:10px; font-size:13.5px; color:var(--text-2); padding:2px 4px; }
+.trg::before, .trg::after { content:""; flex:1; border-top:1.5px dashed var(--line); }
+.trg b { font-weight:600; color:var(--text); }
+
+/* 4. Если — то */
+.ifs { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:18px; }
+.if { border-radius:18px; padding:18px; background:var(--soft); display:grid; gap:8px; align-content:start; }
+.if .h { display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
+.if .h b { font-size:17px; }
+.if .h span { font-size:26px; font-weight:700; letter-spacing:-.02em; }
+.if p { margin:0; color:var(--text-2); font-size:15px; }
+.if p b { color:var(--text); font-weight:600; }
+.if .meter { height:6px; border-radius:99px; background:var(--line); overflow:hidden; }
+.if .meter i { display:block; height:100%; border-radius:99px; }
+.if.bear .h span { color:var(--red); } .if.bear .meter i { background:var(--red); }
+.if.bull .h span { color:var(--green); } .if.bull .meter i { background:var(--green); }
+.if.flat .h span { color:var(--text-2); } .if.flat .meter i { background:var(--muted); }
+.if.alt .h span { color:var(--gold-deep); } .if.alt .meter i { background:var(--gold); }
+.if.lead { outline:2px solid var(--red); outline-offset:-2px; background:var(--panel); }
+.foot { font-size:13px; color:var(--muted); margin-top:12px; }
+
+/* 5. Новости */
+.days { margin-top:18px; display:grid; gap:14px; }
+.day h3 { margin:0 0 6px; font-size:14px; font-weight:500; color:var(--muted); }
+.day.today h3 { color:var(--text); }
+.day.today h3::after { content:" · сегодня"; color:var(--gold-deep); }
+.ev { display:grid; grid-template-columns:64px 1fr auto; gap:14px; align-items:center; padding:12px 0; border-top:1px solid var(--line); }
+.ev .tm { font-weight:600; }
+.ev .nm { font-weight:500; }
+.ev .nm small { display:block; color:var(--muted); font-weight:400; font-size:14px; }
+.tag { white-space:nowrap; border-radius:999px; padding:5px 12px; font-size:13.5px; font-weight:500; }
+.tag.red { background:var(--red-soft); color:var(--red); } .tag.mute { background:var(--soft); color:var(--text-2); }
+.tag.when { background:var(--ink); color:var(--ink-t); }
+
+/* 6. Подробности */
+details.more { margin-top:16px; background:var(--panel); border:1px solid var(--line); border-radius:24px; }
+details.more summary { list-style:none; padding:22px 28px; display:flex; justify-content:space-between; align-items:center; font-weight:600; font-size:18px; }
+details.more summary::-webkit-details-marker { display:none; }
+details.more summary span { color:var(--muted); font-weight:400; font-size:14px; }
+details.more[open] summary { border-bottom:1px solid var(--line); }
+.mgrid { display:grid; grid-template-columns:1fr 1fr; gap:24px; padding:22px 28px 26px; }
+.mgrid h3 { margin:0 0 8px; font-size:15px; }
+.mgrid p { margin:0; color:var(--text-2); font-size:15px; }
+table { width:100%; border-collapse:collapse; font-size:15px; }
+td { padding:8px 0; border-top:1px solid var(--line); }
+td.r { text-align:right; color:var(--muted); font-size:14px; }
+.dn { color:var(--red); } .up { color:var(--green); }
+
+
+/* ===== Раскладка как в текущем JARVIS: меню слева 208px, контент до 1440px ===== */
+#sidebar { position:fixed; top:0; left:0; bottom:0; width:208px; display:flex; flex-direction:column; background:var(--panel); border-right:1px solid var(--line); padding:18px 12px; z-index:5; }
+.sb-brand { padding:4px 8px 18px; display:flex; align-items:center; gap:10px; }
+.sb-brand i { width:36px; height:36px; border-radius:11px; background:var(--ink); color:var(--ink-t); display:grid; place-items:center; font-style:normal; font-weight:700; position:relative; }
+.sb-brand i::after { content:""; position:absolute; right:6px; top:6px; width:6px; height:6px; border-radius:50%; background:var(--gold); }
+.sb-brand b { display:block; font-size:16px; } .sb-brand small { display:block; color:var(--muted); font-size:11.5px; }
+.sb-item { display:flex; align-items:center; gap:11px; padding:9px 12px; border-radius:999px; color:var(--text-2); font-size:14px; text-decoration:none; }
+.sb-item:hover { background:var(--soft); color:var(--text); }
+.sb-item.active { background:var(--ink); color:var(--ink-t); }
+.sb-item svg { width:17px; height:17px; flex:none; }
+.sb-foot { margin-top:auto; }
+.sb-foot .btn { width:100%; }
+#content { margin-left:208px; padding:24px 24px 40px; max-width:1440px; }
+.wrap { max-width:none; padding:0; }
+.grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:16px; align-items:start; }
+.grid > .q, .grid > .col { margin-top:0; }
+.s7 { grid-column:span 7; } .s5 { grid-column:span 5; } .s12 { grid-column:span 12; }
+.col { display:grid; gap:16px; }
+.ifs.one { grid-template-columns:1fr; }
+.s5 .todo { flex-direction:column; gap:14px; } .s5 .todo .badge { max-width:none; }
+.col > .q, .col > details { margin-top:0; }
+.mgrid.one { grid-template-columns:1fr; }
+.grid > .q { margin-top:0; }
+.grid > .now { align-self:stretch; }
+.s6 { grid-column:span 6; }
+.grid.sym { align-items:stretch; }
+.grid.sym > * { margin-top:0 !important; }
+.grid.sym .todo { flex-direction:column; gap:14px; } .grid.sym .todo .badge { max-width:none; align-self:flex-start; }
+.grid.sym .now { grid-template-columns:1fr; align-content:space-between; }
+.grid.sym .now .say { max-width:none; }
+.grid.sym .ifs { grid-template-columns:1fr 1fr; }
+.grid.sym .more .mgrid.one { grid-template-columns:1fr; }
+@media (max-width:1100px) { .s6 { grid-column:span 12; } .grid.sym .ifs, .grid.sym .more .mgrid.one { grid-template-columns:1fr; } }
+.chart-ph { height:220px; border-radius:16px; background:var(--soft); display:grid; place-items:center; color:var(--muted); font-size:14px; margin-top:14px; }
+@media (max-width:1100px) { .s7, .s5 { grid-column:span 12; } }
+@media (max-width:820px) {
+  #sidebar { position:sticky; top:0; width:auto; height:auto; flex-direction:row; overflow-x:auto; padding:8px 10px; border-right:0; border-bottom:1px solid var(--line); }
+  .sb-brand, .sb-foot { display:none; } .sb-item { white-space:nowrap; } .sb-item svg { display:none; }
+  #content { margin-left:0; padding:16px 14px 40px; }
+}
+
+/* ===== Компактнее: всё чуть меньше ===== */
+body { font-size:14.5px; }
+#content { padding:18px 20px 32px; }
+.top { margin-bottom:14px; } .top h1 { font-size:23px; } .top p { font-size:13px; }
+.grid { gap:12px; }
+.q { padding:18px 20px; border-radius:18px; }
+.q > h2 { font-size:12.5px; } .q > h2 span { width:20px; height:20px; font-size:11px; }
+.ans { font-size:19px; margin-top:6px; }
+.now .price { font-size:52px; } .now .price small { font-size:12.5px; margin-top:6px; }
+.now .say { font-size:16.5px; }
+.todo .badge { font-size:16px; padding:10px 14px; border-radius:14px; }
+.why { margin-top:10px; gap:6px; } .why li { font-size:14px; }
+.lad { margin-top:14px; gap:5px; } .lad-h { font-size:12px; margin-top:6px; }
+.lv { grid-template-columns:132px 1fr auto; padding:8px 12px; border-radius:11px; gap:10px; }
+.lv .w { font-size:13px; } .lv .d { font-size:12.5px; }
+.trg { font-size:12.5px; }
+.ifs { gap:10px; margin-top:14px; }
+.if { padding:13px 14px; border-radius:14px; gap:6px; }
+.if .h b { font-size:15px; } .if .h span { font-size:21px; } .if p { font-size:13.5px; }
+.foot { font-size:12px; margin-top:8px; }
+.days { margin-top:12px; gap:10px; } .day h3 { font-size:12.5px; }
+.ev { grid-template-columns:54px 1fr auto; padding:9px 0; gap:10px; } .ev .nm small { font-size:12.5px; }
+.tag { font-size:12px; padding:4px 10px; }
+details.more summary { padding:16px 20px; font-size:16px; } details.more summary span { font-size:12.5px; }
+.mgrid { padding:16px 20px 18px; gap:16px; } .mgrid h3 { font-size:14px; } .mgrid p, table { font-size:13.5px; }
+td { padding:6px 0; } td.r { font-size:12.5px; }
+.chart-ph { height:190px; margin-top:10px; }
+#sidebar { width:196px; padding:14px 10px; } #content { margin-left:196px; }
+.sb-item { padding:8px 11px; font-size:13.5px; } .sb-brand { padding-bottom:12px; }
+@media (max-width:820px) { #content { margin-left:0; } }
+
+@media (max-width:720px) {
+  .wrap { padding:18px 14px 40px; }
+  .q { padding:20px; border-radius:20px; }
+  .now { grid-template-columns:1fr; } .now .price { font-size:54px; }
+  .todo { flex-direction:column; gap:14px; } .todo .badge { max-width:none; }
+  .ans { font-size:21px; }
+  .lv { grid-template-columns:1fr auto; gap:2px 12px; } .lv .w { grid-column:1; grid-row:2; font-size:13.5px; } .lv .d { grid-row:1/3; grid-column:2; }
+  .ifs, .mgrid { grid-template-columns:1fr; }
+  .ev { grid-template-columns:52px 1fr; } .ev .tag { grid-column:2; justify-self:start; }
+  .mgrid { padding:18px 20px; } details.more summary { padding:18px 20px; }
+}
+
+
+/* ===== Общие элементы остальных страниц ===== */
+.page { display:none; } .page.on { display:block; }
+.tools { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.btn { text-decoration:none; color:var(--text); display:inline-flex; align-items:center; }
+.btn.dark { background:var(--ink); color:var(--ink-t); border-color:var(--ink); }
+.btn.gold { background:var(--gold); color:var(--gold-t); border-color:var(--gold); }
+.seg { display:inline-flex; background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:3px; }
+.seg button { border:0; background:none; border-radius:999px; padding:6px 13px; font-size:13px; color:var(--muted); }
+.seg button[aria-pressed="true"] { background:var(--ink); color:var(--ink-t); }
+.stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+.stats > div { background:var(--soft); border-radius:14px; padding:12px 14px; }
+.stats span { display:block; color:var(--muted); font-size:12.5px; }
+.stats b { display:block; font-size:24px; font-weight:600; letter-spacing:-.02em; margin-top:2px; }
+.stats small { color:var(--muted); font-size:12px; }
+.chart { margin-top:12px; } .chart svg { display:block; width:100%; height:auto; }
+.ax { fill:var(--muted); font-size:11px; font-family:inherit; }
+.tbl { width:100%; border-collapse:collapse; margin-top:12px; font-size:13.5px; }
+.tbl th { text-align:left; font-weight:400; color:var(--muted); font-size:12px; padding:0 0 8px; }
+.tbl td { padding:8px 0; border-top:1px solid var(--line); }
+.tbl .r { text-align:right; }
+.tbl td, .tbl th { padding-right:14px; } .tbl td:last-child, .tbl th:last-child { padding-right:0; }
+.more-link { display:inline-block; margin-top:10px; font-size:13.5px; color:var(--text-2); }
+.split { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:12px; }
+.split > div { background:var(--soft); border-radius:12px; padding:10px 12px; }
+.split span { display:block; font-size:12px; color:var(--muted); } .split b { font-size:20px; font-weight:600; }
+.bars { display:grid; gap:12px; margin-top:16px; }
+.bars > div { display:grid; grid-template-columns:130px 1fr 70px; gap:12px; align-items:center; font-size:14px; }
+.bars i { height:10px; border-radius:99px; background:var(--soft); overflow:hidden; } .bars i b { display:block; height:100%; border-radius:99px; }
+.bars em { font-style:normal; color:var(--muted); text-align:right; font-size:13px; }
+.news-i { display:grid; grid-template-columns:50px 1fr auto; gap:10px; padding:10px 0; border-top:1px solid var(--line); align-items:start; }
+.news-i:first-child { border-top:0; } .news-i .tm { color:var(--muted); font-size:13px; } .news-i b { font-weight:500; display:block; font-size:14px; } .news-i small { color:var(--muted); font-size:12.5px; }
+.react { display:grid; grid-template-columns:auto repeat(3,1fr); gap:10px; align-items:center; margin-top:12px; background:var(--soft); border-radius:14px; padding:12px 14px; }
+.react > span { font-size:13px; color:var(--muted); } .react b { display:block; font-size:18px; font-weight:600; } .react small { color:var(--muted); font-size:12px; }
+.meterbar { margin-top:22px; }
+.mb-track { position:relative; height:14px; border-radius:99px; background:var(--soft); }
+.mb-track i { position:absolute; top:0; bottom:0; background:var(--gold-soft); border-radius:99px; }
+.mb-track b { position:absolute; top:-6px; width:4px; height:26px; border-radius:2px; background:var(--ink); transform:translateX(-50%); }
+.mb-l { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:8px; }
+.acts4 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+.act { background:var(--soft); border-radius:14px; padding:14px; text-decoration:none; color:var(--text); display:grid; gap:2px; }
+.act b { font-weight:600; } .act small { color:var(--muted); font-size:12.5px; }
+.act.dark { background:var(--ink); color:var(--ink-t); } .act.dark small { color:var(--ink-t); opacity:.6; }
+.act:hover { outline:1px solid var(--muted); }
+.fgrid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+label.f { display:block; font-size:12.5px; color:var(--muted); margin-bottom:4px; }
+.inp { width:100%; border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:12px; padding:9px 12px; font:inherit; font-size:14px; }
+.drop { border:1.5px dashed var(--line); border-radius:14px; padding:18px; text-align:center; color:var(--muted); background:var(--soft); font-size:13.5px; }
+.drop b { color:var(--text); font-weight:500; }
+.tg2 { display:flex; background:var(--soft); border-radius:999px; padding:3px; }
+.tg2 button { flex:1; border:0; background:none; border-radius:999px; padding:7px; font-size:13.5px; }
+.tg2 .buy[aria-pressed="true"] { background:var(--green); color:#fff; } .tg2 .sell[aria-pressed="true"] { background:var(--red); color:#fff; }
+.tag.green { background:var(--green-soft); color:var(--green); } .tag.gold { background:var(--gold-soft); color:var(--gold-deep); }
+.pcal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; margin-top:12px; }
+.pcal .h { color:var(--muted); font-size:12px; text-align:center; }
+.pcal .d { border-radius:10px; background:var(--soft); min-height:58px; padding:7px 8px; font-size:12px; display:flex; flex-direction:column; justify-content:space-between; overflow:hidden; }
+.pcal .d b { font-weight:600; font-size:13px; }
+.pcal .d.p { background:var(--green-soft); } .pcal .d.p b { color:var(--green); }
+.pcal .d.m { background:var(--red-soft); } .pcal .d.m b { color:var(--red); }
+.pcal .d.x { background:none; border:1px dashed var(--line); color:var(--muted); }
+.pcal.mini { gap:4px; } .pcal.mini .d { min-height:40px; padding:4px 6px; font-size:10.5px; } .pcal.mini .d b { font-size:11px; }
+.shots { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:12px; }
+.shot { background:var(--soft); border-radius:14px; overflow:hidden; margin:0; }
+.shot svg { display:block; width:100%; height:150px; }
+.shot figcaption { padding:10px 12px; display:flex; justify-content:space-between; font-size:13.5px; }
+.up { color:var(--green); } .dn { color:var(--red); }
+.grid.sym > .q > .ans:first-of-type { max-width:none; }
+@media (max-width:820px) {
+  .stats b { font-size:20px; } .shots, .acts4, .fgrid { grid-template-columns:1fr; }
+  .bars > div { grid-template-columns:100px 1fr 56px; } .react { grid-template-columns:1fr 1fr 1fr; } .react > span { grid-column:1/-1; }
+  .tbl { display:block; overflow-x:auto; white-space:nowrap; } .tbl td, .tbl th { padding-right:12px; }
+  .pcal { gap:3px; } .pcal .d { min-height:44px; padding:4px; font-size:10px; } .pcal .d b { font-size:10.5px; }
+}
+</style>
+</head>
+<body>
+<aside id="sidebar"><div class="sb-brand"><i>J</i><div><b>JARVIS</b><small>Trading AI Assistant</small></div></div><a href="#main" class="sb-item" data-p="main"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Обзор</a><a href="#news" class="sb-item" data-p="news"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Новости</a><a href="#analysis" class="sb-item" data-p="analysis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 20h18M6 16l4-5 3 3 5-7"/></svg>Аналитика рынка</a><a href="#calendar" class="sb-item" data-p="calendar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Календарь событий</a><a href="#similar" class="sb-item" data-p="similar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg>Похожие ситуации</a><a href="#portfolio" class="sb-item" data-p="portfolio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Портфель</a><a href="#trades" class="sb-item" data-p="trades"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 4.5 13.2h6l-1 8.8L18 10.8h-6z"/></svg>Сделки</a><a href="#calendar-pnl" class="sb-item" data-p="calendar-pnl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M7 10h2M11 10h2M15 10h2M7 14h2M11 14h2M15 14h2"/></svg>Календарь</a><a href="#screenshots" class="sb-item" data-p="screenshots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="11" r="2"/><path d="m21 16-5-5-8 8"/></svg>Скриншоты</a><a href="#cot" class="sb-item" data-p="cot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>COT · Золото</a><div class="sb-foot"><button class="btn" id="theme" type="button">Тёмная тема</button></div></aside>
+<main id="content"><div class="wrap">
+<section class="page" id="p-analysis">
+
+  <header class="top">
+    <div><h1>Аналитика рынка · золото</h1><p>Анализ 02.11 в 20:02 по последней свече 19:45 · данные Twelve Data</p></div>
+    <div class="tools"><button class="btn" type="button">Обновить</button></div>
+  </header>
+
+<div class="grid sym">
+  <!-- 1 -->
+  <section class="q now s6" aria-labelledby="q1">
+    <h2 id="q1"><span>1</span>Что сейчас с золотом</h2>
+    <div class="price">3965.16<small>XAUUSD</small></div>
+    <p class="say">Цена стоит <b>внутри сильной зоны</b> недельного графика. Дневной тренд вниз, а последний час — рост. Сигналы спорят друг с другом.</p>
+  </section>
+
+  <!-- 2 -->
+  <section class="q s6" aria-labelledby="q2">
+    <h2 id="q2"><span>2</span>Что делать</h2>
+    <div class="todo">
+      <div class="badge">Лучше подождать</div>
+      <div>
+        <p class="ans" style="margin:0">Не входить, пока свеча 4H или D1 не закроется за границей.</p>
+        <ul class="why">
+          <li>Только 2 таймфрейма из 5 смотрят вниз — согласия нет.</li>
+          <li>Цена в дисконте, а импульс на 1H идёт вверх — против дневного тренда.</li>
+          <li>Сегодня в 20:00 JOLTS — возможен резкий ход.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="q s6" aria-labelledby="q3">
+    <h2 id="q3"><span>3</span>Где важные уровни</h2>
+    <p class="ans">Две границы решают всё: 3944.23 снизу и 4023.55 сверху.</p>
+    <div class="lad">
+      <div class="lad-h r">Выше цены — сопротивление (там продают)</div>
+      <div class="lv res"><span class="p">4029.98–4061.73</span><span class="w">сильная зона, OB + FVG</span><span class="d">+64.82</span></div>
+      <div class="lv res"><span class="p">3988.99–4023.55</span><span class="w">средняя зона, ближайшее сопротивление</span><span class="d">+23.83</span></div>
+      <div class="trg">закрытие выше <b>4023.55</b> → бычий сценарий</div>
+      <div class="lv here"><span class="p">3944.23–3975.83</span><span class="w">цена здесь: 3965.16 · сильная недельная зона</span><span class="d">0</span></div>
+      <div class="trg">закрытие ниже <b>3944.23</b> → медвежий сценарий</div>
+      <div class="lad-h g">Ниже цены — поддержка (там покупают)</div>
+      <div class="lv sup"><span class="p">3865.54–3886.97</span><span class="w">средняя зона, первая цель вниз</span><span class="d">−78.19</span></div>
+      <div class="lv sup"><span class="p">3780.40–3801.82</span><span class="w">слабая зона, вторая цель вниз</span><span class="d">−163.34</span></div>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="q s6" aria-labelledby="q4">
+    <h2 id="q4"><span>4</span>Что может произойти</h2>
+    <p class="ans">Больший вес у снижения, но только после закрытия ниже 3944.23.</p>
+    <div class="ifs">
+      <div class="if bear lead"><div class="h"><b>Снижение</b><span>49%</span></div><div class="meter"><i style="width:49%"></i></div>
+        <p>Если 4H/D1 закроется <b>ниже 3944.23</b> → цели <b>3886.97</b>, потом <b>3801.82</b>.</p><p>Отмена: возврат выше 4023.55.</p></div>
+      <div class="if flat"><div class="h"><b>Боковик</b><span>23%</span></div><div class="meter"><i style="width:23%"></i></div>
+        <p>Если цена остаётся <b>между 3944.23 и 4023.55</b> → торговли нет, ждём.</p><p>Отмена: закрытие за любой границей.</p></div>
+      <div class="if bull"><div class="h"><b>Рост</b><span>15%</span></div><div class="meter"><i style="width:15%"></i></div>
+        <p>Если 4H/D1 закроется <b>выше 4023.55</b> → цели <b>4029.98</b>, потом <b>4070.17</b>.</p><p>Отмена: падение ниже 3944.23.</p></div>
+      <div class="if alt"><div class="h"><b>Отскок от зоны</b><span>13%</span></div><div class="meter"><i style="width:13%"></i></div>
+        <p>Если цена <b>оттолкнётся</b> от 3944.23–3975.83 и закроется выше → цели <b>3988.99</b>, <b>4029.98</b>.</p><p>Отмена: ниже 3944.23.</p></div>
+    </div>
+    <p class="foot">Проценты — вес сценария по нашим правилам, а не точная вероятность. Сумма 100%.</p>
+  </section>
+
+  <!-- 5 -->
+  <section class="q s6" aria-labelledby="q5">
+    <h2 id="q5"><span>5</span>Какие новости впереди</h2>
+    <p class="ans">Главное сегодня — JOLTS в 20:00 и выборы в США ночью.</p>
+    <div class="days">
+      <div class="day"><h3>Понедельник 02.11 · уже вышло</h3>
+        <div class="ev"><span class="tm">20:00</span><span class="nm">ISM Manufacturing PMI<small>Факт 55.5 выше прогноза 54.5 · золото −0.22% за час</small></span><span class="tag red">плохо для золота</span></div></div>
+      <div class="day today"><h3>Вторник 03.11</h3>
+        <div class="ev"><span class="tm">20:00</span><span class="nm">JOLTS Job Openings<small>Прогноз 7.15M, прошлый 7.08M · выше прогноза → золото вниз</small></span><span class="tag when">через 7ч 4м</span></div>
+        <div class="ev"><span class="tm">ночью</span><span class="nm">Выборы в Конгресс США<small>Итоги ночью и утром 04.11 · возможны резкие движения</small></span><span class="tag mute">без вердикта</span></div></div>
+      <div class="day"><h3>Среда 04.11</h3>
+        <div class="ev"><span class="tm">20:00</span><span class="nm">ISM Services PMI<small>Прогноз 54.8, прошлый 54.9 · ожидание без смещения</small></span><span class="tag mute">через 1 дн 7ч</span></div></div>
+      <div class="day"><h3>Пятница 06.11</h3>
+        <div class="ev"><span class="tm">18:30</span><span class="nm">Зарплаты и безработица США (NFP)<small>Зарплаты ждут 0.3% против 0.1% → давление на золото</small></span><span class="tag mute">через 3 дн 5ч</span></div></div>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <details class="more s6" open>
+    <summary>Подробности для проверки <span>структура, COT, разбор AI</span></summary>
+    <div class="mgrid one">
+      <div><h3>Структура по таймфреймам</h3>
+        <table>
+          <tr><td>Неделя</td><td class="dn">↓ медвежий откат</td><td class="r">на последней свече</td></tr>
+          <tr><td>День</td><td class="dn">↓ медвежий тренд</td><td class="r">на последней свече</td></tr>
+          <tr><td>4H</td><td>— боковик</td><td class="r">8 свечей назад</td></tr>
+          <tr><td>1H</td><td class="up">↑ бычий откат</td><td class="r">1 свеча назад</td></tr>
+          <tr><td>15M</td><td>— боковик</td><td class="r">5 свечей назад</td></tr>
+        </table></div>
+      <div style="display:grid;gap:18px;align-content:start">
+        <div><h3>COT · отчёт 27.10</h3><p>Крупные спекулянты сократили лонги — осторожность для покупок.</p></div>
+        <div><h3>Разбор AI</h3><p>Daily медвежий, но импульс на 1H бычий, цена в сильной зоне Weekly. Развилка: ждём закрытия 4H/D1 ниже 3944.23 или выше 4023.55.</p></div>
+        <div><h3>ATR (D1)</h3><p>71.43 — средний дневной ход. Зона не шире 35.7.</p></div>
+      </div>
+    </div>
+  </details>
+
+  <section class="q s12" aria-label="Графики"><h2><span>·</span>Графики 4H / 1H</h2><div class="chart-ph">Здесь остаются текущие графики JARVIS</div></section>
+</div>
+</section>
+
+<!-- ================= ОБЗОР ================= -->
+<section class="page" id="p-main">
+  <header class="top"><div><h1>Обзор</h1><p>Октябрь 2026 · сделки по XAUUSD</p></div>
+    <div class="tools"><div class="seg"><button aria-pressed="false">Неделя</button><button aria-pressed="true">Месяц</button><button aria-pressed="false">Всё</button></div><a class="btn dark" href="#trades-new">+ Записать сделку</a></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Как идут дела</h2>
+      <div class="price">+$1,455.20<small>чистая прибыль за октябрь</small></div>
+      <p class="say">Месяц в плюсе: <b>16 прибыльных сделок из 26</b>. Прибыль в 1.86 раза больше убытков, просадка небольшая.</p></section>
+    <section class="q s6"><h2><span>2</span>Главные цифры</h2>
+      <div class="stats">
+        <div><span>Win Rate</span><b>61.5%</b><small>16 из 26 сделок</small></div>
+        <div><span>Profit Factor</span><b>1.86</b><small>прибыль / убыток</small></div>
+        <div><span>Avg R:R</span><b>1 : 1.7</b><small>риск к прибыли</small></div>
+        <div><span>Drawdown</span><b class="dn">−4.2%</b><small>максимальная просадка</small></div>
+      </div></section>
+    <section class="q s6"><h2><span>3</span>Как росла прибыль</h2><p class="ans">Рост с одним заметным провалом 16.10 (−$268).</p><div class="chart" id="ch-cum"></div></section>
+    <section class="q s6"><h2><span>4</span>Какие дни были</h2><p class="ans">15 дней в плюсе, 6 в минусе, 1 в ноль.</p><div class="pcal mini" id="cal-mini"></div></section>
+    <section class="q s6"><h2><span>5</span>Последние сделки</h2><p class="ans">3 из 5 последних — в плюсе.</p>
+      <table class="tbl"><thead><tr><th>Дата</th><th>Тип</th><th>Лот</th><th class="r">Результат</th></tr></thead><tbody id="t-recent"></tbody></table>
+      <a class="more-link" href="#trades">Все сделки →</a></section>
+    <section class="q s6"><h2><span>6</span>Когда торговать лучше</h2><p class="ans">Лучше всего — 17:30–19:00, хуже всего — ночью.</p>
+      <div class="lv sup" style="margin-top:14px"><span class="p">17:30–19:00</span><span class="w">лучшее время · 7 сделок</span><span class="d up">+$812</span></div>
+      <div class="lv res" style="margin-top:6px"><span class="p">03:00–06:00</span><span class="w">худшее время · 4 сделки</span><span class="d dn">−$214</span></div>
+      <div class="split"><div><span>Прибыльные</span><b>16</b></div><div><span>Убыточные</span><b>9</b></div><div><span>В ноль</span><b>1</b></div></div></section>
+  </div>
+  <p class="foot">Цифры на этой странице — пример для макета.</p>
+</section>
+
+<!-- ================= НОВОСТИ ================= -->
+<section class="page" id="p-news">
+  <header class="top"><div><h1>Новости · золото</h1><p>AI-разбор новостей · investing.com, forexlive, fxstreet, federalreserve.gov</p></div>
+    <div class="tools"><div class="seg"><button aria-pressed="true">24 часа</button><button aria-pressed="false">5 дней</button><button aria-pressed="false">15 дней</button><button aria-pressed="false">30 дней</button></div></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Что главное за 24 часа</h2>
+      <p class="say" style="font-size:20px">Сильные данные США <b>давят на золото</b>. Рынок ждёт JOLTS сегодня в 20:00 и итоги выборов ночью.</p>
+      <p class="say" style="opacity:.6;font-size:14px">12 материалов из 4 источников</p></section>
+    <section class="q s6"><h2><span>2</span>Куда давят новости</h2><p class="ans">Больше новостей против золота.</p>
+      <div class="bars">
+        <div><span>Давят на золото</span><i><b style="width:58%;background:var(--red)"></b></i><em>7 · 58%</em></div>
+        <div><span>Поддерживают</span><i><b style="width:25%;background:var(--green)"></b></i><em>3 · 25%</em></div>
+        <div><span>Нейтрально</span><i><b style="width:17%;background:var(--muted)"></b></i><em>2 · 17%</em></div>
+      </div></section>
+    <section class="q s6"><h2><span>3</span>Лента новостей</h2><p class="ans">Последние материалы по времени.</p><div id="news-list"></div></section>
+    <section class="q s6"><h2><span>4</span>Что это значит для золота</h2><p class="ans">Пока доллар сильный — золоту тяжело расти.</p>
+      <ul class="why">
+        <li>ISM выше прогноза → ФРС может дольше держать ставку → доллар вверх → золото вниз.</li>
+        <li>Покупки золота центробанками поддерживают цену на длинной дистанции.</li>
+        <li>Выборы в США могут дать резкие движения ночью — в обе стороны.</li>
+        <li>Следующий важный сигнал — JOLTS в 20:00: выше прогноза давит на золото.</li>
+      </ul></section>
+  </div>
+  <p class="foot">Тексты новостей — пример. Логика раздела «Новости» не меняется, только вид.</p>
+</section>
+
+<!-- ================= КАЛЕНДАРЬ СОБЫТИЙ ================= -->
+<section class="page" id="p-calendar">
+  <header class="top"><div><h1>Календарь событий</h1><p>Неделя 02.11 – 06.11 · время Казахстана (GMT+5)</p></div>
+    <div class="tools"><div class="seg"><button aria-pressed="false">★★ и выше</button><button aria-pressed="true">Все</button></div></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Что дальше</h2>
+      <div class="price" style="font-size:40px">JOLTS · 20:00<small>сегодня · через 7ч 4м · ★★</small></div>
+      <p class="say">Прогноз 7.15M против прошлых 7.08M — <b>без явного смещения</b>. Факт выше прогноза будет давить на золото.</p></section>
+    <section class="q s6"><h2><span>2</span>Как читать события</h2><p class="ans">Сильная экономика США — обычно плохо для золота.</p>
+      <ul class="why">
+        <li>Факт <b>выше</b> прогноза по росту, зарплатам, вакансиям → доллар вверх → золото вниз.</li>
+        <li>Факт <b>ниже</b> прогноза → золото обычно поддерживается.</li>
+        <li>Безработица наоборот: рост безработицы хорош для золота.</li>
+        <li>Политика (выборы, ФРС) — без вердикта, смотрим на реакцию.</li>
+      </ul></section>
+    <section class="q s6"><h2><span>3</span>Что впереди</h2><p class="ans">Главное недели — NFP в пятницу 18:30.</p>
+      <div class="days">
+        <div class="day today"><h3>Вторник 03.11</h3>
+          <div class="ev"><span class="tm">20:00</span><span class="nm">JOLTS Job Openings ★★<small>Прогноз 7.15M · прошлый 7.08M</small></span><span class="tag when">через 7ч 4м</span></div>
+          <div class="ev"><span class="tm">ночью</span><span class="nm">Выборы в Конгресс США ★★★<small>Итоги ночью и утром 04.11</small></span><span class="tag mute">без вердикта</span></div></div>
+        <div class="day"><h3>Среда 04.11</h3>
+          <div class="ev"><span class="tm">20:00</span><span class="nm">ISM Services PMI ★★<small>Прогноз 54.8 · прошлый 54.9 · без смещения</small></span><span class="tag mute">через 1 дн 7ч</span></div></div>
+        <div class="day"><h3>Пятница 06.11</h3>
+          <div class="ev"><span class="tm">18:30</span><span class="nm">Зарплаты и безработица США ★★★<small>Зарплаты 0.3% против 0.1% → давление на золото</small></span><span class="tag mute">через 3 дн 5ч</span></div></div>
+      </div></section>
+    <section class="q s6"><h2><span>4</span>Что уже вышло</h2><p class="ans">ISM оказался сильнее ожиданий — золото снизилось.</p>
+      <div class="days"><div class="day"><h3>Понедельник 02.11</h3>
+        <div class="ev"><span class="tm">20:00</span><span class="nm">ISM Manufacturing PMI ★★<small>Факт 55.5 · прогноз 54.5 · прошлый 54.5</small></span><span class="tag red">плохо для золота</span></div></div></div>
+      <div class="react"><span>Реакция золота</span><div><b class="dn">−0.22%</b><small>15 минут</small></div><div><b class="dn">−0.22%</b><small>1 час</small></div><div><b class="dn">−0.29%</b><small>4 часа</small></div></div>
+      <p class="sub">Движение небольшое — новость, похоже, уже была в цене.</p></section>
+  </div>
+</section>
+
+<!-- ================= COT ================= -->
+<section class="page" id="p-cot">
+  <header class="top"><div><h1>COT · позиции по золоту</h1><p>COMEX Gold · 088691 · Legacy, только фьючерсы · отчёт по пятницам</p></div><div class="tools"><button class="btn" type="button">Обновить</button></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Что делают крупные игроки</h2>
+      <div class="price" style="font-size:40px">Сокращают лонги<small>отчёт 27.10 · −6.1 тыс. контрактов за неделю</small></div>
+      <p class="say">Третью неделю подряд крупные спекулянты <b>уменьшают ставки на рост</b>. Это повод осторожнее с покупками.</p></section>
+    <section class="q s6"><h2><span>2</span>Где мы в диапазоне</h2><p class="ans">COT Index 34 — середина, не крайность.</p>
+      <div class="seg" style="margin-top:10px"><button aria-pressed="true">26 недель</button><button aria-pressed="false">156 недель</button></div>
+      <div class="meterbar"><div class="mb-track"><i style="left:20%;width:60%"></i><b style="left:34%"></b></div>
+        <div class="mb-l"><span>0 · минимум</span><span>20</span><span>80</span><span>100 · максимум</span></div></div>
+      <p class="sub">Ниже 20 — позиции у минимума, выше 80 — у максимума. Между ними — нейтрально.</p></section>
+    <section class="q s6"><h2><span>3</span>Как менялась позиция</h2><p class="ans">С августа лонги постепенно сокращаются.</p><div class="chart" id="ch-cot"></div></section>
+    <section class="q s6"><h2><span>4</span>Последние отчёты</h2><p class="ans">Три недели подряд минус.</p>
+      <table class="tbl"><thead><tr><th>Отчёт</th><th class="r">Спекулянты</th><th class="r">Изм.</th><th class="r">Коммерсанты</th></tr></thead><tbody id="t-cot"></tbody></table></section>
+  </div>
+  <p class="foot">Цифры COT — пример.</p>
+</section>
+
+<!-- ================= СДЕЛКИ ================= -->
+<section class="page" id="p-trades">
+  <header class="top"><div><h1>Сделки</h1><p>Запись, история и разбор сделок</p></div><div class="tools"><a class="btn dark" href="#trades-new">+ Новая сделка</a></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Итог сделок</h2>
+      <div class="price">26<small>сделок за октябрь</small></div>
+      <p class="say"><b>16 в плюсе, 9 в минусе</b>, 1 в ноль. Лучшая стратегия — вход от зоны Weekly.</p></section>
+    <section class="q s6"><h2><span>2</span>Что сделать</h2><p class="ans">Выберите действие.</p>
+      <div class="acts4">
+        <a href="#trades-new" class="act dark"><b>Новая сделка</b><small>записать вход и результат</small></a>
+        <a href="#main" class="act"><b>Статистика</b><small>Win Rate, время, стратегии</small></a>
+        <a href="#trades" class="act"><b>История</b><small>все сделки с фильтрами</small></a>
+        <a href="#screenshots" class="act"><b>Анализ скриншота</b><small>разбор графика по фото</small></a>
+      </div></section>
+    <section class="q s12"><h2><span>3</span>История сделок</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><p class="ans">Последние 6 сделок.</p><div class="seg"><button aria-pressed="true">Все</button><button aria-pressed="false">BUY</button><button aria-pressed="false">SELL</button></div></div>
+      <table class="tbl"><thead><tr><th>Дата</th><th>Тип</th><th class="r">Лот</th><th class="r">Вход</th><th class="r">Выход</th><th>Стратегия</th><th class="r">Результат</th></tr></thead><tbody id="t-hist"></tbody></table></section>
+  </div>
+  <p class="foot">Сделки — пример.</p>
+</section>
+
+<!-- ================= НОВАЯ СДЕЛКА ================= -->
+<section class="page" id="p-trades-new">
+  <header class="top"><div><h1>Новая сделка</h1><p>Дисциплина сегодня — результат завтра</p></div><div class="tools"><a class="btn" href="#trades">← Назад</a></div></header>
+  <div class="grid sym">
+    <section class="q s6"><h2><span>1</span>Что за сделка</h2>
+      <div class="fgrid">
+        <div><label class="f">Тип</label><div class="tg2"><button class="buy" aria-pressed="true">BUY</button><button class="sell" aria-pressed="false">SELL</button></div></div>
+        <div><label class="f" for="f-lot">Лот</label><input id="f-lot" class="inp" value="0.10"></div>
+        <div><label class="f" for="f-en">Цена входа</label><input id="f-en" class="inp" value="3948.20"></div>
+        <div><label class="f" for="f-ex">Цена выхода</label><input id="f-ex" class="inp" placeholder="—"></div>
+        <div style="grid-column:1/-1"><label class="f" for="f-st">Стратегия · необязательно</label><input id="f-st" class="inp" placeholder="Например: ретест зоны Weekly"></div>
+        <div><label class="f">Результат</label><div class="tg2"><button class="buy" aria-pressed="true">Прибыль</button><button class="sell" aria-pressed="false">Убыток</button></div></div>
+        <div><label class="f" for="f-am">Сумма, $</label><input id="f-am" class="inp" placeholder="без минуса"></div>
+      </div>
+      <div class="drop" style="margin-top:12px"><b>Перетащите скриншот</b> или нажмите · JPG, PNG, WebP до 8 MB</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn dark" type="button">Записать сделку</button><a class="btn" href="#trades">Отмена</a></div></section>
+    <section class="q s6"><h2><span>2</span>Перед входом проверь</h2>
+      <div class="lv here" style="margin-top:10px"><span class="p">3965.16</span><span class="w">цена в зоне Weekly 3944.23–3975.83 · вердикт «Лучше подождать»</span><span class="d"></span></div>
+      <ul class="why" style="margin-top:14px">
+        <li>Вход совпадает со сценарием Market Analysis?</li>
+        <li>Стоп за зоной, а не внутри неё.</li>
+        <li>Риск на сделку не больше 1% счёта.</li>
+        <li>Нет важной новости в ближайшие 30 минут.</li>
+        <li>Скриншот графика сделан до входа.</li>
+      </ul>
+      <p class="sub" style="margin-top:14px">Лучшие трейдеры не угадывают — они ждут свой сетап.</p></section>
+  </div>
+</section>
+
+<!-- ================= ПОРТФЕЛЬ ================= -->
+<section class="page" id="p-portfolio">
+  <header class="top"><div><h1>Портфель</h1><p>Капитал и результаты торговли</p></div>
+    <div class="tools"><button class="btn gold" type="button">+ Пополнить</button><button class="btn" type="button">Снять</button><button class="btn" type="button">Экспорт</button></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Сколько на счёте</h2>
+      <div class="price">$12,840.00<small>баланс на 03.11</small></div>
+      <p class="say">С начала торговли счёт вырос на <b>+$2,340.00 (+21.3%)</b> от пополнений.</p></section>
+    <section class="q s6"><h2><span>2</span>Откуда деньги</h2>
+      <div class="stats">
+        <div><span>Пополнения</span><b>$11,000.00</b><small>всего</small></div>
+        <div><span>Снятия</span><b>$500.00</b><small>всего</small></div>
+        <div><span>Результат торговли</span><b class="up">+$2,340.00</b><small>с начала</small></div>
+        <div><span>Доходность</span><b>+21.3%</b><small>к пополнениям</small></div>
+      </div></section>
+    <section class="q s6"><h2><span>3</span>Как менялся капитал</h2><p class="ans">Плавный рост с сентября.</p><div class="chart" id="ch-eq"></div></section>
+    <section class="q s6"><h2><span>4</span>Движение средств</h2><p class="ans">3 операции.</p>
+      <table class="tbl"><thead><tr><th>Дата</th><th>Операция</th><th class="r">Сумма</th></tr></thead><tbody>
+        <tr><td>01.11</td><td><span class="tag gold">Пополнение</span></td><td class="r">+$1,000.00</td></tr>
+        <tr><td>15.10</td><td><span class="tag mute">Снятие</span></td><td class="r">−$500.00</td></tr>
+        <tr><td>01.09</td><td><span class="tag gold">Пополнение</span></td><td class="r">+$10,000.00</td></tr></tbody></table>
+      <div class="lv sup" style="margin-top:14px"><span class="p">XAUUSD</span><span class="w">92% результата</span><span class="d up">+$2,153</span></div>
+      <div class="lv" style="margin-top:6px"><span class="p">XAGUSD</span><span class="w">8% результата</span><span class="d up">+$187</span></div></section>
+  </div>
+  <p class="foot">Суммы — пример.</p>
+</section>
+
+<!-- ================= P&L КАЛЕНДАРЬ ================= -->
+<section class="page" id="p-calendar-pnl">
+  <header class="top"><div><h1>Календарь</h1><p>Результат по дням · октябрь 2026</p></div><div class="tools"><div class="seg"><button aria-pressed="true">Октябрь</button><button aria-pressed="false">Ноябрь</button></div></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Итог месяца</h2>
+      <div class="price">+$1,455.20<small>октябрь · 22 торговых дня</small></div>
+      <p class="say"><b>15 дней в плюсе</b>, 6 в минусе, 1 в ноль. В среднем +$66.15 за день.</p></section>
+    <section class="q s6"><h2><span>2</span>Лучший и худший день</h2><p class="ans">Один хороший день перекрыл два плохих.</p>
+      <div class="lv sup" style="margin-top:14px"><span class="p">пн 12.10</span><span class="w">лучший день</span><span class="d up">+$412.00</span></div>
+      <div class="lv res" style="margin-top:6px"><span class="p">пт 16.10</span><span class="w">худший день</span><span class="d dn">−$268.00</span></div>
+      <div class="lv" style="margin-top:6px"><span class="p">в среднем</span><span class="w">за торговый день</span><span class="d">+$66.15</span></div></section>
+    <section class="q s12"><h2><span>3</span>Каждый день месяца</h2><div class="pcal" id="cal-big"></div></section>
+  </div>
+  <p class="foot">Дни — пример.</p>
+</section>
+
+<!-- ================= ПОХОЖИЕ ================= -->
+<section class="page" id="p-similar">
+  <header class="top"><div><h1>Похожие ситуации</h1><p>JARVIS ищет похожие сделки в вашей базе</p></div></header>
+  <div class="grid sym">
+    <section class="q s6"><h2><span>1</span>Опишите рынок</h2><p class="ans">Чем подробнее, тем точнее.</p>
+      <textarea class="inp" style="min-height:120px;margin-top:12px" placeholder="Например: золото в зоне Weekly 3944–3976, Daily медвежий, на 1H бычий импульс"></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><span class="sub" style="margin:0">0 / 1000</span><button class="btn dark" type="button">Найти похожие</button></div></section>
+    <section class="q s6"><h2><span>2</span>Или загрузите график</h2><p class="ans">Скриншот тоже подойдёт.</p>
+      <div class="drop" style="margin-top:12px;min-height:150px;display:grid;place-items:center"><span><b>Перетащите файл сюда</b><br>или нажмите · JPG, PNG, WebP до 8 MB</span></div></section>
+    <section class="q s12"><h2><span>3</span>Что нашлось</h2><p class="ans">3 похожие сделки: 2 в плюсе, 1 в минусе.</p>
+      <div class="days" style="margin-top:8px">
+        <div class="ev"><span class="tm">87%</span><span class="nm">BUY от зоны Weekly после ложного пробоя<small>14.10 · 0.10 лота · вход 3871.40</small></span><span class="tag green">+$186.00</span></div>
+        <div class="ev"><span class="tm">74%</span><span class="nm">Ожидание у зоны, вход после закрытия 4H<small>22.09 · 0.08 лота · вход 3722.10</small></span><span class="tag green">+$94.40</span></div>
+        <div class="ev"><span class="tm">61%</span><span class="nm">SELL против Daily, стоп выбит<small>03.09 · 0.10 лота · вход 3640.00</small></span><span class="tag red">−$120.00</span></div>
+      </div><p class="sub">Процент — насколько ситуация похожа на вашу.</p></section>
+  </div>
+  <p class="foot">Совпадения — пример.</p>
+</section>
+
+<!-- ================= СКРИНШОТЫ ================= -->
+<section class="page" id="p-screenshots">
+  <header class="top"><div><h1>Скриншоты</h1><p>Графики, сохранённые к сделкам</p></div><div class="tools"><button class="btn dark" type="button">+ Добавить скриншот</button></div></header>
+  <div class="grid sym">
+    <section class="q now s6"><h2><span>1</span>Сколько сохранено</h2><div class="price">6<small>скриншотов за 7 дней</small></div>
+      <p class="say">У <b>4 из 6</b> сделок со скриншотом результат в плюсе.</p></section>
+    <section class="q s6"><h2><span>2</span>Зачем они</h2><p class="ans">Скриншот до входа — лучший учитель.</p>
+      <ul class="why"><li>Видно, где был вход и стоп.</li><li>Можно найти похожие ситуации.</li><li>Разбор ошибок без догадок.</li></ul></section>
+    <section class="q s12"><h2><span>3</span>Все скриншоты</h2><div class="shots" id="shots"></div></section>
+  </div>
+  <p class="foot">Скриншоты нарисованы для макета.</p>
+</section>
+
+</div></main>
+<script>
+(function () {
+  function go(forced) {
+    var id = forced || (location.hash || "#analysis").slice(1);
+    if (!document.getElementById("p-" + id)) id = "analysis";
+    document.querySelectorAll(".page").forEach(function (p) { p.classList.toggle("on", p.id === "p-" + id); });
+    var nav = id === "trades-new" ? "trades" : id;
+    document.querySelectorAll(".sb-item").forEach(function (a) { var on = a.dataset.p === nav; a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener("hashchange", function () { go(); });
+  // Переход по клику без опоры на адрес страницы: работает и в окне предпросмотра
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest('a[href^="#"]'); if (!a) return;
+    var id = a.getAttribute("href").slice(1); if (!document.getElementById("p-" + id)) return;
+    e.preventDefault(); go(id);
+    try { history.replaceState(null, "", "#" + id); } catch (err) {}
+  });
+  go();
+  var tb = document.getElementById("theme");
+  tb.addEventListener("click", function () { var r = document.documentElement, d = r.getAttribute("data-theme") === "dark"; r.setAttribute("data-theme", d ? "light" : "dark"); tb.textContent = d ? "Тёмная тема" : "Светлая тема"; });
+  document.querySelectorAll(".seg, .tg2").forEach(function (s) { s.addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; s.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); }); });
+  var $ = function (i) { return document.getElementById(i); };
+  var money = function (v) { return (v > 0 ? "+$" : v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  function line(el, pts, o) {
+    var W = 640, H = o.h || 220, l = 50, r = 10, t = 10, b = 24, lo = o.lo, hi = o.hi;
+    var x = function (i) { return l + i * (W - l - r) / (pts.length - 1); }, y = function (v) { return t + (hi - v) / (hi - lo) * (H - t - b); };
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + o.label + '">';
+    o.ticks.forEach(function (v) { s += '<line x1="' + l + '" x2="' + (W - r) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text class="ax" x="' + (l - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + (o.fmt ? o.fmt(v) : v) + '</text>'; });
+    var d = pts.map(function (v, i) { return x(i) + "," + y(v); }).join(" ");
+    if (o.area) s += '<polygon fill="var(--gold-soft)" points="' + x(0) + ',' + y(lo) + ' ' + d + ' ' + x(pts.length - 1) + ',' + y(lo) + '"/>';
+    s += '<polyline fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" points="' + d + '"/><circle cx="' + x(pts.length - 1) + '" cy="' + y(pts[pts.length - 1]) + '" r="4" fill="var(--gold)"/>';
+    o.xl.forEach(function (q) { s += '<text class="ax" x="' + x(q[0]) + '" y="' + (H - 5) + '" text-anchor="' + (q[0] === 0 ? "start" : q[0] === pts.length - 1 ? "end" : "middle") + '">' + q[1] + '</text>'; });
+    el.innerHTML = s + "</svg>";
+  }
+  var trades = [["02.11","BUY",0.10,3931.20,3958.40,"ретест зоны",272],["31.10","SELL",0.10,3992.10,4006.30,"против Daily",-142],["30.10","BUY",0.08,3948.00,3969.90,"зона Weekly",175.2],["29.10","BUY",0.10,3962.50,3955.10,"пробой",-74],["28.10","SELL",0.10,4018.70,3995.20,"от сопротивления",235],["27.10","BUY",0.05,3940.00,3961.80,"зона Weekly",109]];
+  var pill = function (t) { return '<span class="tag ' + (t === "BUY" ? "green" : "red") + '">' + t + '</span>'; };
+  $("t-recent").innerHTML = trades.slice(0, 5).map(function (t) { return '<tr><td>' + t[0] + '</td><td>' + pill(t[1]) + '</td><td>' + t[2].toFixed(2) + '</td><td class="r ' + (t[6] >= 0 ? "up" : "dn") + '">' + money(t[6]) + '</td></tr>'; }).join("");
+  $("t-hist").innerHTML = trades.map(function (t) { return '<tr><td>' + t[0] + '</td><td>' + pill(t[1]) + '</td><td class="r">' + t[2].toFixed(2) + '</td><td class="r">' + t[3].toFixed(2) + '</td><td class="r">' + t[4].toFixed(2) + '</td><td style="color:var(--muted)">' + t[5] + '</td><td class="r ' + (t[6] >= 0 ? "up" : "dn") + '">' + money(t[6]) + '</td></tr>'; }).join("");
+  line($("ch-cum"), [0,96,36,176,296,186,271,329,741,701,861,976,708,828,932,902,968,968,1010,1119,1354,1280,1455.2], { lo:0, hi:1600, ticks:[0,400,800,1200,1600], fmt:function (v) { return "$" + v; }, area:true, label:"Прибыль по дням октября", xl:[[0,"01.10"],[11,"15.10"],[22,"30.10"]] });
+  var pnl = { 1:96, 2:-60, 5:140, 6:120, 7:-110, 8:85, 9:58, 12:412, 13:-40, 14:160, 15:115, 16:-268, 19:120, 20:104, 21:-30, 22:66, 23:0, 26:42, 27:109, 28:235, 29:-74, 30:175.2 };
+  function cal(el, mini) {
+    var h = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(function (d) { return '<div class="h">' + d + '</div>'; }).join("");
+    for (var i = 0; i < 3; i++) h += "<div></div>";
+    for (var d = 1; d <= 31; d++) { var v = pnl[d], wd = (d + 2) % 7, c = wd >= 5 ? "x" : (v > 0 ? "p" : v < 0 ? "m" : "");
+      var lab = v === undefined ? "" : (mini ? (v > 0 ? "+" : v < 0 ? "−" : "") + Math.round(Math.abs(v)) : money(v).replace(".00", ""));
+      h += '<div class="d ' + c + '"><span>' + d + '</span>' + (lab ? "<b>" + lab + "</b>" : "") + "</div>"; }
+    el.innerHTML = h;
+  }
+  cal($("cal-mini"), true); cal($("cal-big"), false);
+  var news = [["13:05","ISM Manufacturing 55.5 выше прогноза, доллар укрепился","forexlive","red","давит"],["11:40","Рынок оценивает паузу ФРС после сильных данных","investing.com","red","давит"],["10:15","Выборы в Конгресс: итоги ждут ночью","fxstreet","mute","нейтрально"],["08:30","Центробанки продолжают покупать золото","investing.com","green","поддерживает"],["07:10","JOLTS сегодня: прогноз 7.15M","fxstreet","mute","нейтрально"]];
+  $("news-list").innerHTML = news.map(function (n) { return '<div class="news-i"><span class="tm">' + n[0] + '</span><span><b>' + n[1] + '</b><small>' + n[2] + '</small></span><span class="tag ' + n[3] + '">' + n[4] + '</span></div>'; }).join("");
+  line($("ch-cot"), [229,241,256,262,258,249,238,244,251,247,239,242,231,224,218], { lo:200, hi:280, ticks:[200,220,240,260,280], fmt:function (v) { return v + "k"; }, label:"Чистая позиция спекулянтов, пример", xl:[[0,"авг"],[14,"27.10"]] });
+  var cot = [["27.10",218.4,-6.1,-246.9],["20.10",224.5,-6.8,-252.0],["13.10",231.3,-10.9,-259.4],["06.10",242.2,6.2,-268.8]];
+  $("t-cot").innerHTML = cot.map(function (r) { return '<tr><td>' + r[0] + '</td><td class="r">' + r[1].toFixed(1) + 'k</td><td class="r ' + (r[2] < 0 ? "dn" : "up") + '">' + (r[2] > 0 ? "+" : "−") + Math.abs(r[2]).toFixed(1) + 'k</td><td class="r">−' + Math.abs(r[3]).toFixed(1) + 'k</td></tr>'; }).join("");
+  line($("ch-eq"), [10000,10120,10060,10380,10555.5,10055.5,10340,10610,10790,11555.5,11720,12010,12280,12500,12840], { lo:9500, hi:13000, ticks:[9500,10500,11500,12500], fmt:function (v) { return "$" + (v / 1000).toFixed(1) + "k"; }, area:true, label:"Баланс, пример", xl:[[0,"01.09"],[7,"01.10"],[14,"03.11"]] });
+  $("shots").innerHTML = trades.map(function (t, k) {
+    var c = "", x = 14, y0 = 75;
+    for (var i = 0; i < 22; i++) { var up = Math.sin(i * 0.9 + k) > -0.1, hh = 8 + Math.abs(Math.sin(i * 1.7 + k)) * 22, y = y0 + Math.sin(i * 0.5 + k) * 24;
+      c += '<line x1="' + (x + 4) + '" x2="' + (x + 4) + '" y1="' + (y - hh / 2 - 5) + '" y2="' + (y + hh / 2 + 5) + '" stroke="var(--muted)"/><rect x="' + x + '" y="' + (y - hh / 2) + '" width="9" height="' + hh + '" rx="1.5" fill="' + (up ? "var(--ink)" : "var(--gold)") + '"/>'; x += 15; }
+    return '<figure class="shot"><svg viewBox="0 0 350 150" preserveAspectRatio="none" role="img" aria-label="График сделки ' + t[0] + '">' + c + '</svg><figcaption><span>' + t[0] + ' · ' + t[1] + '</span><b class="' + (t[6] >= 0 ? "up" : "dn") + '">' + money(t[6]) + '</b></figcaption></figure>';
+  }).join("");
+})();
+</script>
+</body>
+</html>

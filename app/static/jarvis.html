@@ -23,10 +23,15 @@
 <script src="/static/marked.min.js?v=20260811d"></script>
   <!-- ── Стили: вынесены из inline <style> в отдельные файлы (Фаза 1). ──
        Порядок подключения = порядок правил в исходном inline-стиле. -->
-  <link rel="stylesheet" href="/static/css/tokens.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/base.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/layout.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/components/sidebar.css?v=20260811d">
+  <!-- Шрифт Outfit (макет). Без сети — системный запасной из --font. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/static/css/tokens.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/base.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/layout.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/components/clear.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/components/sidebar.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/components/ptt-button.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/answer.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/tool-cards.css?v=20260811d">
@@ -45,7 +50,7 @@
   <link rel="stylesheet" href="/static/css/components/modal.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/trade-analyze.css?v=20260811d">
   <!-- Медиа-правила собраны в конце — см. примечание в responsive.css -->
-  <link rel="stylesheet" href="/static/css/responsive.css?v=20260813a">
+  <link rel="stylesheet" href="/static/css/responsive.css?v=20261103a">
   <!-- Точечные доработки светлой темы — подключается последним -->
   <link rel="stylesheet" href="/static/css/theme-light-fixes.css?v=20260829a">
   <link rel="stylesheet" href="/static/css/components/new-trade.css?v=20260906f">
@@ -57,8 +62,8 @@
   <!-- ══ Sidebar: навигация по разделам (как трейдинг-дневник) ══ -->
   <aside id="sidebar">
     <div class="sb-brand">
-      <div class="sb-logo">JARVIS</div>
-      <div class="sb-sub">Trading AI Assistant</div>
+      <i class="sb-mark" aria-hidden="true">J</i>
+      <div><b class="sb-logo">JARVIS</b><small class="sb-sub">Trading AI Assistant</small></div>
     </div>
     <nav class="sb-nav">
       <button type="button" class="sb-item active" data-nav="main"><span class="sb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg></span><span class="sb-txt">Обзор</span></button>
@@ -76,11 +81,9 @@
     <!-- ══ Переключатель темы: тёмная / светлая ══ -->
     <div class="sb-footer">
       <button type="button" id="theme-toggle" class="theme-toggle" title="Сменить тему оформления" aria-label="Переключить тёмную/светлую тему">
-        <span class="theme-toggle-icon icon-moon">🌙</span>
-        <span class="theme-toggle-track"><span class="theme-toggle-thumb"></span></span>
-        <span class="theme-toggle-icon icon-sun">☀️</span>
+        <span class="theme-toggle-dot" aria-hidden="true"></span>
+        <span class="theme-toggle-label" id="theme-toggle-label">Тёмная тема</span>
       </button>
-      <div class="theme-toggle-label" id="theme-toggle-label">Тёмная тема</div>
     </div>
   </aside>
 

@@ -2,17 +2,20 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 body {
-  /* Плоский тёмный фон без фиолетового "тумана" — точно как в референсе. */
+  /* Плоский фон макета, шрифт Outfit, табличные цифры (цены не «прыгают»). */
   background: var(--bg);
   color: var(--text);
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--font);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   font-size: var(--fs-base);
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
+html { background: var(--bg); }
+button, input, select, textarea { font-family: inherit; }
 
-::selection { background: rgba(var(--accent-rgb), .35); color: #fff; }
+::selection { background: rgba(var(--gold-rgb), .35); color: var(--text); }
 
 /* Тематический скроллбар на всю страницу */
 ::-webkit-scrollbar { width: 9px; height: 9px; }
@@ -26,11 +29,11 @@ audio:not([id]) { display: none; }
 
 table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
 th, td { text-align: left; padding: var(--space-2) var(--space-2); border-bottom: 1px solid var(--border); }
-th { color: var(--muted); font-weight: 600; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .6px; }
+th { color: var(--muted); font-weight: 400; font-size: var(--fs-xs); }
 tr:last-child td { border-bottom: none; }
 tbody tr { transition: background var(--dur-fast) var(--ease); }
 tbody tr:hover { background: var(--row-hover); }
-.num { text-align: right; font-variant-numeric: tabular-nums; font-family: "SF Mono", ui-monospace, "Cascadia Code", Consolas, monospace; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pos { color: var(--green); } .neg { color: var(--red); }
 
 ul.dots { margin: 0; padding-left: var(--space-4); }
@@ -57,6 +60,6 @@ kbd {
 }
 
 :focus-visible {
-  outline: 2px solid rgba(var(--accent-rgb), .55);
+  outline: 2px solid var(--gold);
   outline-offset: 2px;
 }

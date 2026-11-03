@@ -1,0 +1,157 @@
+// Каркас по макету: сохранность id/data-атрибутов, переключатель темы,
+// подключение стилей и отсутствие захардкоженных цифр макета.
+// Run with: node --test tests/test_layout_shell.js
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+
+const STATIC = path.join(__dirname, '../app/static');
+const HTML = fs.readFileSync(path.join(STATIC, 'jarvis.html'), 'utf8');
+const THEME_JS = fs.readFileSync(path.join(STATIC, 'js/core/theme.js'), 'utf8');
+
+// id, на которые опираются JS и тесты (инвентаризация Этапа 0).
+const REQUIRED_IDS = [
+  'sidebar', 'theme-toggle', 'theme-toggle-label', 'content', 'menu-loading', 'menu-error', 'menu-ok',
+  'jarvis-backdrop', 'jarvis-widget', 'jarvis-panel', 'jarvis-fab', 'jarvis-close', 'jw-body', 'jw-orb-wrap',
+  'ptt', 'ptt-status', 'user-msg', 'user-text', 'answer', 'error', 'tools', 'text-input', 'text-send',
+  'jw-attach-btn', 'jw-attach-file',
+  'screen-dashboard', 'dash-date-text', 'dash-loading', 'dash-error', 'dash-stats', 'dash-cumulative',
+  'dash-radar', 'dash-recent', 'dash-calendar', 'dash-donut', 'dash-besttime', 'dash-stats-block',
+  'screen-news', 'news-cached-content', 'screen-news-result', 'news-result-content',
+  'screen-analysis', 'analysis-refresh', 'analysis-content',
+  'screen-cot', 'cot-refresh', 'cot-status', 'cot-index-26', 'cot-index-156', 'cot-index-content', 'cot-content',
+  'screen-calendar', 'calendar-content',
+  'screen-similar', 'sim-desc', 'sim-desc-count', 'sim-submit', 'sim-dropzone', 'sim-file', 'sim-file-preview',
+  'sim-count-badge', 'similar-content',
+  'screen-portfolio', 'pf-loading', 'pf-error', 'pf-stats', 'pf-cumulative', 'pf-donut-trades', 'pf-donut-assets',
+  'pf-best', 'pf-statsblock', 'pf-recent', 'pf-banner',
+  'screen-portfolio-deposit', 'deposit-amount', 'deposit-submit', 'deposit-result',
+  'screen-portfolio-withdraw', 'withdraw-amount', 'withdraw-submit', 'withdraw-result',
+  'screen-trades', 'trades-content', 'trades-summary',
+  'screen-trades-new', 'new-trade-form', 'new-trade-direction', 'new-trade-lot', 'new-trade-entry', 'new-trade-exit',
+  'new-trade-strategy', 'new-trade-result-amount', 'new-trade-preview', 'new-trade-drop', 'new-trade-pick',
+  'new-trade-shot', 'new-trade-shot-preview', 'new-trade-submit', 'new-trade-price', 'new-trade-change',
+  'new-trade-price-status', 'new-trade-result',
+  'screen-trades-history', 'trade-history-content', 'screen-trades-stats', 'trade-stats-content',
+  'screen-trades-screenshot', 'screenshot-file', 'screenshot-file-preview', 'screenshot-desc', 'screenshot-submit',
+  'screenshot-result',
+  'screen-screenshots', 'shots-stats', 'shots-search-input', 'shots-filter-asset', 'shots-filter-tag', 'shots-sort',
+  'shots-view-toggle', 'screenshots-content',
+  'screen-calendar-pnl', 'cal-pill-label', 'cal-month-input', 'cal-prev-btn', 'cal-next-btn', 'calendar-pnl-content',
+];
+
+const NAV = ['main', 'news', 'analysis', 'calendar', 'similar', 'portfolio', 'trades', 'calendar-pnl', 'screenshots', 'cot'];
+
+const doc = () => new JSDOM(HTML).window.document;
+
+test('все id, на которые опираются JS и тесты, на месте и уникальны', () => {
+  const d = doc();
+  assert.deepEqual(REQUIRED_IDS.filter(id => !d.getElementById(id)), []);
+  const all = [...d.querySelectorAll('[id]')].map(el => el.id);
+  assert.deepEqual(all.filter((id, i) => all.indexOf(id) !== i), []);
+});
+
+test('меню: 10 пунктов data-nav в прежнем порядке, Обзор активен', () => {
+  const d = doc();
+  const items = [...d.querySelectorAll('#sidebar .sb-item[data-nav]')];
+  assert.deepEqual(items.map(b => b.dataset.nav), NAV);
+  assert.ok(items[0].classList.contains('active'));
+  assert.equal(d.querySelectorAll('#sidebar .sb-item.active').length, 1);
+});
+
+test('data-атрибуты навигации сохранены', () => {
+  const d = doc();
+  const vals = attr => [...d.querySelectorAll(`[${attr}]`)].map(el => el.getAttribute(attr));
+  for (const v of ['trades-new', 'trades-stats', 'trades-history', 'trades-screenshot', 'portfolio-deposit', 'portfolio-withdraw']) {
+    assert.ok(vals('data-screen').includes(v), `data-screen=${v}`);
+  }
+  for (const v of ['news', 'portfolio', 'trades']) assert.ok(vals('data-back').includes(v), `data-back=${v}`);
+  assert.deepEqual(vals('data-hours'), ['24', '120', '360', '720']);
+  assert.equal(d.querySelectorAll('[data-action="news"]').length, 4);
+});
+
+test('переключатель темы: метка внутри кнопки, без emoji', () => {
+  const d = doc();
+  const btn = d.getElementById('theme-toggle');
+  assert.ok(btn.contains(d.getElementById('theme-toggle-label')));
+  assert.doesNotMatch(btn.textContent, /[\u{1F300}-\u{1FAFF}☀-➿]/u);
+});
+
+// Страница с инлайн-скриптом темы из <head> (внешние скрипты вырезаны) + theme.js.
+function themed(saved) {
+  const html = HTML.replace(/<script src="[^"]*"><\/script>/g, '');
+  const w = new JSDOM(html, {
+    url: 'http://127.0.0.1:8010/', runScripts: 'dangerously',
+    beforeParse(win) {
+      if (saved) win.localStorage.setItem('jarvis-theme', saved);
+      win.matchMedia = () => ({ matches: false });
+    },
+  }).window;
+  w.eval(THEME_JS);
+  return w;
+}
+const loaded = w => new Promise(res => (w.document.readyState === 'loading'
+  ? w.document.addEventListener('DOMContentLoaded', () => res(w)) : res(w)));
+
+test('тема ставится до отрисовки из localStorage "jarvis-theme"', () => {
+  assert.equal(themed('light').document.documentElement.getAttribute('data-theme'), 'light');
+  assert.equal(themed('dark').document.documentElement.getAttribute('data-theme'), 'dark');
+  assert.equal(themed(null).document.documentElement.getAttribute('data-theme'), 'dark');
+});
+
+test('клик по переключателю меняет тему, метку, aria-pressed и сохраняет выбор', async () => {
+  const w = await loaded(themed('dark'));
+  const d = w.document;
+  const btn = d.getElementById('theme-toggle');
+  assert.equal(d.getElementById('theme-toggle-label').textContent, 'Тёмная тема');
+  btn.click();
+  assert.equal(d.documentElement.getAttribute('data-theme'), 'light');
+  assert.equal(w.localStorage.getItem('jarvis-theme'), 'light');
+  assert.equal(d.getElementById('theme-toggle-label').textContent, 'Светлая тема');
+  assert.equal(btn.getAttribute('aria-pressed'), 'true');
+  btn.click();
+  assert.equal(d.documentElement.getAttribute('data-theme'), 'dark');
+  assert.equal(w.localStorage.getItem('jarvis-theme'), 'dark');
+});
+
+test('стили: tokens → base → layout → clear, шрифт Outfit с системным запасным', () => {
+  const hrefs = [...doc().querySelectorAll('link[rel="stylesheet"]')].map(l => l.getAttribute('href'));
+  const idx = name => hrefs.findIndex(h => h.includes(name));
+  assert.ok(idx('family=Outfit') >= 0, 'Outfit подключён');
+  assert.ok(idx('tokens.css') < idx('base.css'));
+  assert.ok(idx('base.css') < idx('layout.css'));
+  assert.ok(idx('layout.css') < idx('components/clear.css'));
+  assert.equal(idx('refinement.css'), -1);
+  const tokens = fs.readFileSync(path.join(STATIC, 'css/tokens.css'), 'utf8');
+  assert.match(tokens, /--font:\s*"Outfit",[^;]*system-ui/);
+  const light = tokens.split(':root[data-theme="light"]')[1];
+  const dark = tokens.split(':root[data-theme="light"]')[0];
+  for (const t of ['--bg', '--panel', '--soft', '--line', '--ink', '--gold', '--gold-soft', '--red-soft', '--green-soft']) {
+    assert.match(light, new RegExp(`${t}:`), `светлая тема: ${t}`);
+    assert.match(dark, new RegExp(`${t}:`), `тёмная тема: ${t}`);
+  }
+});
+
+test('компоненты clear.css работают только внутри .clear', () => {
+  const css = fs.readFileSync(path.join(STATIC, 'css/components/clear.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '');
+  const selectors = [...css.matchAll(/([^{}]+)\{/g)].flatMap(m => m[1].split(',')).map(s => s.trim()).filter(Boolean);
+  assert.deepEqual(selectors.filter(s => !s.startsWith('.clear')), []);
+});
+
+function walk(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+    if (e.name === '.visual-browser') return [];
+    const p = path.join(dir, e.name);
+    return e.isDirectory() ? walk(p) : [p];
+  });
+}
+
+test('в app/static нет захардкоженных цифр из макета', () => {
+  const files = walk(STATIC).filter(f => /\.(html|css|js)$/.test(f) && !/(purify|marked)\.min\.js$/.test(f));
+  for (const needle of ['1,455.20', '12,840', '3965.16']) {
+    assert.deepEqual(files.filter(f => fs.readFileSync(f, 'utf8').includes(needle)), [], needle);
+  }
+});

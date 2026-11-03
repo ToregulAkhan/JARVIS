@@ -1,125 +1,136 @@
-/* Дизайн-токены JARVIS. Профессиональная тёмная тема (по умолчанию) +
-   светлая тема, переключаемая атрибутом [data-theme] на <html>.
-   Смысл цветов НЕ меняется между темами: фиолетовый — бренд/AI,
-   зелёный — прибыль, красный — убыток, амбер — предупреждение. */
+/* Дизайн-токены JARVIS — по утверждённому макету design/jarvis_all_pages.html.
+   Тема переключается атрибутом [data-theme] на <html> (ставится инлайн-скриптом
+   в <head> до отрисовки). Смысл цветов одинаков в обеих темах:
+   золото — акцент JARVIS, зелёный — прибыль/поддержка, красный — убыток/сопротивление,
+   ink — тёмная главная карточка (в тёмной теме — светлая).
 
-/* ══════════════════════ 🌙 Тёмная тема (по умолчанию) ══════════════════════ */
+   Первый блок каждой темы — токены макета. Второй — старые имена токенов,
+   на которые ещё опираются не переделанные экраны: они выражены через токены
+   макета, чтобы весь сайт сразу жил в одной палитре. */
+
+/* ══════════════════════ Тёмная тема ══════════════════════ */
 :root,
 :root[data-theme="dark"] {
-  /* ── Поверхности ── */
-  --bg: #030d1a;
-  --bg-elevated: #060f1d;
-  --panel: #0b1726;
-  --panel-2: #101d2e;
-  --panel-hover: #172436;
-  --border: #1c2a3c;
-  --border-hover: #2c3d54;
+  /* ── Токены макета ── */
+  --bg: #0d0d0c;
+  --panel: #191917;
+  --soft: #22221f;
+  --line: #2c2c28;
+  --text: #f4f2ec;
+  --text-2: #c4c1b8;
+  --muted: #8f8c84;
+  --ink: #f4f2ec;
+  --ink-t: #141413;
+  --gold: #e3b33d;
+  --gold-t: #141413;
+  --gold-soft: #3a2f12;
+  --gold-deep: #f0cd73;
+  --red: #ef7a70;
+  --red-soft: #3a1f1c;
+  --green: #6cc492;
+  --green-soft: #17301f;
 
-  /* ── Текст ── */
-  --text: #f1f5f9;
-  --text-secondary: #97a3b8;
-  --muted: #7d8896;
-  --text-tertiary: #64748b;
+  --gold-rgb: 227, 179, 61;
+  --red-rgb: 239, 122, 112;
+  --green-rgb: 108, 196, 146;
+  --line-strong: #3d3d38;
 
-  /* ── Акцент бренда (фиолетовый) ── */
-  --accent: #8b5cf6;
-  --accent-rgb: 139, 92, 246;
-  --accent-2: #a78bfa;
-  --accent-2-rgb: 167, 139, 250;
-  --accent-strong: #6d28d9;
-  --accent-bg: #241a3d;
+  /* ── Старые имена (мост для не переделанных экранов) ── */
+  --bg-elevated: var(--soft);
+  --panel-2: var(--soft);
+  --panel-hover: var(--soft);
+  --border: var(--line);
+  --border-hover: var(--line-strong);
+  --text-secondary: var(--text-2);
+  --text-tertiary: var(--muted);
+  --accent: var(--gold);
+  --accent-rgb: var(--gold-rgb);
+  --accent-2: var(--gold);
+  --accent-2-rgb: var(--gold-rgb);
+  --accent-strong: var(--gold-deep);
+  --accent-bg: var(--gold-soft);
+  --amber: #e3b33d;
+  --amber-rgb: 227, 179, 61;
+  --blue: #7fb2e5;
+  --blue-rgb: 127, 178, 229;
+  --purple: var(--gold-deep);
+  --purple-rgb: 240, 205, 115;
 
-  /* ── Семантика ── */
-  --green: #22c55e;
-  --green-rgb: 34, 197, 94;
-  --red: #f43f5e;
-  --red-rgb: 244, 63, 94;
-  --amber: #f59e0b;
-  --amber-rgb: 245, 158, 11;
-  --blue: #58a6ff;
-  --blue-rgb: 88, 166, 255;
-  --purple: #bc8cff;
-  --purple-rgb: 188, 140, 255;
+  --shadow-sm: none;
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, .35);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, .5);
+  --shadow-card: none;
+  --shadow-accent-glow: 0 0 0 3px rgba(var(--gold-rgb), .22);
 
-  /* ── Тени ── */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
-  --shadow-md: 0 4px 14px rgba(0, 0, 0, .38);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, .48);
-  --shadow-card: 0 1px 0 rgba(255, 255, 255, .02) inset, 0 6px 20px rgba(0, 0, 0, .38);
-  --shadow-accent-glow: 0 0 0 3px rgba(var(--accent-rgb), .16);
-
-  --row-hover: rgba(255, 255, 255, .025);
+  --row-hover: rgba(255, 255, 255, .03);
   --row-alt: rgba(255, 255, 255, .02);
   color-scheme: dark;
 }
 
-/* ══════════════════════ ☀️ Светлая тема ══════════════════════ */
+/* ══════════════════════ Светлая тема ══════════════════════ */
 :root[data-theme="light"] {
-  /* ── Поверхности ── */
-  --bg: #f7f8fc;
-  --bg-elevated: #eef0f7;
+  /* ── Токены макета ── */
+  --bg: #f2f0ea;
   --panel: #ffffff;
-  --panel-2: #f1f3f8;
-  --panel-hover: #f3f0fb;
-  --border: #e3e7ef;
-  --border-hover: #cdd4e2;
+  --soft: #f4f2ec;
+  --line: #e8e5dc;
+  --text: #111;
+  --text-2: #4d4b45;
+  /* Макет: #86837b — 3.8:1 на белом. Затемнено до 4.5:1+ для мелких подписей. */
+  --muted: #6f6c64;
+  --ink: #111;
+  --ink-t: #fbfaf7;
+  --gold: #d9a628;
+  --gold-t: #111;
+  --gold-soft: #f8ecc9;
+  --gold-deep: #7a5a07;
+  --red: #c13f36;
+  --red-soft: #f9e4e1;
+  --green: #2a7a4b;
+  --green-soft: #e1f1e7;
 
-  /* ── Текст ──
-     Все три "приглушённых" яруса подобраны так, чтобы проходить контраст
-     ~4.3:1+ на белом фоне (иначе мелкие подписи, даты в календаре и т.п.
-     были почти не видны на светлом фоне). */
-  --text: #1e293b;
-  --text-secondary: #475569;
-  --muted: #55647a;
-  --text-tertiary: #6b7a94;
+  --gold-rgb: 217, 166, 40;
+  --red-rgb: 193, 63, 54;
+  --green-rgb: 42, 122, 75;
+  --line-strong: #d6d2c6;
 
-  /* ── Акцент бренда (фиолетовый) ── */
-  --accent: #7c3aed;
-  --accent-rgb: 124, 58, 237;
-  --accent-2: #8b5cf6;
-  --accent-2-rgb: 139, 92, 246;
-  --accent-strong: #5b21b6;
-  --accent-bg: #f3e8ff;
+  /* ── Старые имена (мост для не переделанных экранов) ── */
+  --amber: #a5730c;
+  --amber-rgb: 165, 115, 12;
+  --blue: #2f6aa8;
+  --blue-rgb: 47, 106, 168;
+  --purple-rgb: 122, 90, 7;
 
-  /* ── Семантика ── */
-  --green: #16a34a;
-  --green-rgb: 22, 163, 74;
-  --red: #dc2626;
-  --red-rgb: 220, 38, 38;
-  --amber: #d97706;
-  --amber-rgb: 217, 119, 6;
-  --blue: #2563eb;
-  --blue-rgb: 37, 99, 235;
-  --purple: #9333ea;
-  --purple-rgb: 147, 51, 234;
+  --shadow-sm: none;
+  --shadow-md: 0 4px 14px rgba(17, 17, 17, .07);
+  --shadow-lg: 0 12px 32px rgba(17, 17, 17, .12);
+  --shadow-card: none;
+  --shadow-accent-glow: 0 0 0 3px rgba(var(--gold-rgb), .25);
 
-  /* ── Тени (мягче, т.к. фон светлый) ── */
-  --shadow-sm: 0 1px 2px rgba(30, 41, 59, .06);
-  --shadow-md: 0 4px 14px rgba(30, 41, 59, .08);
-  --shadow-lg: 0 12px 32px rgba(30, 41, 59, .12);
-  --shadow-card: 0 1px 0 rgba(255, 255, 255, .6) inset, 0 4px 16px rgba(30, 41, 59, .07);
-  --shadow-accent-glow: 0 0 0 3px rgba(var(--accent-rgb), .14);
-
-  --row-hover: rgba(30, 41, 59, .035);
-  --row-alt: rgba(30, 41, 59, .025);
+  --row-hover: rgba(17, 17, 17, .03);
+  --row-alt: rgba(17, 17, 17, .02);
   color-scheme: light;
 }
 
 /* ── Плавный переход между темами ── */
 html[data-theme] body,
 html[data-theme] .panel {
-  transition: background-color .25s ease, border-color .25s ease, color .25s ease, box-shadow .25s ease;
+  transition: background-color .25s ease, border-color .25s ease, color .25s ease;
 }
 
 :root {
-  /* ── Радиусы ── */
-  --radius-sm: 7px;
+  /* ── Шрифт: Outfit (Google Fonts) с системным запасным ── */
+  --font: "Outfit", "Segoe UI", system-ui, -apple-system, sans-serif;
+
+  /* ── Радиусы (макет: карточка 18, плитка 14, строка 11, капсула 999) ── */
+  --radius-sm: 8px;
   --radius-md: 11px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-card: 18px;
   --radius-pill: 999px;
 
-  /* ── Отступы (8px-сетка) ── */
+  /* ── Отступы ── */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -129,18 +140,16 @@ html[data-theme] .panel {
   --space-7: 40px;
   --space-8: 48px;
 
-  /* ── Типографика ── */
+  /* ── Типографика (макет, компактный вариант): минимум 11px ── */
   --fs-2xs: 11px;
   --fs-xs: 12px;
   --fs-sm: 13px;
-  --fs-base: 14px;
+  --fs-base: 14.5px;
   --fs-md: 15px;
-  --fs-lg: 17px;
-  --fs-xl: 20px;
-  --fs-2xl: 26px;
+  --fs-lg: 16.5px;
+  --fs-xl: 19px;
+  --fs-2xl: 23px;
   --fs-3xl: 32px;
-
-  /* ── Тени: значения по умолчанию задаются в блоках тем выше ── */
 
   /* ── Движение ── */
   --ease: cubic-bezier(.4, 0, .2, 1);
