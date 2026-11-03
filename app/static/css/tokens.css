@@ -1,42 +1,74 @@
-/* Дизайн-токены JARVIS — по утверждённому макету design/jarvis_all_pages.html.
+/* Дизайн-токены JARVIS — синий вариант по макету design/jarvis_blue.html.
    Тема переключается атрибутом [data-theme] на <html> (ставится инлайн-скриптом
    в <head> до отрисовки). Смысл цветов одинаков в обеих темах:
-   золото — акцент JARVIS, зелёный — прибыль/поддержка, красный — убыток/сопротивление,
-   ink — тёмная главная карточка (в тёмной теме — светлая).
+   синий (имена --gold* сохранены, чтобы не трогать компоненты) — акцент JARVIS,
+   зелёный — прибыль/поддержка, красный — убыток/сопротивление,
+   ink — тёмно-синяя главная карточка, активный пункт меню, тёмные кнопки.
 
-   Первый блок каждой темы — токены макета. Второй — старые имена токенов,
-   на которые ещё опираются не переделанные экраны: они выражены через токены
-   макета, чтобы весь сайт сразу жил в одной палитре. */
+   Первый блок каждой темы — токены макета (значения ровно из макета).
+   Второй — поправки контраста (текст ≥ 4.5:1) и служебные значения.
+   Третий — старые имена токенов для не переделанных экранов. */
 
 /* ══════════════════════ Тёмная тема ══════════════════════ */
 :root,
 :root[data-theme="dark"] {
   /* ── Токены макета ── */
-  --bg: #0d0d0c;
-  --panel: #191917;
-  --soft: #22221f;
-  --line: #2c2c28;
-  --text: #f4f2ec;
-  --text-2: #c4c1b8;
-  --muted: #8f8c84;
-  --ink: #f4f2ec;
-  --ink-t: #141413;
-  --gold: #e3b33d;
-  --gold-t: #141413;
-  --gold-soft: #3a2f12;
-  --gold-deep: #f0cd73;
-  --red: #ef7a70;
-  --red-soft: #3a1f1c;
-  --green: #6cc492;
-  --green-soft: #17301f;
+  --bg: #070c18;
+  --panel: #0f172a;
+  --soft: #16213a;
+  --line: #1f2b45;
+  --text: #eef2fb;
+  --text-2: #b6c0d4;
+  --muted: #8592ab;
+  --ink: #1f3f99;
+  --ink-t: #ffffff;
+  --gold: #5b82f0;
+  --gold-t: #ffffff;
+  --gold-soft: #1a2a52;
+  --gold-deep: #a9bff8;
+  --red: #f26b6f;
+  --red-soft: #3a1c22;
+  --green: #4ade80;
+  --green-soft: #12301f;
 
-  --gold-rgb: 227, 179, 61;
-  --red-rgb: 239, 122, 112;
-  --green-rgb: 108, 196, 146;
-  --line-strong: #3d3d38;
-  /* Акцент на главной карточке (.now): в тёмной теме она светлая (ink),
-     поэтому золото темнее — 5:1 вместо 1.7:1. */
-  --now-accent: #8a6508;
+  --gold-rgb: 91, 130, 240;
+  --red-rgb: 242, 107, 111;
+  --green-rgb: 74, 222, 128;
+  --line-strong: #2c3b5c;
+
+  /* ── Контраст ── */
+  /* Выделенный текст на тёмно-синей карточке (.now): 4.8:1 на --ink. */
+  --now-accent: #9fb6ff;
+  /* Текст зелёного/красного: в тёмной теме макетные цвета и так ≥ 5:1. */
+  --green-deep: var(--green);
+  --red-deep: var(--red);
+  /* Заливка бейджа «Что делать» и кнопки «Пополнить»: белый на #5b82f0 —
+     3.6:1, на этом синем — 4.9:1. */
+  --gold-fill: #4369dc;
+  /* Текст на сплошной зелёной/красной заливке (BUY/SELL, «благоприятно»). */
+  --on-fill: var(--bg);
+
+  /* ── Тёмно-синяя карточка и свёрнутое меню: линии и свечение ── */
+  --ink-lines: repeating-linear-gradient(115deg, rgba(255, 255, 255, .055) 0 1px, transparent 1px 14px);
+  --ink-glow: radial-gradient(120% 140% at 100% 0%, rgba(91, 130, 240, .35), transparent 60%);
+  --ink-t-dim: rgba(255, 255, 255, .72);
+
+  /* ── Свёрнутое меню (sidebar.css): тёмно-синее. Значки ~9:1 на фоне,
+     белый значок на активной капсуле — 3.6:1 (порог для значков 3:1). ── */
+  --sbc-bg: #0c1838;
+  --sbc-lines: repeating-linear-gradient(115deg, rgba(255, 255, 255, .045) 0 1px, transparent 1px 14px);
+  --sbc-ic: rgba(255, 255, 255, .72);
+  --sbc-ic-hover: #ffffff;
+  --sbc-hover: rgba(255, 255, 255, .10);
+  --sbc-act-bg: #5b82f0;
+  --sbc-act-ic: #ffffff;
+  --sbc-logo-bg: #ffffff;
+  --sbc-logo-fg: var(--ink);
+  --sbc-btn: rgba(255, 255, 255, .08);
+  --sbc-btn-hover: rgba(255, 255, 255, .16);
+  --sbc-btn-line: rgba(255, 255, 255, .16);
+  --sbc-btn-ic: #ffffff;
+  --sbc-focus: #ffffff;
 
   /* ── Старые имена (мост для не переделанных экранов) ── */
   --bg-elevated: var(--soft);
@@ -52,18 +84,20 @@
   --accent-2-rgb: var(--gold-rgb);
   --accent-strong: var(--gold-deep);
   --accent-bg: var(--gold-soft);
+  /* Янтарь — «предупреждение» в старых карточках; бирюза и фиолет — вторая
+     и шестая серии графиков (должны отличаться от синего акцента). */
   --amber: #e3b33d;
   --amber-rgb: 227, 179, 61;
-  --blue: #7fb2e5;
-  --blue-rgb: 127, 178, 229;
-  --purple: var(--gold-deep);
-  --purple-rgb: 240, 205, 115;
+  --blue: #4cc3cf;
+  --blue-rgb: 76, 195, 207;
+  --purple: #a78bfa;
+  --purple-rgb: 167, 139, 250;
 
   --shadow-sm: none;
   --shadow-md: 0 4px 14px rgba(0, 0, 0, .35);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, .5);
-  --shadow-card: none;
-  --shadow-accent-glow: 0 0 0 3px rgba(var(--gold-rgb), .22);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, .04);
+  --shadow-accent-glow: 0 0 0 3px rgba(var(--gold-rgb), .28);
 
   --row-hover: rgba(255, 255, 255, .03);
   --row-alt: rgba(255, 255, 255, .02);
@@ -73,48 +107,80 @@
 /* ══════════════════════ Светлая тема ══════════════════════ */
 :root[data-theme="light"] {
   /* ── Токены макета ── */
-  --bg: #f2f0ea;
+  --bg: #eceef3;
   --panel: #ffffff;
-  --soft: #f4f2ec;
-  --line: #e8e5dc;
-  --text: #111;
-  --text-2: #4d4b45;
-  /* Макет: #86837b — 3.8:1 на белом. Затемнено до 4.5:1+ для мелких подписей. */
-  --muted: #6f6c64;
-  --ink: #111;
-  --ink-t: #fbfaf7;
-  --gold: #d9a628;
-  --gold-t: #111;
-  --gold-soft: #f8ecc9;
-  --gold-deep: #7a5a07;
-  --red: #c13f36;
-  --red-soft: #f9e4e1;
-  --green: #2a7a4b;
-  --green-soft: #e1f1e7;
+  --soft: #f3f5f9;
+  --line: #e3e7ee;
+  --text: #0f172a;
+  --text-2: #475569;
+  /* Макет: #64748b — 4.4:1 на --soft и 4.1:1 на --bg. Затемнено (решение
+     владельца): 5.0:1 на --soft, 4.7:1 на --bg, 5.4:1 на белом. */
+  --muted: #5b6b80;
+  --ink: #1b3a8a;
+  --ink-t: #ffffff;
+  --gold: #1f45b5;
+  --gold-t: #ffffff;
+  --gold-soft: #e4eafb;
+  --gold-deep: #1b3a8a;
+  --red: #d6363f;
+  --red-soft: #fde7e8;
+  --green: #16a34a;
+  --green-soft: #e2f5e8;
 
-  --gold-rgb: 217, 166, 40;
-  --red-rgb: 193, 63, 54;
-  --green-rgb: 42, 122, 75;
-  --line-strong: #d6d2c6;
-  --now-accent: var(--gold);
-  /* Текст красного тега на --red-soft: макетный #c13f36 даёт 4.3:1, этот — 5.2:1. */
-  --red-deep: #a8332b;
+  --gold-rgb: 31, 69, 181;
+  --red-rgb: 214, 54, 63;
+  --green-rgb: 22, 163, 74;
+  --line-strong: #cbd2de;
+
+  /* ── Контраст ── */
+  /* Выделенный текст на тёмно-синей карточке (.now): 5.3:1 на --ink. */
+  --now-accent: #9fb6ff;
+  /* Текст зелёного: макетный #16a34a — 3.3:1 на белом, 2.9:1 на --green-soft;
+     этот — 5.7:1 и 5.0:1. Красный: #d6363f на --red-soft — 4.0:1, этот — 5.4:1. */
+  --green-deep: #147638;
+  --red-deep: #b42a33;
+  /* Белый на --gold — уже 8:1, отдельная заливка не нужна. */
+  --gold-fill: var(--gold);
+  /* Белый на --green-deep / --red-deep — 5.7:1 и 6.3:1. */
+  --on-fill: #ffffff;
+
+  --ink-lines: repeating-linear-gradient(115deg, rgba(255, 255, 255, .055) 0 1px, transparent 1px 14px);
+  --ink-glow: radial-gradient(120% 140% at 100% 0%, rgba(91, 130, 240, .35), transparent 60%);
+  --ink-t-dim: rgba(255, 255, 255, .72);
+
+  /* ── Свёрнутое меню (sidebar.css): светло-голубое. Значки 6.3:1 на фоне,
+     белый значок на активной капсуле — 10.4:1, значок кнопок — 10.4:1. ── */
+  --sbc-bg: #dfe7fb;
+  --sbc-lines: repeating-linear-gradient(115deg, rgba(27, 58, 138, .07) 0 1px, transparent 1px 14px);
+  --sbc-ic: #33508f;
+  --sbc-ic-hover: #1b3a8a;
+  --sbc-hover: rgba(27, 58, 138, .10);
+  --sbc-act-bg: #1b3a8a;
+  --sbc-act-ic: #ffffff;
+  --sbc-logo-bg: #1b3a8a;
+  --sbc-logo-fg: #ffffff;
+  --sbc-btn: #ffffff;
+  --sbc-btn-hover: #f3f6fe;
+  --sbc-btn-line: #c9d5f3;
+  --sbc-btn-ic: #1b3a8a;
+  --sbc-focus: var(--gold);
 
   /* ── Старые имена (мост для не переделанных экранов) ── */
   --amber: #a5730c;
   --amber-rgb: 165, 115, 12;
-  --blue: #2f6aa8;
-  --blue-rgb: 47, 106, 168;
-  --purple-rgb: 122, 90, 7;
+  --blue: #0f7f8a;
+  --blue-rgb: 15, 127, 138;
+  --purple: #6d4fd1;
+  --purple-rgb: 109, 79, 209;
 
   --shadow-sm: none;
-  --shadow-md: 0 4px 14px rgba(17, 17, 17, .07);
-  --shadow-lg: 0 12px 32px rgba(17, 17, 17, .12);
-  --shadow-card: none;
-  --shadow-accent-glow: 0 0 0 3px rgba(var(--gold-rgb), .25);
+  --shadow-md: 0 4px 14px rgba(15, 23, 42, .07);
+  --shadow-lg: 0 12px 32px rgba(15, 23, 42, .12);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, .04);
+  --shadow-accent-glow: 0 0 0 3px rgba(var(--gold-rgb), .22);
 
-  --row-hover: rgba(17, 17, 17, .03);
-  --row-alt: rgba(17, 17, 17, .02);
+  --row-hover: rgba(15, 23, 42, .03);
+  --row-alt: rgba(15, 23, 42, .02);
   color-scheme: light;
 }
 
@@ -128,12 +194,16 @@ html[data-theme] .panel {
   /* ── Шрифт: Outfit (Google Fonts) с системным запасным ── */
   --font: "Outfit", "Segoe UI", system-ui, -apple-system, sans-serif;
 
-  /* ── Радиусы (макет: карточка 18, плитка 14, строка 11, капсула 999) ── */
+  /* ── Размеры оболочки (макет «Ещё компактнее») ── */
+  --sb-w: 180px;
+  --sb-w-collapsed: 64px;
+
+  /* ── Радиусы (макет: карточка 16, плитка 12, строка 9, капсула 999) ── */
   --radius-sm: 8px;
-  --radius-md: 11px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
-  --radius-card: 18px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-card: 16px;
   --radius-pill: 999px;
 
   /* ── Отступы ── */
@@ -146,16 +216,16 @@ html[data-theme] .panel {
   --space-7: 40px;
   --space-8: 48px;
 
-  /* ── Типографика (макет, компактный вариант): минимум 11px ── */
-  --fs-2xs: 11px;
+  /* ── Типографика (макет «Ещё компактнее»): текст ≥ 13px, подписи ≥ 11.5px ── */
+  --fs-2xs: 11.5px;
   --fs-xs: 12px;
   --fs-sm: 13px;
-  --fs-base: 14.5px;
-  --fs-md: 15px;
-  --fs-lg: 16.5px;
-  --fs-xl: 19px;
-  --fs-2xl: 23px;
-  --fs-3xl: 32px;
+  --fs-base: 14px;
+  --fs-md: 14.5px;
+  --fs-lg: 14.5px;
+  --fs-xl: 16px;
+  --fs-2xl: 20px;
+  --fs-3xl: 28px;
 
   /* ── Движение ── */
   --ease: cubic-bezier(.4, 0, .2, 1);

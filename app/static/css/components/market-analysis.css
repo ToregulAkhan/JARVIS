@@ -9,14 +9,14 @@
 #screen-analysis .now .closed {
   background: rgba(127, 127, 127, .22);
   border-radius: 12px;
-  padding: 12px 14px;
-  font-size: 16px;
+  padding: 10px 12px;
+  font-size: 14.5px;
   font-weight: 500;
   line-height: 1.4;
 }
 
 /* 2. Бейдж вердикта: «благоприятно» — зелёный, остальные — золото макета. */
-#screen-analysis .badge.good { background: var(--green); color: var(--ink-t); }
+#screen-analysis .badge.good { background: var(--green-deep); color: var(--on-fill); }
 #screen-analysis .todo > div { min-width: 0; }
 
 /* 3. Лесенка: длинные метки зоны переносятся, а не распирают строку. */
@@ -25,9 +25,9 @@
 /* 5. Строки под событием: реакция золота, общий вердикт, «Толпа ждёт». */
 #screen-analysis .ev .nm small + small { margin-top: 2px; }
 #screen-analysis .ev-note {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-2);
-  padding: 0 0 9px 64px;
+  padding: 0 0 7px 58px;
   margin-top: -3px;
 }
 #screen-analysis .ev-note.crowd { color: var(--gold-deep); }
@@ -41,15 +41,17 @@
 /* Правая колонка пары 5/6: «Подробности» + графики. Колонка тянется до
    высоты блока 5; карточка графиков забирает остаток, графики делят его
    поровну (картинка вписывается, без искажений) — пустых полос нет. */
-#screen-analysis .side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+#screen-analysis .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 #screen-analysis .side > .charts { flex: 1 1 auto; display: flex; flex-direction: column; }
-#screen-analysis .chart-grid { flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
-#screen-analysis .chart-grid .chart { margin: 0; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+#screen-analysis .chart-grid { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+/* min-height = картинка 170 + подпись: иначе при низкой паре графики
+   наезжали друг на друга и выходили за карточку. */
+#screen-analysis .chart-grid .chart { margin: 0; flex: 1 1 0; min-height: 196px; display: flex; flex-direction: column; }
 #screen-analysis .chart-grid img {
   flex: 1 1 auto; min-height: 170px; width: 100%; height: 100%;
   object-fit: contain; object-position: center; background: transparent;
 }
-#screen-analysis .chart-grid figcaption { color: var(--muted); font-size: 12.5px; margin-top: 6px; flex: none; }
+#screen-analysis .chart-grid figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; flex: none; }
 
 /* Когда колонка одна (≤1100px), графики идут своей высотой. */
 @media (max-width: 1100px) {
@@ -57,5 +59,5 @@
   #screen-analysis .chart-grid img { height: auto; }
 }
 @media (max-width: 720px) {
-  #screen-analysis .ev-note { padding-left: 62px; }
+  #screen-analysis .ev-note { padding-left: 58px; }
 }

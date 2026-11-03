@@ -5,11 +5,19 @@
 #content {
   flex: 1;
   min-width: 0;
-  margin-left: 196px;
-  padding: 18px 20px 32px;
+  margin-left: var(--sb-w);
+  padding: 14px 16px 26px;
   /* Ширина под 3 колонки виджетов. Остаток на широких мониторах
      уходит вправо — контент держится рядом с sidebar, без разрыва. */
   max-width: 1440px;
+  transition: margin-left var(--dur) var(--ease);
+}
+/* Свёрнутое меню (sidebar.css): контент сдвигается к узкой полосе значков. */
+@media (min-width: 821px) {
+  html.sb-collapsed #content { margin-left: var(--sb-w-collapsed); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #content { transition: none; }
 }
 
 header { text-align: center; margin-bottom: 20px; }

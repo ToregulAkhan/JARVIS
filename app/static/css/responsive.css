@@ -48,15 +48,16 @@
     padding: 8px 10px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    transition: none;
     overflow-x: auto; overflow-y: hidden;
   }
-  .sb-brand { display: none; }
+  .sb-head, .sb-brand, .sb-toggle { display: none; }
   .sb-nav { flex-direction: row; gap: 4px; flex: 0 0 auto; }
-  .sb-item { width: auto; white-space: nowrap; padding: 10px 12px; min-height: 40px; }
+  .sb-item { width: auto; white-space: nowrap; padding: 9px 12px; min-height: 40px; }
   .sb-item .sb-ico { display: none; }
   .sb-footer { margin-top: 0; padding-top: 0; flex: 0 0 auto; }
   .theme-toggle { width: auto; white-space: nowrap; padding: 8px 12px; min-height: 40px; }
-  #content { margin-left: 0; padding: 16px 16px 40px; }
+  #content { margin-left: 0; padding: 12px 12px 30px; }
 }
 
 /* Стат-карточки дашборда (jarvis.html 549–550) */
