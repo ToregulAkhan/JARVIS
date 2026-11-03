@@ -115,7 +115,7 @@ Statistics, удаление сделки, форматирование дат.
       strip.appendChild(summaryTile("📉", "Убыточных", String(o.losses || 0),
         lossRate === null ? null : pct(lossRate, 1), "neg"));
       strip.appendChild(summaryTile("⚖️", "Средний RRR", (o.avg_rr === null || o.avg_rr === undefined) ? "—" : ("1:" + o.avg_rr.toFixed(2)), null, null));
-      strip.appendChild(summaryTile("💰", "Всего прибыль", pct(o.net_profit_pct), null, cls(o.net_profit_pct)));
+      strip.appendChild(summaryTile("💰", "Итог, % по движению цены", pct(o.net_profit_pct), null, cls(o.net_profit_pct)));
     }).catch(function () { strip.innerHTML = ""; });
   }
 
