@@ -20,12 +20,65 @@
     if (text != null) node.textContent = text;
     return node;
   }
+  // Плитка цифры макета (.stats > div): подпись, значение, пояснение.
   function card(label, value, note, color) {
-    var el = mkEl("div", "dash-stat");
-    el.appendChild(mkEl("div", "ds-label", label));
-    el.appendChild(mkEl("div", "ds-value", number(value)));
-    el.appendChild(mkEl("div", "ds-note " + (color || ""), note));
+    var el = mkEl("div", "");
+    el.appendChild(mkEl("span", "", label));
+    el.appendChild(mkEl("b", "", number(value)));
+    el.appendChild(mkEl("small", color || "", note));
     return el;
+  }
+  // Карточка-вопрос макета: «N  Заголовок» + класс порядка в сетке.
+  function qCard(num, title, cls) {
+    var sec = mkEl("section", "q " + cls);
+    var h = mkEl("h2", "");
+    h.appendChild(mkEl("span", "n", String(num)));
+    h.appendChild(mkEl("span", "", title));
+    sec.appendChild(h);
+    return sec;
+  }
+  // Что изменилось за неделю: лонги и шорты спекулянтов по двум последним
+  // отчётам (если в отчётах есть раздельные позиции). Только арифметика.
+  function longShortSay(reports, change) {
+    var say = mkEl("p", "say", "");
+    var latest = reports[reports.length - 1], prev = reports[reports.length - 2];
+    var num = function (v) { return typeof v === "number" && isFinite(v); };
+    if (prev && num(latest.non_commercial_long) && num(latest.non_commercial_short) &&
+        num(prev.non_commercial_long) && num(prev.non_commercial_short)) {
+      var dL = latest.non_commercial_long - prev.non_commercial_long;
+      var dS = latest.non_commercial_short - prev.non_commercial_short;
+      say.appendChild(mkEl("span", "", "За неделю у крупных спекулянтов: "));
+      say.appendChild(mkEl("b", "", "лонги " + signed(dL) + ", шорты " + signed(dS)));
+      say.appendChild(mkEl("span", "", " контрактов. "));
+      var why = "";
+      if (change < 0) {
+        why = dL < 0 && dS > 0 ? "Нетто снизилось и из-за закрытия лонгов, и из-за роста шортов."
+          : dL < 0 ? "Нетто снизилось за счёт сокращения лонгов."
+          : dS > 0 ? "Нетто снизилось за счёт роста шортов." : "";
+      } else if (change > 0) {
+        why = dL > 0 && dS < 0 ? "Нетто выросло и из-за новых лонгов, и из-за закрытия шортов."
+          : dL > 0 ? "Нетто выросло за счёт новых лонгов."
+          : dS < 0 ? "Нетто выросло за счёт закрытия шортов." : "";
+      }
+      if (why) say.appendChild(mkEl("span", "", why));
+    } else {
+      say.textContent = "Изменение нетто за неделю: " + signed(change) +
+        " контрактов. Раздельных данных по лонгам и шортам в отчёте нет.";
+    }
+    return say;
+  }
+
+  // Сколько последних отчётов подряд изменение нетто спекулянтов одного знака.
+  function changeStreak(reports) {
+    var last = reports[reports.length - 1].change_net_position;
+    if (last == null || last === 0) return 0;
+    var n = 0;
+    for (var i = reports.length - 1; i >= 0; i--) {
+      var c = reports[i].change_net_position;
+      if (c == null || c === 0 || (c > 0) !== (last > 0)) break;
+      n++;
+    }
+    return n;
   }
   function renderIndex(latest) {
     var host = document.getElementById("cot-index-content");
@@ -36,13 +89,18 @@
     }
     var data = latest;
     if (data.requested_weeks !== indexLookback) throw new Error("COT index missing");
-    host.appendChild(mkEl("p", "pf-title-sub", "Индекс на " + date(latest.report_date)));
-    var cards = mkEl("div", "dash-stats cot-index-stats");
+    var cards = mkEl("div", "cot-index-list");
+    var answer = mkEl("p", "ans", "");
+    host.appendChild(answer);
     ["non_commercial", "commercial"].forEach(function (field, i) {
       var incomplete = data["cot_index_" + field] == null;
       var value = incomplete ? data["cot_index_" + field + "_available"] : data["cot_index_" + field];
       var zone = value == null ? "Нет данных" : value > 80 ? "Около максимума · экстремум" : value < 20 ? "Около минимума · экстремум" : "Нейтральная зона";
-      var el = mkEl("div", "dash-stat");
+      if (i === 0) {
+        answer.textContent = value == null ? "COT Index спекулянтов: нет данных."
+          : "COT Index спекулянтов " + value.toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + " — " + zone.toLowerCase() + ".";
+      }
+      var el = mkEl("div", "cot-index-item");
       el.appendChild(mkEl("div", "ds-label", series[i].label));
       el.appendChild(mkEl("div", "ds-value", "COT Index: " + (value == null ? "—" : value.toLocaleString("ru-RU", { maximumFractionDigits: 1 }))));
       el.appendChild(mkEl("div", "ds-note" + (value != null && (value < 20 || value > 80) ? " cot-index-warning" : ""), zone));
@@ -70,6 +128,7 @@
       cards.appendChild(el);
     });
     host.appendChild(cards);
+    host.appendChild(mkEl("p", "foot", "Индекс на " + date(latest.report_date)));
   }
   function loadCotIndex() {
     var current = ++indexRequestId;
@@ -85,12 +144,22 @@
     });
   }
   function renderChart(reports) {
-    var widget = mkEl("div", "widget cot-widget");
-    widget.appendChild(mkEl("h2", "w-title", "Чистая позиция по неделям · контракты"));
+    var widget = qCard(3, "Как менялась позиция", "s6 cot-chart");
+    var first = reports[0], latest = reports[reports.length - 1];
+    var delta = latest.net_position_non_commercial - first.net_position_non_commercial;
+    widget.appendChild(mkEl("p", "ans", reports.length < 2 ? "Пока один отчёт — динамики нет."
+      : "С " + date(first.report_date) + " чистая позиция спекулянтов " +
+        (delta > 0 ? "выросла на " + number(delta) : delta < 0 ? "снизилась на " + number(-delta) : "не изменилась") +
+        (delta ? " контрактов." : ".")));
+    widget.appendChild(mkEl("p", "foot", "Чистая позиция по неделям · контракты"));
     var legend = mkEl("div", "cot-legend");
     series.forEach(function (s) {
-      var item = mkEl("span", "", "━ " + s.label);
-      item.style.color = s.color;
+      // Цвет — только у метки линии; подпись обычным цветом текста (контраст).
+      var item = mkEl("span", "", "");
+      var swatch = mkEl("i", "cot-swatch", "━");
+      swatch.style.color = s.color;
+      item.appendChild(swatch);
+      item.appendChild(mkEl("span", "", s.label));
       legend.appendChild(item);
     });
     widget.appendChild(legend);
@@ -126,22 +195,43 @@
     var host = document.getElementById("cot-content");
     host.replaceChildren();
     if (!reports.length) {
-      host.appendChild(J.emptyCard("", "Отчёты пока не загружены", "В базе пока нет данных CFTC. Для загрузки запустите или перезапустите основной сервис JARVIS вместе с сайтом. Кнопка «Обновить» проверяет сохранённые отчёты."));
+      var empty = J.emptyCard("", "Отчёты пока не загружены", "В базе пока нет данных CFTC. Для загрузки запустите или перезапустите основной сервис JARVIS вместе с сайтом. Кнопка «Обновить» проверяет сохранённые отчёты.");
+      empty.className = ((empty.className || "") + " q s6 cot-now").trim();
+      host.appendChild(empty);
       return;
     }
     var latest = reports[reports.length - 1];
-    host.appendChild(mkEl("p", "pf-title-sub", "Данные на " + date(latest.report_date) + " · дата среза CFTC, обычно вторник"));
-    var stats = mkEl("div", "dash-stats cot-stats");
-    stats.appendChild(card("Спекулянты · чистая позиция", latest.net_position_non_commercial,
-      "За неделю: " + signed(latest.change_net_position), direction(latest.change_net_position)));
-    stats.appendChild(card("Хеджеры · чистая позиция", latest.net_position_commercial, "Длинные минус короткие позиции"));
-    stats.appendChild(card("Открытый интерес", latest.open_interest, "Фьючерсные контракты"));
-    host.appendChild(stats);
+    var change = latest.change_net_position;
+
+    // 1 Что делают крупные игроки — только факты. Нетто падает и при закрытии
+    // лонгов, и при росте шортов, поэтому заголовок говорит о нетто, а не о лонгах.
+    var now = qCard(1, "Что делают крупные игроки", "s6 now cot-now");
+    var streak = changeStreak(reports);
+    var verdict = change > 0 ? "Чистая позиция растёт" : change < 0 ? "Чистая позиция снижается"
+      : change === 0 ? "Чистая позиция не изменилась" : "Нет данных об изменении";
+    var big = mkEl("div", "price md", verdict);
+    big.appendChild(mkEl("small", "", (streak > 1 ? streak + "-я неделя подряд · " : "") + "отчёт " +
+      date(latest.report_date) + " · нетто " + signed(change) + " контрактов за неделю"));
+    now.appendChild(big);
+    now.appendChild(longShortSay(reports, change));
+    host.appendChild(now);
+
     host.appendChild(renderChart(reports));
-    var widget = mkEl("div", "widget cot-widget");
-    widget.appendChild(mkEl("h2", "w-title", "Последние 10 отчётов"));
+
+    // 4 Последние отчёты — цифры последнего среза + таблица.
+    var widget = qCard(4, "Последние отчёты", "s6 cot-reports");
+    widget.appendChild(mkEl("p", "ans", streak > 1
+      ? streak + " нед. подряд нетто " + (change < 0 ? "снижается" : "растёт") + "."
+      : "Данные на " + date(latest.report_date) + "."));
+    widget.appendChild(mkEl("p", "foot", "Данные на " + date(latest.report_date) + " · дата среза CFTC, обычно вторник"));
+    var stats = mkEl("div", "stats cot-stats");
+    stats.appendChild(card("Спекулянты · нетто", latest.net_position_non_commercial,
+      "За неделю: " + signed(latest.change_net_position), direction(latest.change_net_position)));
+    stats.appendChild(card("Хеджеры · нетто", latest.net_position_commercial, "Длинные минус короткие"));
+    stats.appendChild(card("Открытый интерес", latest.open_interest, "Фьючерсные контракты"));
+    now.appendChild(stats); // цифры последнего среза — в карточке 1, под выводом
     var wrap = mkEl("div", "cot-table-wrap");
-    var table = mkEl("table", "cot-table");
+    var table = mkEl("table", "tbl cot-table");
     var head = mkEl("thead"), header = mkEl("tr");
     ["Дата среза", "Спекулянты · нетто", "Хеджеры · нетто", "Изменение за неделю", "Открытый интерес"].forEach(function (label) {
       var th = mkEl("th", "", label); th.scope = "col"; header.appendChild(th);
