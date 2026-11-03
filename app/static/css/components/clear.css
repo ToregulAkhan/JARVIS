@@ -11,7 +11,9 @@
 .clear .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .clear .top h1 { margin: 0; font-size: var(--fs-2xl); font-weight: 600; letter-spacing: -.02em; line-height: 1.2; }
 .clear .top p { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-sm); }
-.clear .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.clear .tools { display: flex; flex-direction: row; gap: 8px; flex-wrap: wrap; align-items: center; padding-bottom: 0; }
+/* Старые глобальные header { text-align: center } и .tools (колонка) сюда не протекают. */
+.clear .top { text-align: left; }
 
 /* ── Сетка 12 колонок, симметрично 6/6, пары одной высоты ── */
 .clear .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; align-items: stretch; }

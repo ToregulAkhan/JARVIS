@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="/static/css/tokens.css?v=20261103d">
   <link rel="stylesheet" href="/static/css/base.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/layout.css?v=20261103a">
-  <link rel="stylesheet" href="/static/css/components/clear.css?v=20261103d">
+  <link rel="stylesheet" href="/static/css/components/clear.css?v=20261103e">
   <link rel="stylesheet" href="/static/css/components/sidebar.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/components/ptt-button.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/answer.css?v=20260811d">
@@ -52,8 +52,10 @@
   <!-- Медиа-правила собраны в конце — см. примечание в responsive.css -->
   <link rel="stylesheet" href="/static/css/responsive.css?v=20261103a">
   <!-- Точечные доработки светлой темы — подключается последним -->
-  <link rel="stylesheet" href="/static/css/theme-light-fixes.css?v=20260829a">
+  <link rel="stylesheet" href="/static/css/theme-light-fixes.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/components/new-trade.css?v=20260906f">
+  <!-- Обзор / Портфель / Календарь P&L: вид по макету (этап 3) — после всех старых стилей -->
+  <link rel="stylesheet" href="/static/css/components/money-screens.css?v=20261103c">
 
 </head>
 <body>
@@ -91,60 +93,26 @@
   <main id="content">
 
     <!-- ══ 📊 Обзор (дашборд) — открывается по умолчанию ══ -->
-    <div id="screen-dashboard" class="screen active">
-      <div class="dash-header">
-        <div class="dash-date"><span class="dash-date-ico">📅</span><span id="dash-date-text">—</span></div>
-        <div class="dash-header-right">
-          <button type="button" class="dash-period-btn" type="button">Этот месяц <span class="dash-caret">▾</span></button>
-          <button type="button" class="dash-icon-btn" title="Фильтр">🧰</button>
-          <button type="button" class="dash-icon-btn" title="Настройки">⚙️</button>
-          <button type="button" class="dash-icon-btn" title="Уведомления">🔔</button>
-          <button type="button" class="dash-btn" data-screen="trades-new" title="Записать сделку">➕ Записать сделку</button>
-        </div>
-      </div>
+    <div id="screen-dashboard" class="screen clear active">
+      <header class="top">
+        <div><h1>Обзор</h1><p><span id="dash-date-text">—</span> · сделки по XAUUSD</p></div>
+        <div class="tools"><button type="button" class="btn dark" data-screen="trades-new">+ Записать сделку</button></div>
+      </header>
       <div id="dash-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю дашборд…</div>
       <div id="dash-error" class="error" style="display:none"></div>
 
-      <!-- Верхний ряд: большие стат-карточки -->
-      <div id="dash-stats" class="dash-stats"></div>
-
-      <!-- Основная область дашборда: одна сетка на всю оставшуюся высоту.
-           Слева графики, по центру календарь, справа donut + время,
-           снизу «последние сделки» и «статистика» — без вертикального скролла. -->
-      <div class="dash-board">
-        <div class="dash-left-stack">
-          <div class="widget chart-line-wrap w-cum">
-            <div class="w-title">📈 Кумулятивная прибыль</div>
-            <div id="dash-cumulative"></div>
-          </div>
-          <div class="widget w-radar">
-            <div class="w-title">🕸 Оценка трейдера</div>
-            <div id="dash-radar"></div>
-          </div>
-          <div class="widget w-recent">
-            <div class="w-title">🕘 Последние сделки</div>
-            <div id="dash-recent"></div>
-          </div>
-        </div>
-        <div class="widget w-cal">
-          <div class="w-title">🗓 P&amp;L Календарь</div>
-          <div id="dash-calendar"></div>
-        </div>
-        <div class="dash-side-stack">
-          <div class="widget w-donut">
-            <div class="w-title">🍩 Распределение сделок</div>
-            <div id="dash-donut"></div>
-          </div>
-          <div class="widget w-bt">
-            <div class="w-title">⏰ Лучшее / худшее время</div>
-            <div id="dash-besttime"></div>
-          </div>
-          <div class="widget w-stats">
-            <div class="w-title">📊 Статистика</div>
-            <div id="dash-stats-block"></div>
-          </div>
-        </div>
+      <!-- Блоки макета 6/6. Тексты-ответы (.ans) собирает dashboard.js из данных. -->
+      <div class="grid">
+        <section class="q now s6"><h2><span class="n">1</span>Как идут дела</h2><div id="dash-now"></div></section>
+        <section class="q s6"><h2><span class="n">2</span>Главные цифры</h2><div id="dash-stats" class="stats"></div></section>
+        <section class="q s6"><h2><span class="n">3</span>Как росла прибыль</h2><p class="ans" id="dash-cum-ans"></p><div id="dash-cumulative" class="chart"></div></section>
+        <section class="q s6"><h2><span class="n">4</span>Какие дни были</h2><p class="ans" id="dash-cal-ans"></p><div id="dash-calendar" class="dash-cal"></div></section>
+        <section class="q s6"><h2><span class="n">5</span>Последние сделки</h2><p class="ans" id="dash-recent-ans"></p><div id="dash-recent"></div></section>
+        <section class="q s6"><h2><span class="n">6</span>Когда торговать лучше</h2><p class="ans" id="dash-time-ans"></p><div id="dash-besttime"></div><div id="dash-split" class="split"></div></section>
+        <section class="q s12 dash-counts-card"><h2><span class="n">7</span>Сколько сделок закрыто</h2><div id="dash-counts" class="split"></div></section>
       </div>
+      <!-- Виджеты, которых нет в макете: JS их по-прежнему рендерит, но они скрыты. -->
+      <div hidden><div id="dash-radar"></div><div id="dash-donut"></div><div id="dash-stats-block"></div></div>
     </div>
 
     <!-- ══ 📰 AI News Analysis ══ -->
@@ -285,68 +253,35 @@
     </div>
 
     <!-- ══ 💼 Portfolio ══ -->
-    <div id="screen-portfolio" class="screen">
-      <div class="pf-header">
-        <div class="pf-title-group">
-          <span class="pf-title-ico">💼</span>
-          <div>
-            <div class="pf-title-main">Портфель</div>
-            <div class="pf-title-sub">Управляйте своим капиталом и анализируйте результаты торговли</div>
-          </div>
+    <div id="screen-portfolio" class="screen clear">
+      <header class="top">
+        <div><h1>Портфель</h1><p>Капитал и результаты торговли</p></div>
+        <div class="tools">
+          <button type="button" class="btn gold" data-screen="portfolio-deposit">+ Пополнить</button>
+          <button type="button" class="btn" data-screen="portfolio-withdraw">Снять</button>
+          <button type="button" class="btn" id="pf-export-btn">Экспорт</button>
         </div>
-        <div class="pf-header-right">
-          <button type="button" class="dash-period-btn" id="pf-range-btn">
-            <span id="pf-range-text">Весь период</span> <span class="dash-caret">📅</span>
-          </button>
-          <button type="button" class="dash-icon-btn" title="Фильтр">🧰</button>
-          <button type="button" class="dash-btn pf-export-btn" id="pf-export-btn">⤓ Экспорт отчёта</button>
-        </div>
-      </div>
-
-      <div class="pf-actions">
-        <button type="button" class="pf-action-btn primary" data-screen="portfolio-deposit">➕ Пополнить</button>
-        <button type="button" class="pf-action-btn" data-screen="portfolio-withdraw">⇅ Снять</button>
-      </div>
+      </header>
 
       <div id="pf-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю портфель…</div>
       <div id="pf-error" class="error" style="display:none"></div>
 
-      <div id="pf-stats" class="dash-stats pf-stats"></div>
-
-      <div class="pf-board" id="pf-board">
-        <div class="widget pf-cum">
-          <div class="w-title-row">
-            <div class="w-title">📈 Динамика капитала <span class="pf-info" title="Кумулятивный результат закрытых сделок">ⓘ</span></div>
-            <button type="button" class="dash-period-btn pf-period-mini">Всё время <span class="dash-caret">▾</span></button>
-          </div>
-          <div id="pf-cumulative"></div>
-        </div>
-        <div class="widget pf-donut-trades">
-          <div class="w-title">Распределение сделок</div>
-          <div id="pf-donut-trades"></div>
-        </div>
-        <div class="widget pf-donut-assets">
-          <div class="w-title">Распределение по инструментам</div>
-          <div id="pf-donut-assets"></div>
-        </div>
-        <div class="widget pf-best">
-          <div class="w-title">Лучшие инструменты</div>
-          <div id="pf-best"></div>
-        </div>
-        <div class="widget pf-statsblock">
-          <div class="w-title">Статистика торговли</div>
-          <div id="pf-statsblock"></div>
-        </div>
-        <div class="widget pf-recent">
-          <div class="w-title-row">
-            <div class="w-title">Последние сделки</div>
-            <button type="button" class="dash-period-btn pf-period-mini" data-screen="trades-history">Все сделки ▾</button>
-          </div>
-          <div id="pf-recent"></div>
-        </div>
+      <!-- Блоки макета 6/6. «Движение средств» и «Пополнения/Снятия всего» скрыты:
+           в API нет полных данных (решение Этапа 0). -->
+      <div class="grid" id="pf-board">
+        <section class="q now s6"><h2><span class="n">1</span>Сколько на счёте</h2><div id="pf-now"></div></section>
+        <section class="q s6"><h2><span class="n">2</span>Главные цифры</h2><div id="pf-stats" class="stats"></div></section>
+        <section class="q s6"><h2><span class="n">3</span>Как менялся капитал</h2><p class="ans" id="pf-cum-ans"></p><div id="pf-cumulative" class="chart"></div></section>
+        <section class="q s6"><h2><span class="n">4</span>Статистика торговли</h2><div id="pf-statsblock"></div></section>
+        <section class="q s6"><h2><span class="n">5</span>Последние сделки</h2><div id="pf-recent"></div>
+          <button type="button" class="more-link" data-screen="trades-history">Все сделки →</button></section>
+        <section class="q s6"><h2><span class="n">6</span>Распределение сделок</h2><div id="pf-donut-trades"></div></section>
       </div>
-
-      <div id="pf-banner" class="pf-banner"></div>
+      <!-- Нет в макете / неактивно: id сохранены, JS их по-прежнему находит. -->
+      <div hidden>
+        <button type="button" id="pf-range-btn"><span id="pf-range-text">Весь период</span></button>
+        <div id="pf-donut-assets"></div><div id="pf-best"></div><div id="pf-banner"></div>
+      </div>
     </div>
 
     <!-- ══ 💰 Пополнить ══ -->
@@ -545,23 +480,23 @@
     </div>
 
     <!-- ══ 🗓 P&L Календарь (полноразмерный, листается по месяцам) ══ -->
-    <div id="screen-calendar-pnl" class="screen">
-      <div class="cal-page-head">
-        <div class="page-title">🗓 Календарь прибыли</div>
-        <div class="cal-toolbar">
-          <label class="cal-month-pill" for="cal-month-input" title="Выбрать месяц">
-            <span class="cal-pill-ico">📅</span>
+    <div id="screen-calendar-pnl" class="screen clear">
+      <header class="top">
+        <div><h1>Календарь</h1><p>Результат по дням · XAUUSD</p></div>
+        <div class="tools cal-toolbar">
+          <button type="button" id="cal-prev-btn" class="btn" title="Предыдущий месяц" aria-label="Предыдущий месяц">‹</button>
+          <label class="btn cal-month-pill" for="cal-month-input" title="Выбрать месяц">
             <span id="cal-pill-label">—</span>
-            <input type="month" id="cal-month-input" class="cal-month-input">
-            <span class="cal-pill-chevron">⌄</span>
+            <input type="month" id="cal-month-input" class="cal-month-input" aria-label="Выбрать месяц">
           </label>
-          <div class="cal-nav-pair">
-            <button type="button" id="cal-prev-btn" class="cal-nav-btn" title="Предыдущий месяц">‹</button>
-            <button type="button" id="cal-next-btn" class="cal-nav-btn" title="Следующий месяц">›</button>
-          </div>
+          <button type="button" id="cal-next-btn" class="btn" title="Следующий месяц" aria-label="Следующий месяц">›</button>
         </div>
+      </header>
+      <div class="grid">
+        <section class="q now s6"><h2><span class="n">1</span>Итог месяца</h2><div id="calpnl-now"></div></section>
+        <section class="q s6"><h2><span class="n">2</span>Лучший и худший день</h2><div id="calpnl-best"></div></section>
+        <section class="q s12"><h2><span class="n">3</span>Каждый день месяца</h2><div id="calendar-pnl-content" class="cal-full"></div></section>
       </div>
-      <div id="calendar-pnl-content" class="cal-full"></div>
     </div>
 
     <!-- ══ Общие элементы загрузки и ошибки ══ -->
@@ -635,12 +570,12 @@
 <script src="/static/js/core/sanitize.js"></script>
 <script src="/static/js/core/api.js?v=20260811d"></script>
 <script src="/static/js/screens/trades.js?v=20260906e"></script>
-<script src="/static/js/screens/dashboard.js?v=20260813e"></script>
+<script src="/static/js/screens/dashboard.js?v=20261103c"></script>
 <script src="/static/js/voice.js?v=20260821c"></script>
 <script src="/static/js/screens/analysis.js?v=20261103e"></script>
 <script src="/static/js/screens/news.js?v=20260811d"></script>
 <script src="/static/js/screens/calendar.js?v=20260811d"></script>
-<script src="/static/js/screens/portfolio.js?v=20260811e"></script>
+<script src="/static/js/screens/portfolio.js?v=20261103b"></script>
 <script src="/static/js/screens/similar.js?v=20260811d"></script>
 <script src="/static/js/screens/screenshots.js?v=20260811d"></script>
 <script src="/static/js/screens/cot.js?v=20260918c"></script>
