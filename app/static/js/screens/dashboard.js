@@ -57,6 +57,91 @@
 
 
 
+  // ── Разметка макета (design/jarvis_all_pages.html): только вид ──
+
+  function setText(id, text) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = text;
+    return el;
+  }
+
+  // Сумма в долларах со знаком: +$1,234.50 / −$80.00 / $0.00.
+  function fmtUsd(v) {
+    v = Number(v) || 0;
+    return (v > 0 ? "+" : v < 0 ? "−" : "") + "$" + money(Math.abs(v));
+  }
+
+  // Абзац с выделенными кусками: parts — строки или {b: "жирный кусок"}.
+  function richP(clsName, parts) {
+    var p = mkEl("p", clsName);
+    parts.forEach(function (x) {
+      if (x === null || x === undefined || x === "") return;
+      if (typeof x === "string") p.appendChild(document.createTextNode(x));
+      else p.appendChild(mkEl("b", null, x.b));
+    });
+    return p;
+  }
+
+  // Крупное число тёмной карточки с подписью.
+  function bigPrice(value, small) {
+    var el = mkEl("div", "price", value);
+    if (small) el.appendChild(mkEl("small", null, small));
+    return el;
+  }
+
+  // Строка «уровня» (.lv): метка · пояснение · значение справа.
+  function lvRow(rowCls, p, w, d, dCls) {
+    var row = mkEl("div", "lv" + (rowCls ? " " + rowCls : ""));
+    row.appendChild(mkEl("span", "p", p));
+    row.appendChild(mkEl("span", "w", w));
+    row.appendChild(mkEl("span", "d" + (dCls ? " " + dCls : ""), d));
+    return row;
+  }
+
+  // Плитка цифры (.stats > div): подпись, крупное значение, пояснение.
+  function statTile(label, value, small, valueCls) {
+    var t = mkEl("div");
+    t.appendChild(mkEl("span", null, label));
+    t.appendChild(mkEl("b", valueCls || null, value));
+    if (small) t.appendChild(mkEl("small", null, small));
+    return t;
+  }
+
+  var WEEKDAY_SHORT = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+
+  // "2026-10-12" → "пн 12.10" (дата как есть, без сдвига пояса).
+  function dayLabel(dateStr) {
+    var p = String(dateStr || "").split("-");
+    if (p.length !== 3) return String(dateStr || "—");
+    var wd = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay();
+    return WEEKDAY_SHORT[wd] + " " + p[2] + "." + p[1];
+  }
+
+  // Сводка месяца по days[] из /api/trades/pnl-calendar — только арифметика
+  // над реальными данными: сумма, дни в плюсе/минусе/ноль, лучший/худший
+  // день, среднее за торговый день (дни без сделок в days[] не приходят).
+  function pnlMonthSummary(days) {
+    var rows = (days || []).filter(function (d) {
+      return d && d.pnl_amount !== null && d.pnl_amount !== undefined && isFinite(d.pnl_amount);
+    });
+    var s = { total: 0, tradingDays: rows.length, plus: 0, minus: 0, zero: 0, best: null, worst: null, avg: null };
+    rows.forEach(function (d) {
+      var v = Number(d.pnl_amount);
+      s.total += v;
+      if (v > 0) s.plus++; else if (v < 0) s.minus++; else s.zero++;
+      if (!s.best || v > Number(s.best.pnl_amount)) s.best = d;
+      if (!s.worst || v < Number(s.worst.pnl_amount)) s.worst = d;
+    });
+    s.total = Math.round(s.total * 100) / 100;
+    if (rows.length) s.avg = Math.round(s.total / rows.length * 100) / 100;
+    return s;
+  }
+
+  function daysPhrase(s) {
+    return s.plus + " " + plural(s.plus, "день", "дня", "дней") + " в плюсе, " +
+      s.minus + " в минусе, " + s.zero + " в ноль";
+  }
+
   // Закрытые сделки с непустым closed_at — единый источник для виджетов.
 
   function closedTrades(all) {
@@ -77,27 +162,6 @@
       if (a !== null && a !== undefined && isFinite(a)) s += Number(a);
     }
     return s;
-  }
-
-
-
-  // Подсчёт закрытых сделок сегодня / за неделю / за месяц (по closed_at, локально).
-
-  function countTradesByPeriod(closed) {
-    var now = new Date();
-    var startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    var startOfWeek = new Date(startOfDay);
-    startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay()); // вс = начало недели
-    var startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    var counts = { today: 0, week: 0, month: 0 };
-    for (var i = 0; i < closed.length; i++) {
-      var d = new Date(closed[i].closed_at);
-      if (isNaN(d.getTime())) continue;
-      if (d >= startOfDay) counts.today++;
-      if (d >= startOfWeek) counts.week++;
-      if (d >= startOfMonth) counts.month++;
-    }
-    return counts;
   }
 
 
@@ -494,7 +558,7 @@
   // диапазон дат, сумма, мини-график по дням недели, шеврон.
   function buildWeekRow(idx, sum, dayVals, range, monthIdx) {
     var row = mkEl("div", "cal-week-row");
-    row.appendChild(mkEl("div", "cal-week-ico", "🗓"));
+    row.appendChild(mkEl("div", "cal-week-ico", String(idx + 1)));
 
     var info = mkEl("div", "cal-week-info");
     info.appendChild(mkEl("div", "cal-week-title", "Неделя " + (idx + 1)));
@@ -586,43 +650,97 @@
       if (el) el.innerHTML = "";
     });
 
-    // ── Верхний ряд: стат-карточки ──
+    var netPnl = sumAmounts(closed);
+    var winRate = o.win_rate_pct;
+    var avgRR = o.avg_rr;
+    // Profit Factor — в долларах (result_amount), той же функцией, что на Портфеле.
+    var pf = J.profitFactorUsd(closed);
+    var pfText = closed.length ? J.fmtPf(pf) : "—";
+    var streak = formatStreak(o.current_streak || computeStreak(closed));
+    var ddPct = (dd.max_drawdown_pct === null || dd.max_drawdown_pct === undefined) ? null : Math.abs(Number(dd.max_drawdown_pct));
+    var kinds = { win: 0, loss: 0, breakeven: 0 };
+    closed.forEach(function (t) { if (kinds[t.result_kind] !== undefined) kinds[t.result_kind]++; });
+
+    // ── 1 Как идут дела: чистая прибыль + фраза из существующих цифр ──
+    var nowEl = document.getElementById("dash-now");
+    if (nowEl) {
+      nowEl.innerHTML = "";
+      nowEl.appendChild(bigPrice(fmtUsd(netPnl), "чистая прибыль за всё время · " + closed.length + " " +
+        plural(closed.length, "закрытая сделка", "закрытые сделки", "закрытых сделок")));
+      if (closed.length) {
+        // При Profit Factor < 1 (или без данных) — нейтрально, только цифры, без оценки «в плюсе».
+        var pfBelowOne = !(pf >= 1);
+        var parts = pfBelowOne
+          ? [{ b: "Прибыльных: " + kinds.win + ", убыточных: " + kinds.loss + " из " + closed.length }, ". Profit Factor " + pfText]
+          : [{ b: kinds.win + " из " + closed.length + " сделок в плюсе" }, ". Profit Factor " + pfText];
+        if (ddPct !== null) parts.push(", максимальная просадка " + ddPct.toFixed(2) + "%");
+        parts.push(".");
+        var streakText = String(streak.text || "").replace(/^[^A-Za-zА-Яа-яЁё0-9—]+/, "");
+        if (streakText && streakText !== "—") parts.push(" Серия: " + streakText + ".");
+        nowEl.appendChild(richP("say", parts));
+      } else {
+        nowEl.appendChild(richP("say", ["Закрытых сделок пока нет — запишите первую сделку."]));
+      }
+    }
+
+    // ── 2 Главные цифры: четыре плитки ──
     var statsEl = document.getElementById("dash-stats");
     if (statsEl) {
       statsEl.innerHTML = "";
-      var netPnl = sumAmounts(closed);
-      var winRate = o.win_rate_pct;
-      var avgRR = o.avg_rr;
-      var totalLossPct = Math.abs(o.total_loss_pct || 0);
-      var pf = (totalLossPct > 0) ? ((o.total_profit_pct || 0) / totalLossPct) : ((o.total_profit_pct || 0) > 0 ? 999 : 0);
-      var streak = formatStreak(o.current_streak || computeStreak(closed));
+      var total0 = o.total_trades || 0;
+      statsEl.appendChild(statTile("Win Rate", winRate === null || winRate === undefined ? "—" : winRate.toFixed(1) + "%",
+        total0 ? ((o.wins !== undefined ? o.wins : kinds.win) + " из " + total0 + " сделок") : "нет закрытых сделок"));
+      statsEl.appendChild(statTile("Profit Factor", pfText, "прибыль / убыток"));
+      statsEl.appendChild(statTile("Avg R:R", avgRR === null || avgRR === undefined ? "—" : "1 : " + avgRR.toFixed(2), "риск к прибыли"));
+      statsEl.appendChild(statTile("Drawdown", ddPct === null ? "—" : "−" + ddPct.toFixed(2) + "%", "максимальная просадка", ddPct ? "dn" : null));
+    }
+
+    // ── 3 Как росла прибыль: крупная фраза над графиком ──
+    var withAmt = closed.filter(function (t) { return t.result_amount !== null && t.result_amount !== undefined && isFinite(t.result_amount); });
+    setText("dash-cum-ans", withAmt.length >= 2
+      ? "Итог " + fmtUsd(netPnl) + " за " + withAmt.length + " " + plural(withAmt.length, "сделку", "сделки", "сделок") + "."
+      : "Для графика нужно минимум 2 закрытые сделки с суммой в $.");
+
+    // ── 4 Какие дни были (текущий месяц) ──
+    if (calData) {
+      var ms = pnlMonthSummary(calData.days);
+      setText("dash-cal-ans", ms.tradingDays ? (daysPhrase(ms) + ".") : "В этом месяце закрытых сделок нет.");
+    } else {
+      setText("dash-cal-ans", "Календарь не загрузился.");
+    }
+
+    // ── 5 Последние сделки: сколько из последних в плюсе ──
+    var recentSorted = closed.slice().sort(function (a, b) {
+      return new Date(b.closed_at || b.opened_at) - new Date(a.closed_at || a.opened_at);
+    }).slice(0, RECENT_LIMIT);
+    var recentWins = recentSorted.filter(function (t) { return Number(t.result_amount) > 0 || t.result_kind === "win"; }).length;
+    setText("dash-recent-ans", recentSorted.length
+      ? recentWins + " из " + recentSorted.length + " последних — в плюсе."
+      : "Закрытых сделок пока нет.");
+
+    // ── 7 Сколько сделок: сегодня / неделя / месяц (как в старой плитке «Сделки») ──
+    var countsEl = document.getElementById("dash-counts");
+    if (countsEl) {
+      countsEl.innerHTML = "";
       var counts = countTradesByPeriod(closed);
+      [["Сегодня", counts.today], ["Неделя", counts.week], ["Месяц", counts.month]].forEach(function (p) {
+        var c = mkEl("div");
+        c.appendChild(mkEl("span", null, p[0]));
+        c.appendChild(mkEl("b", null, String(p[1])));
+        countsEl.appendChild(c);
+      });
+    }
 
-      var winWins = Math.round((o.total_trades || 0) * (winRate || 0) / 100);
-      var winLosses = (o.total_trades || 0) - winWins;
-      var closedAmounts = closed.map(function (t) { return Number(t.result_amount); }).filter(function (n) { return isFinite(n); });
-      var bestAmt = closedAmounts.length ? Math.max.apply(null, closedAmounts) : 0;
-      var worstAmt = closedAmounts.length ? Math.min.apply(null, closedAmounts) : 0;
-      var streakRaw = String(o.current_streak || computeStreak(closed) || "");
-      var streakMatch = streakRaw.match(/^(\d+)\s*([WLwl])$/);
-      var streakN = streakMatch ? parseInt(streakMatch[1], 10) : 0;
-      var streakIsWin = streakMatch ? streakMatch[2].toUpperCase() === "W" : true;
-      var streakRingPct = Math.min(streakN / 6 * 100, 100);
-
-      var cards = [
-        statTileCard("Чистая прибыль", (netPnl >= 0 ? "+" : "") + money(netPnl) + " $", cls(netPnl), null,
-          '<span class="ds-trend ' + cls(netPnl) + '">' + (netPnl >= 0 ? "▲" : "▼") + '</span>'),
-        statTileCard("Win Rate", winRate === null || winRate === undefined ? "—" : winRate.toFixed(2) + "%", null, null,
-          svgWinGauge(winRate || 0, winWins, winLosses)),
-        statTileCard("Средний R:R", avgRR === null || avgRR === undefined ? "—" : avgRR.toFixed(2), null, null,
-          svgRatioBar(Math.min((avgRR || 0) / 3 * 100, 100), bestAmt, worstAmt)),
-        statTileCard("Profit Factor", pf >= 999 ? "∞" : (pf > 0 ? pf.toFixed(2) : "—"), null, null,
-          svgSparkTrend(pf >= 1)),
-        statTileCard("Текущая серия", streak.text, streak.cls + " ds-value--text", null,
-          svgRing(streakRingPct, streakIsWin ? "var(--green)" : "var(--red)")),
-        statTileCardTrades(counts)
-      ];
-      for (var i = 0; i < cards.length; i++) statsEl.appendChild(cards[i]);
+    // ── 6 Когда торговать лучше: счётчики под лучшим/худшим временем ──
+    var splitEl = document.getElementById("dash-split");
+    if (splitEl) {
+      splitEl.innerHTML = "";
+      [["Прибыльные", kinds.win], ["Убыточные", kinds.loss], ["В ноль", kinds.breakeven]].forEach(function (p) {
+        var c = mkEl("div");
+        c.appendChild(mkEl("span", null, p[0]));
+        c.appendChild(mkEl("b", null, String(p[1])));
+        splitEl.appendChild(c);
+      });
     }
 
     // ── Средний ряд: графики ──
@@ -640,26 +758,12 @@
       }
     }
 
-    // Распределение сделок: win/loss из статистики (по спецификации — от total и win-rate).
-    var total = o.total_trades || 0;
-    var wins = Math.round(total * (o.win_rate_pct || 0) / 100);
-    var losses = total - wins;
-    renderDonut(document.getElementById("dash-donut"), wins, losses);
-
-    // Radar: только реальные оси.
-    var axes = [
-      { label: "Win Rate", value: o.win_rate_pct, source: "stats.overall.win_rate_pct" },
-      { label: "Profit Factor", value: pf >= 999 ? 100 : (pf > 0 ? Math.min(pf / 2 * 100, 100) : 0), source: "stats.overall (total_profit_pct/total_loss_pct)" },
-      { label: "Avg R:R", value: (avgRR === null || avgRR === undefined) ? null : Math.min(avgRR / 3 * 100, 100), source: "stats.overall.avg_rr" },
-      { label: "Drawdown", value: (dd.max_drawdown_pct === null || dd.max_drawdown_pct === undefined) ? null : Math.max(0, 100 - dd.max_drawdown_pct * 2), source: "stats.drawdown.max_drawdown_pct" }
-    ];
-    renderRadar(document.getElementById("dash-radar"), axes);
-
+    // Донат, радар и текстовый блок «Статистика» в макете Обзора отсутствуют:
+    // их контейнеры (#dash-donut, #dash-radar, #dash-stats-block) скрыты и
+    // больше не заполняются. Функции renderDonut/renderRadar/renderStatsBlock
+    // оставлены без изменений — на случай возврата этих виджетов.
     renderBestWorstTime(document.getElementById("dash-besttime"), closed);
-
-    // ── Нижний ряд: последние сделки + статистика ──
     renderRecentTrades(document.getElementById("dash-recent"), all);
-    renderStatsBlock(document.getElementById("dash-stats-block"), stats, closed);
   }
 
 
@@ -668,83 +772,81 @@
     var monthStr = y + "-" + String(m + 1).padStart(2, "0");
     menuRequest("/api/trades/pnl-calendar?asset=" + encodeURIComponent(MENU_ASSET) + "&month=" + monthStr)
       .then(function (res) {
-        if (res.ok && res.data) renderPnlCalendar(container, res.data, function (yy, mm) { loadPnlMonthFor(container, yy, mm); });
+        if (res.ok && res.data) {
+          renderPnlCalendar(container, res.data, function (yy, mm) { loadPnlMonthFor(container, yy, mm); });
+          if (container.id === "calendar-pnl-content") renderPnlSummary(res.data, y, m);
+        }
       });
   }
 
-
-
-  // Стат-карточка дашборда (большое число + подпись).
-
-  function statTileCard(label, value, clsName, note, visualHtml) {
-    var c = mkEl("div", "dash-stat");
-    var top = mkEl("div", "ds-top");
-    var body = mkEl("div", "ds-body");
-    body.appendChild(mkEl("div", "ds-label", label));
-    var v = mkEl("div", "ds-value " + (clsName || ""), value);
-    body.appendChild(v);
-    if (note) body.appendChild(mkEl("div", "ds-note", note));
-    top.appendChild(body);
-    if (visualHtml) {
-      var vis = mkEl("div", "ds-visual");
-      vis.innerHTML = visualHtml;
-      top.appendChild(vis);
+  // Блоки 1–2 экрана «Календарь»: итог месяца и лучший/худший день — из days[].
+  function renderPnlSummary(data, y, m) {
+    var s = pnlMonthSummary(data && data.days);
+    var monthTitle = monthName(m) + " " + y;
+    var nowEl = document.getElementById("calpnl-now");
+    if (nowEl) {
+      nowEl.innerHTML = "";
+      if (!s.tradingDays) {
+        nowEl.appendChild(bigPrice("$0.00", monthTitle + " · торговых дней нет"));
+        nowEl.appendChild(richP("say", ["В этом месяце закрытых сделок нет."]));
+      } else {
+        nowEl.appendChild(bigPrice(fmtUsd(s.total), monthTitle + " · " + s.tradingDays + " " +
+          plural(s.tradingDays, "торговый день", "торговых дня", "торговых дней")));
+        nowEl.appendChild(richP("say", [{ b: s.plus + " " + plural(s.plus, "день", "дня", "дней") + " в плюсе" },
+          ", " + s.minus + " в минусе, " + s.zero + " в ноль. В среднем " + fmtUsd(s.avg) + " за день."]));
+      }
     }
-    c.appendChild(top);
-    return c;
-  }
-
-  // Карточка «Сделки»: три мини-колонки (сегодня / неделя / месяц) как в референсе.
-  function statTileCardTrades(counts) {
-    var c = mkEl("div", "dash-stat");
-    var top = mkEl("div", "ds-top");
-    var body = mkEl("div", "ds-body");
-    body.appendChild(mkEl("div", "ds-label", "Сделки"));
-    var cols = mkEl("div", "ds-trade-cols");
-    [["Сегодня", counts.today], ["Неделя", counts.week], ["Месяц", counts.month]].forEach(function (p) {
-      var col = mkEl("div", "ds-trade-col");
-      col.appendChild(mkEl("div", "ds-trade-col-v", String(p[1])));
-      col.appendChild(mkEl("div", "ds-trade-col-l", p[0]));
-      cols.appendChild(col);
-    });
-    body.appendChild(cols);
-    top.appendChild(body);
-    c.appendChild(top);
-    return c;
-  }
-
-  // ── Мини-визуализации в стат-карточках (чистый CSS через conic-gradient) ──
-
-  function svgWinGauge(winRate, wins, losses) {
-    var p = Math.max(0, Math.min(100, winRate || 0));
-    return '<div class="ds-ring ds-ring--split" style="--p:' + p + '">' +
-      '<div class="ds-ring-hole"></div></div>' +
-      '<div class="ds-ring-legend"><b class="pos">' + wins + '</b><span>·</span><b class="neg">' + losses + '</b></div>';
-  }
-
-  function svgRatioBar(pct, bestAmt, worstAmt) {
-    var p = Math.max(0, Math.min(100, pct || 0));
-    return '<div class="ds-bar-wrap">' +
-      '<div class="ds-bar-track"><div class="ds-bar-fill" style="width:' + p + '%"></div></div>' +
-      '<div class="ds-bar-ends"><span class="pos">' + (bestAmt >= 0 ? "+" : "") + bestAmt.toFixed(0) + '$</span>' +
-      '<span class="neg">' + worstAmt.toFixed(0) + '$</span></div></div>';
-  }
-
-  function svgSparkTrend(isUp) {
-    return '<svg class="ds-spark" viewBox="0 0 60 28" preserveAspectRatio="none">' +
-      (isUp
-        ? '<polyline points="0,22 12,18 24,20 36,10 48,12 60,4" class="ds-spark-line pos"/>'
-        : '<polyline points="0,6 12,10 24,8 36,18 48,16 60,24" class="ds-spark-line neg"/>') +
-      '</svg>';
-  }
-
-  function svgRing(pct, color) {
-    var p = Math.max(0, Math.min(100, pct || 0));
-    return '<div class="ds-ring" style="--p:' + p + ';--ring-color:' + color + '">' +
-      '<div class="ds-ring-hole"></div></div>';
+    var bestEl = document.getElementById("calpnl-best");
+    if (bestEl) {
+      bestEl.innerHTML = "";
+      if (!s.tradingDays) {
+        bestEl.appendChild(mkEl("p", "ans", "Сравнивать пока нечего — в этом месяце нет закрытых сделок."));
+        return;
+      }
+      var sameDay = s.best.date === s.worst.date;
+      bestEl.appendChild(mkEl("p", "ans", sameDay
+        ? "Торговый день один: " + fmtUsd(s.best.pnl_amount) + "."
+        : "Лучший день " + fmtUsd(s.best.pnl_amount) + ", худший " + fmtUsd(s.worst.pnl_amount) + "."));
+      var lad = mkEl("div", "lad");
+      lad.appendChild(lvRow("sup", dayLabel(s.best.date), "лучший день", fmtUsd(s.best.pnl_amount), Number(s.best.pnl_amount) >= 0 ? "up" : "dn"));
+      if (!sameDay) lad.appendChild(lvRow("res", dayLabel(s.worst.date), "худший день", fmtUsd(s.worst.pnl_amount), Number(s.worst.pnl_amount) >= 0 ? "up" : "dn"));
+      lad.appendChild(lvRow(null, "в среднем", "за торговый день", fmtUsd(s.avg)));
+      bestEl.appendChild(lad);
+    }
   }
 
 
+
+  // Подпись 3-часового блока по времени Казахстана (GMT+5, без перехода на
+  // летнее время): "15:00-18:00" (UTC) → "20:00–23:00", "21:00-24:00" → "02:00–05:00".
+  // Сам блок считается в UTC, как раньше; сдвигается только подпись.
+  function kzBlockLabel(utcKey) {
+    var start = parseInt(String(utcKey), 10) || 0;
+    var pad = function (h) { return String(h % 24).padStart(2, "0") + ":00"; };
+    return pad(start + 5) + "–" + pad(start + 8);
+  }
+
+  // Подсчёт закрытых сделок сегодня / за неделю / за месяц по календарю
+  // Казахстана (GMT+5, без летнего времени): неделя — с понедельника 00:00.
+  // nowMs — необязательный «сейчас» (для тестов).
+  var KZ_MS = 5 * 3600 * 1000, DAY_MS = 24 * 3600 * 1000;
+  function countTradesByPeriod(closed, nowMs) {
+    var now = nowMs === undefined ? Date.now() : nowMs;
+    var kzNow = new Date(now + KZ_MS);                       // UTC-поля = время Казахстана
+    var startOfDay = Date.UTC(kzNow.getUTCFullYear(), kzNow.getUTCMonth(), kzNow.getUTCDate()) - KZ_MS;
+    var sinceMonday = (kzNow.getUTCDay() + 6) % 7;           // пн = 0 … вс = 6
+    var startOfWeek = startOfDay - sinceMonday * DAY_MS;
+    var startOfMonth = Date.UTC(kzNow.getUTCFullYear(), kzNow.getUTCMonth(), 1) - KZ_MS;
+    var counts = { today: 0, week: 0, month: 0 };
+    for (var i = 0; i < closed.length; i++) {
+      var t = new Date(closed[i].closed_at).getTime();
+      if (isNaN(t) || t > now) continue;
+      if (t >= startOfDay) counts.today++;
+      if (t >= startOfWeek) counts.week++;
+      if (t >= startOfMonth) counts.month++;
+    }
+    return counts;
+  }
 
   // Лучшее/худшее время суток: группировка по 3-часовым блокам (UTC).
 
@@ -753,8 +855,7 @@
   function renderBestWorstTime(container, closed) {
     if (!container) return;
     if (closed.length < 10) {
-      container.appendChild(mkEl("div", "w-empty",
-        "Недостаточно данных для этого графика — минимум 10 закрытых сделок."));
+      setText("dash-time-ans", "Нужно минимум 10 закрытых сделок, чтобы сравнить время.");
       return;
     }
     var blocks = {};
@@ -772,7 +873,7 @@
     }
     var keys = Object.keys(blocks);
     if (!keys.length) {
-      container.appendChild(mkEl("div", "w-empty", "Нет сделок с суммой результата в $."));
+      setText("dash-time-ans", "Нет сделок с суммой результата в $.");
       return;
     }
     var best = null, worst = null;
@@ -780,17 +881,12 @@
       if (best === null || blocks[keys[k]] > blocks[best]) best = keys[k];
       if (worst === null || blocks[keys[k]] < blocks[worst]) worst = keys[k];
     }
-    var wrap = mkEl("div", "best-time");
-    var mkRow = function (icon, label, blockKey) {
-      var row = mkEl("div", "bt-row");
-      row.appendChild(mkEl("span", "bt-label", icon + " " + label));
-      var val = blocks[blockKey];
-      row.appendChild(mkEl("span", "bt-block", blockKey));
-      row.appendChild(mkEl("b", "bt-val " + cls(val), (val >= 0 ? "+" : "") + val.toFixed(2) + " $"));
-      return row;
-    };
-    wrap.appendChild(mkRow("✅", "Лучшее время", best));
-    wrap.appendChild(mkRow("❌", "Худшее время", worst));
+    setText("dash-time-ans", "Лучше всего — " + kzBlockLabel(best) + ", хуже всего — " + kzBlockLabel(worst) +
+      " (время Казахстана, GMT+5).");
+    var label = kzBlockLabel;
+    var wrap = mkEl("div", "lad");
+    wrap.appendChild(lvRow("sup", label(best), "лучшее время", fmtUsd(blocks[best]), cls(blocks[best]) === "pos" ? "up" : "dn"));
+    wrap.appendChild(lvRow("res", label(worst), "худшее время", fmtUsd(blocks[worst]), cls(blocks[worst]) === "pos" ? "up" : "dn"));
     container.appendChild(wrap);
   }
 
@@ -817,19 +913,18 @@
       return;
     }
     var table = document.createElement("table");
-    table.className = "dash-trades-table";
-    table.innerHTML = "<thead><tr><th>Dir</th><th class='num'>Lot</th><th class='num'>Entry</th><th class='num'>Exit</th><th class='num'>Результат</th><th>Дата</th></tr></thead><tbody></tbody>";
+    table.className = "tbl dash-trades-table";
+    table.innerHTML = "<thead><tr><th>Тип</th><th class='r'>Лот</th><th class='r'>Вход</th><th class='r'>Выход</th><th class='r'>Результат: % по движению цены · $</th><th>Дата</th></tr></thead><tbody></tbody>";
     var tbody = table.querySelector("tbody");
     recent.forEach(function (t) {
       var tr = document.createElement("tr");
       var tdDir = document.createElement("td");
       var dirTxt = (t.direction || "—");
-      tdDir.textContent = dirTxt;
-      tdDir.style.color = dirTxt === "SELL" ? "var(--red)" : "var(--green)";
-      var tdLot = document.createElement("td"); tdLot.className = "num"; tdLot.textContent = (t.lot_size !== null && t.lot_size !== undefined) ? String(t.lot_size) : "—";
-      var tdEntry = document.createElement("td"); tdEntry.className = "num"; tdEntry.textContent = String(t.entry_price);
-      var tdExit = document.createElement("td"); tdExit.className = "num"; tdExit.textContent = (t.exit_price !== null && t.exit_price !== undefined) ? String(t.exit_price) : "—";
-      var tdPnl = document.createElement("td"); tdPnl.className = "num";
+      tdDir.appendChild(mkEl("span", "tag " + (dirTxt === "SELL" ? "red" : "green"), dirTxt));
+      var tdLot = document.createElement("td"); tdLot.className = "r"; tdLot.textContent = (t.lot_size !== null && t.lot_size !== undefined) ? String(t.lot_size) : "—";
+      var tdEntry = document.createElement("td"); tdEntry.className = "r"; tdEntry.textContent = String(t.entry_price);
+      var tdExit = document.createElement("td"); tdExit.className = "r"; tdExit.textContent = (t.exit_price !== null && t.exit_price !== undefined) ? String(t.exit_price) : "—";
+      var tdPnl = document.createElement("td"); tdPnl.className = "r";
       var pnlTxt = "—", pnlCls = "";
       if (t.result_pct !== null && t.result_pct !== undefined) {
         var num = Number(t.result_pct);
@@ -851,7 +946,7 @@
     if (closed.length > RECENT_LIMIT) {
       var more = closed.length - RECENT_LIMIT;
       var foot = mkEl("div", "recent-more");
-      var btn = mkEl("button", "recent-more-btn",
+      var btn = mkEl("button", "more-link",
         "Ещё " + more + " " + plural(more, "сделка", "сделки", "сделок") + " → вся история");
       btn.type = "button";
       btn.setAttribute("data-screen", "trades-history");
@@ -923,5 +1018,7 @@
   Object.assign(J, {
     menuDashboard: menuDashboard,
     menuCalendarPnl: menuCalendarPnl,
+    pnlMonthSummary: pnlMonthSummary,
+    countTradesByPeriod: countTradesByPeriod,
   });
 })(window.JARVIS);

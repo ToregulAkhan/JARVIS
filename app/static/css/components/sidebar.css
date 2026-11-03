@@ -1,121 +1,85 @@
-/* Sidebar — навигация по разделам (как трейдинг-дневник). */
+/* Боковое меню — по макету: 196px, капсула активного пункта, тема внизу.
+   На ширине ≤820px меню становится строкой сверху (см. responsive.css). */
 #sidebar {
   position: fixed; top: 0; left: 0; bottom: 0;
-  width: 208px;
+  width: 196px;
   display: flex; flex-direction: column;
-  background: linear-gradient(180deg, var(--bg-elevated) 0%, var(--panel) 100%);
-  border-right: 1px solid var(--border);
-  padding: var(--space-4) var(--space-3);
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 14px 10px;
   overflow-y: auto;
   z-index: 100;
 }
+
+/* ── Бренд: тёмная плитка «J» с золотой точкой ── */
 .sb-brand {
-  padding: var(--space-2) var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--border);
-  margin-bottom: var(--space-3);
+  display: flex; align-items: center; gap: 10px;
+  padding: 4px 8px 12px;
 }
-.sb-logo {
-  display: flex; align-items: center; gap: var(--space-2);
-  font-size: 19px; font-weight: 800; letter-spacing: .4px;
-  color: var(--text); line-height: 1.1;
+.sb-mark {
+  position: relative;
+  width: 36px; height: 36px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 11px;
+  background: var(--ink); color: var(--ink-t);
+  font-style: normal; font-weight: 700; font-size: 16px;
 }
-.sb-logo::before {
+.sb-mark::after {
   content: "";
-  display: inline-block;
-  width: 9px; height: 9px; border-radius: 3px;
-  background: linear-gradient(135deg, var(--accent), var(--purple));
-  box-shadow: 0 0 10px rgba(var(--accent-rgb), .65);
+  position: absolute; right: 6px; top: 6px;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--gold);
 }
-.sb-sub { font-size: var(--fs-2xs); color: var(--muted); margin-top: var(--space-1); text-transform: uppercase; letter-spacing: .6px; }
+.sb-logo { display: block; font-size: 16px; font-weight: 600; color: var(--text); line-height: 1.2; }
+.sb-sub { display: block; font-size: 11.5px; color: var(--muted); }
+
+/* ── Пункты меню ── */
 .sb-nav { display: flex; flex-direction: column; gap: 2px; }
 .sb-item {
-  position: relative;
-  display: flex; align-items: center; gap: var(--space-2);
+  display: flex; align-items: center; gap: 11px;
   width: 100%;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  color: var(--muted);
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
   font-family: inherit;
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 400;
   text-align: left;
-  padding: var(--space-2) var(--space-3) var(--space-2) 14px;
+  padding: 8px 11px;
   cursor: pointer;
-  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), padding-left var(--dur-fast) var(--ease);
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 .sb-item .sb-ico {
   display: flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px;
-  flex: 0 0 auto;
+  width: 17px; height: 17px;
+  flex: none;
   color: inherit;
 }
 .sb-item .sb-ico svg { width: 100%; height: 100%; display: block; }
-.sb-item:hover .sb-ico { color: var(--text); }
-.sb-item.active .sb-ico { color: #fff; }
-.sb-item:hover { color: var(--text); background: var(--panel-hover); padding-left: 16px; }
-.sb-item.active {
-  color: #fff;
-  padding-left: 14px;
-  background: linear-gradient(135deg, var(--accent-2), var(--accent-strong));
-  border-color: transparent;
-  box-shadow: 0 4px 14px rgba(var(--accent-rgb), .38);
-}
+.sb-item:hover { background: var(--soft); color: var(--text); }
+.sb-item.active { background: var(--ink); color: var(--ink-t); }
 
-/* ══ Переключатель темы (низ sidebar) ══ */
-.sb-footer {
-  margin-top: auto;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
-}
+/* ── Переключатель темы (низ меню): капсула .btn макета ── */
+.sb-footer { margin-top: auto; padding-top: var(--space-3); }
 .theme-toggle {
-  display: flex; align-items: center; gap: var(--space-2);
+  display: flex; align-items: center; justify-content: center; gap: 8px;
   width: 100%;
   background: var(--panel);
-  border: 1px solid var(--border);
+  color: var(--text);
+  border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  padding: 4px;
-  cursor: pointer;
+  padding: 9px 16px;
   font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
-.theme-toggle:hover { border-color: var(--border-hover); }
-.theme-toggle-icon {
-  display: flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px;
-  border-radius: 50%;
-  font-size: 13px;
-  color: var(--muted);
-  flex: 0 0 auto;
-  transition: color var(--dur-fast) var(--ease);
+.theme-toggle:hover { border-color: var(--line-strong); background: var(--soft); }
+/* Кружок-индикатор: тёмная тема — заполненный, светлая — золотой. */
+.theme-toggle-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex: none;
+  background: var(--text);
 }
-.theme-toggle-track {
-  position: relative;
-  flex: 1 1 auto;
-  height: 26px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  overflow: hidden;
-}
-.theme-toggle-thumb {
-  position: absolute;
-  top: 2px; left: 2px;
-  width: calc(50% - 3px);
-  height: calc(100% - 4px);
-  border-radius: var(--radius-pill);
-  background: linear-gradient(135deg, var(--accent-2), var(--accent-strong));
-  box-shadow: 0 2px 8px rgba(var(--accent-rgb), .45);
-  transition: transform var(--dur) var(--ease);
-}
-:root[data-theme="light"] .theme-toggle-thumb { transform: translateX(calc(100% + 2px)); }
-.theme-toggle-icon.icon-moon { color: #fff; }
-:root[data-theme="light"] .theme-toggle-icon.icon-moon { color: var(--muted); }
-:root[data-theme="light"] .theme-toggle-icon.icon-sun { color: var(--accent-strong); }
-.theme-toggle-label {
-  font-size: var(--fs-2xs);
-  color: var(--muted);
-  text-align: center;
-  margin-top: var(--space-2);
-  letter-spacing: .3px;
-}
+:root[data-theme="light"] .theme-toggle-dot { background: var(--gold); }
+.theme-toggle-label { white-space: nowrap; }

@@ -120,7 +120,7 @@
   }
 
   function renderPortfolioCore(all, pf, stats, openData) {
-    ["pf-stats", "pf-cumulative", "pf-donut-trades", "pf-donut-assets",
+    ["pf-now", "pf-stats", "pf-cumulative", "pf-donut-trades", "pf-donut-assets",
      "pf-best", "pf-statsblock", "pf-recent", "pf-banner"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.innerHTML = "";
@@ -163,36 +163,60 @@
     var losses = closed.filter(function (t) { return t.result_kind === "loss"; }).length;
     var winRate = closed.length ? (wins / closed.length * 100) : (p.win_rate_pct || 0);
 
-    // ── Стат-карточки ──
-    var statsEl = document.getElementById("pf-stats");
-    if (statsEl) {
-      statsEl.appendChild(pfStatCard("Баланс", currentBalance !== null ? ("$" + money(currentBalance)) : "—", "", "c-purple", "💼",
-        "", ""));
-      statsEl.appendChild(pfStatCard("Текущий баланс", currentBalance !== null ? ("$" + money(currentBalance)) : "—", "", "c-purple", "📈",
-        (overallPct !== null ? (overallPct >= 0 ? "↑ " : "↓ ") + pct(overallPct) : "—"), cls(overallPct)));
-      statsEl.appendChild(pfStatCard("Всего сделок", String(all.length), "", "c-blue", "💼",
-        "Активных: " + (openData.count !== undefined ? openData.count : 0), ""));
-      statsEl.appendChild(pfStatCard("Win Rate", pct(winRate, 2).replace("+", ""), "", "c-green", "🎯",
-        wins + " из " + closed.length + " сделок", ""));
-      statsEl.appendChild(pfStatCard("Прибыль", (totalPnl >= 0 ? "+" : "") + "$" + money(Math.abs(totalPnl)), cls(totalPnl), "c-green", "$",
-        (overallPct !== null ? (overallPct >= 0 ? "↑ " : "↓ ") + pct(overallPct) : "—"), cls(overallPct)));
+    // ── 1 Сколько на счёте: баланс с сервера + фраза из результата/доходности ──
+    var nowEl = document.getElementById("pf-now");
+    if (nowEl) {
+      nowEl.innerHTML = "";
+      var price = mkEl("div", "price", currentBalance !== null ? ("$" + money(currentBalance)) : "—");
+      price.appendChild(mkEl("small", null, "текущий баланс · " + MENU_ASSET));
+      nowEl.appendChild(price);
+      var say = mkEl("p", "say");
+      if (closed.length) {
+        say.appendChild(document.createTextNode("Результат торговли "));
+        say.appendChild(mkEl("b", null, pfUsd(totalPnl)));
+        if (overallPct !== null) {
+          say.appendChild(document.createTextNode(", доходность счёта "));
+          say.appendChild(mkEl("b", null, pct(overallPct)));
+        }
+        say.appendChild(document.createTextNode(" — по " + closed.length + " " +
+          pfPlural(closed.length, "закрытой сделке", "закрытым сделкам", "закрытым сделкам") + "."));
+      } else {
+        say.appendChild(document.createTextNode("Закрытых сделок пока нет — результат появится после первой."));
+      }
+      nowEl.appendChild(say);
     }
 
-    // ── График капитала ──
+    // ── 2 Главные цифры: четыре плитки ──
+    var statsEl = document.getElementById("pf-stats");
+    if (statsEl) {
+      statsEl.appendChild(pfTile("Результат торговли", closed.length ? pfUsd(totalPnl) : "—", "сумма закрытых сделок",
+        totalPnl > 0 ? "up" : (totalPnl < 0 ? "dn" : null)));
+      statsEl.appendChild(pfTile("Доходность", overallPct !== null ? pct(overallPct) : "—", "к капиталу с учётом пополнений",
+        overallPct > 0 ? "up" : (overallPct < 0 ? "dn" : null)));
+      statsEl.appendChild(pfTile("Сделок", String(all.length),
+        "активных: " + (openData.count !== undefined ? openData.count : 0)));
+      statsEl.appendChild(pfTile("Win Rate", closed.length ? pct(winRate, 2).replace("+", "") : "—",
+        wins + " из " + closed.length + " сделок"));
+    }
+
+    // ── 3 Как менялся капитал ──
+    var curve = dd.equity_curve || [];
+    var cumAns = document.getElementById("pf-cum-ans");
+    if (cumAns) {
+      cumAns.textContent = curve.length >= 2
+        ? "От $" + money(Number(dd.start_balance || 0)) + " до $" + money(Number(curve[curve.length - 1].balance)) + "."
+        : "Для графика нужно минимум 2 закрытые сделки.";
+    }
     var cumEl = document.getElementById("pf-cumulative");
-    if (cumEl) pfRenderCumulative(cumEl, dd.equity_curve || [], dd.start_balance || 0);
+    if (cumEl) pfRenderCumulative(cumEl, curve, dd.start_balance || 0);
 
     // ── Донат «Распределение сделок» ──
     var d1 = document.getElementById("pf-donut-trades");
     if (d1) pfRenderTradesDonut(d1, wins, losses);
 
-    // ── Донат «Распределение по инструментам» ──
-    var d2 = document.getElementById("pf-donut-assets");
-    if (d2) pfRenderAssetsDonut(d2, closed);
-
-    // ── Лучшие инструменты ──
-    var bestEl = document.getElementById("pf-best");
-    if (bestEl) pfRenderBestInstruments(bestEl, closed);
+    // Донат «по инструментам», «Лучшие инструменты» и баннер в макете
+    // Портфеля отсутствуют (один инструмент — XAUUSD): контейнеры скрыты и не
+    // заполняются; функции рендера оставлены без изменений.
 
     // ── Статистика торговли ──
     var sbEl = document.getElementById("pf-statsblock");
@@ -202,24 +226,21 @@
     var recEl = document.getElementById("pf-recent");
     if (recEl) pfRenderRecentTrades(recEl, all);
 
-    // ── Баннер ──
-    var bannerEl = document.getElementById("pf-banner");
-    if (bannerEl) pfRenderBanner(bannerEl, winRate, closed.length);
   }
 
-  /* ===== Стат-карточка с цветной иконкой ===== */
-  function pfStatCard(label, value, valueCls, iconClass, icon, note, noteCls) {
-    var card = mkEl("div", "dash-stat");
-    var top = mkEl("div", "ds-top");
-    var body = mkEl("div", "ds-body");
-    body.appendChild(mkEl("div", "ds-label", label.toUpperCase()));
-    body.appendChild(mkEl("div", "ds-value " + valueCls, value));
-    top.appendChild(body);
-    var ibox = mkEl("div", "ds-icon-box " + iconClass, icon);
-    top.appendChild(ibox);
-    card.appendChild(top);
-    if (note) card.appendChild(mkEl("div", "ds-note " + noteCls, note));
-    return card;
+  /* ===== Плитка цифры макета (.stats > div) ===== */
+  function pfTile(label, value, small, valueCls) {
+    var t = mkEl("div");
+    t.appendChild(mkEl("span", null, label));
+    t.appendChild(mkEl("b", valueCls || null, value));
+    if (small) t.appendChild(mkEl("small", null, small));
+    return t;
+  }
+
+  // Сумма в долларах со знаком: +$1,234.50 / −$80.00.
+  function pfUsd(v) {
+    v = Number(v) || 0;
+    return (v > 0 ? "+" : v < 0 ? "−" : "") + "$" + money(Math.abs(v));
   }
 
   /* ===== SVG: линия капитала с осями ===== */
@@ -432,11 +453,8 @@
     var bestTrade = o.best_trade_pct == null ? null : Number(o.best_trade_pct);
     var worstTrade = o.worst_trade_pct == null ? null : Number(o.worst_trade_pct);
 
-    var grossProfit = closed.filter(function (t) { return Number(t.result_amount) > 0; })
-      .reduce(function (s, t) { return s + Number(t.result_amount); }, 0);
-    var grossLoss = Math.abs(closed.filter(function (t) { return Number(t.result_amount) < 0; })
-      .reduce(function (s, t) { return s + Number(t.result_amount); }, 0));
-    var profitFactor = grossLoss > 0 ? (grossProfit / grossLoss) : (grossProfit > 0 ? Infinity : 0);
+    // Profit Factor в долларах — общая функция, та же, что на Обзоре.
+    var profitFactor = J.profitFactorUsd(closed);
 
     var maxDdPct = dd.max_drawdown_pct !== undefined ? dd.max_drawdown_pct : p.max_drawdown_pct;
     var maxDdAmt = dd.max_drawdown_amount || 0;
@@ -456,7 +474,7 @@
     var colB = [
       ["Средняя прибыль", avgProfit !== null ? pct(avgProfit) : "—", "pos"],
       ["Средний убыток", avgLoss !== null ? pct(avgLoss) : "—", "neg"],
-      ["Profit Factor", isFinite(profitFactor) ? profitFactor.toFixed(2) : "∞", ""],
+      ["Profit Factor", J.fmtPf(profitFactor), ""],
       ["Recovery Factor", recoveryFactor !== null ? recoveryFactor.toFixed(2) : "—", ""],
       ["Best Hour (UTC)", bestHour, ""]
     ];
@@ -471,6 +489,8 @@
       wrap.appendChild(grid);
     });
     container.appendChild(wrap);
+    container.appendChild(mkEl("p", "foot",
+      "Проценты сделок — по движению цены. Profit Factor и Recovery Factor — в долларах, просадка — от баланса."));
   }
 
   /* ===== Таблица «Последние сделки» ===== */
@@ -484,9 +504,9 @@
       return;
     }
     var table = document.createElement("table");
-    table.className = "pf-trades-table";
+    table.className = "tbl pf-trades-table";
     table.innerHTML = "<thead><tr><th>Инструмент</th><th>Направление</th><th class='num'>Объем</th>" +
-      "<th class='num'>Вход</th><th class='num'>Выход</th><th class='num'>Результат</th>" +
+      "<th class='num'>Вход</th><th class='num'>Выход</th><th class='num'>% по движению цены</th>" +
       "<th class='num'>Прибыль</th><th>Дата</th></tr></thead><tbody></tbody>";
     var tbody = table.querySelector("tbody");
     recent.forEach(function (t) {

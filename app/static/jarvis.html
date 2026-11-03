@@ -23,10 +23,15 @@
 <script src="/static/marked.min.js?v=20260811d"></script>
   <!-- ── Стили: вынесены из inline <style> в отдельные файлы (Фаза 1). ──
        Порядок подключения = порядок правил в исходном inline-стиле. -->
-  <link rel="stylesheet" href="/static/css/tokens.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/base.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/layout.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/components/sidebar.css?v=20260811d">
+  <!-- Шрифт Outfit (макет). Без сети — системный запасной из --font. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/static/css/tokens.css?v=20261103d">
+  <link rel="stylesheet" href="/static/css/base.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/layout.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/components/clear.css?v=20261103e">
+  <link rel="stylesheet" href="/static/css/components/sidebar.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/components/ptt-button.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/answer.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/tool-cards.css?v=20260811d">
@@ -38,17 +43,23 @@
   <link rel="stylesheet" href="/static/css/components/cot.css?v=20260918c">
   <link rel="stylesheet" href="/static/css/components/calendar.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/result-cards.css?v=20261026a">
-  <link rel="stylesheet" href="/static/css/components/market-analysis.css?v=20261031b">
+  <link rel="stylesheet" href="/static/css/components/market-analysis.css?v=20261103f">
   <link rel="stylesheet" href="/static/css/components/news.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/forms.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/screenshots.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/modal.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/trade-analyze.css?v=20260811d">
   <!-- Медиа-правила собраны в конце — см. примечание в responsive.css -->
-  <link rel="stylesheet" href="/static/css/responsive.css?v=20260813a">
+  <link rel="stylesheet" href="/static/css/responsive.css?v=20261103a">
   <!-- Точечные доработки светлой темы — подключается последним -->
-  <link rel="stylesheet" href="/static/css/theme-light-fixes.css?v=20260829a">
+  <link rel="stylesheet" href="/static/css/theme-light-fixes.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/components/new-trade.css?v=20260906f">
+  <!-- Обзор / Портфель / Календарь P&L: вид по макету (этап 3) — после всех старых стилей -->
+  <link rel="stylesheet" href="/static/css/components/money-screens.css?v=20261103c">
+  <!-- Новости / Календарь событий / COT: вид по макету (этап 4) -->
+  <link rel="stylesheet" href="/static/css/components/info-screens.css?v=20261103d">
+  <!-- Сделки / Новая сделка / Скриншоты / Похожие / подэкраны: вид по макету (этап 5) -->
+  <link rel="stylesheet" href="/static/css/components/trade-screens.css?v=20261103c">
 
 </head>
 <body>
@@ -57,8 +68,8 @@
   <!-- ══ Sidebar: навигация по разделам (как трейдинг-дневник) ══ -->
   <aside id="sidebar">
     <div class="sb-brand">
-      <div class="sb-logo">JARVIS</div>
-      <div class="sb-sub">Trading AI Assistant</div>
+      <i class="sb-mark" aria-hidden="true">J</i>
+      <div><b class="sb-logo">JARVIS</b><small class="sb-sub">Trading AI Assistant</small></div>
     </div>
     <nav class="sb-nav">
       <button type="button" class="sb-item active" data-nav="main"><span class="sb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg></span><span class="sb-txt">Обзор</span></button>
@@ -76,11 +87,9 @@
     <!-- ══ Переключатель темы: тёмная / светлая ══ -->
     <div class="sb-footer">
       <button type="button" id="theme-toggle" class="theme-toggle" title="Сменить тему оформления" aria-label="Переключить тёмную/светлую тему">
-        <span class="theme-toggle-icon icon-moon">🌙</span>
-        <span class="theme-toggle-track"><span class="theme-toggle-thumb"></span></span>
-        <span class="theme-toggle-icon icon-sun">☀️</span>
+        <span class="theme-toggle-dot" aria-hidden="true"></span>
+        <span class="theme-toggle-label" id="theme-toggle-label">Тёмная тема</span>
       </button>
-      <div class="theme-toggle-label" id="theme-toggle-label">Тёмная тема</div>
     </div>
   </aside>
 
@@ -88,355 +97,225 @@
   <main id="content">
 
     <!-- ══ 📊 Обзор (дашборд) — открывается по умолчанию ══ -->
-    <div id="screen-dashboard" class="screen active">
-      <div class="dash-header">
-        <div class="dash-date"><span class="dash-date-ico">📅</span><span id="dash-date-text">—</span></div>
-        <div class="dash-header-right">
-          <button type="button" class="dash-period-btn" type="button">Этот месяц <span class="dash-caret">▾</span></button>
-          <button type="button" class="dash-icon-btn" title="Фильтр">🧰</button>
-          <button type="button" class="dash-icon-btn" title="Настройки">⚙️</button>
-          <button type="button" class="dash-icon-btn" title="Уведомления">🔔</button>
-          <button type="button" class="dash-btn" data-screen="trades-new" title="Записать сделку">➕ Записать сделку</button>
-        </div>
-      </div>
+    <div id="screen-dashboard" class="screen clear active">
+      <header class="top">
+        <div><h1>Обзор</h1><p><span id="dash-date-text">—</span> · сделки по XAUUSD</p></div>
+        <div class="tools"><button type="button" class="btn dark" data-screen="trades-new">+ Записать сделку</button></div>
+      </header>
       <div id="dash-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю дашборд…</div>
       <div id="dash-error" class="error" style="display:none"></div>
 
-      <!-- Верхний ряд: большие стат-карточки -->
-      <div id="dash-stats" class="dash-stats"></div>
-
-      <!-- Основная область дашборда: одна сетка на всю оставшуюся высоту.
-           Слева графики, по центру календарь, справа donut + время,
-           снизу «последние сделки» и «статистика» — без вертикального скролла. -->
-      <div class="dash-board">
-        <div class="dash-left-stack">
-          <div class="widget chart-line-wrap w-cum">
-            <div class="w-title">📈 Кумулятивная прибыль</div>
-            <div id="dash-cumulative"></div>
-          </div>
-          <div class="widget w-radar">
-            <div class="w-title">🕸 Оценка трейдера</div>
-            <div id="dash-radar"></div>
-          </div>
-          <div class="widget w-recent">
-            <div class="w-title">🕘 Последние сделки</div>
-            <div id="dash-recent"></div>
-          </div>
-        </div>
-        <div class="widget w-cal">
-          <div class="w-title">🗓 P&amp;L Календарь</div>
-          <div id="dash-calendar"></div>
-        </div>
-        <div class="dash-side-stack">
-          <div class="widget w-donut">
-            <div class="w-title">🍩 Распределение сделок</div>
-            <div id="dash-donut"></div>
-          </div>
-          <div class="widget w-bt">
-            <div class="w-title">⏰ Лучшее / худшее время</div>
-            <div id="dash-besttime"></div>
-          </div>
-          <div class="widget w-stats">
-            <div class="w-title">📊 Статистика</div>
-            <div id="dash-stats-block"></div>
-          </div>
-        </div>
+      <!-- Блоки макета 6/6. Тексты-ответы (.ans) собирает dashboard.js из данных. -->
+      <div class="grid">
+        <section class="q now s6"><h2><span class="n">1</span>Как идут дела</h2><div id="dash-now"></div></section>
+        <section class="q s6"><h2><span class="n">2</span>Главные цифры</h2><div id="dash-stats" class="stats"></div></section>
+        <section class="q s6"><h2><span class="n">3</span>Как росла прибыль</h2><p class="ans" id="dash-cum-ans"></p><div id="dash-cumulative" class="chart"></div></section>
+        <section class="q s6"><h2><span class="n">4</span>Какие дни были</h2><p class="ans" id="dash-cal-ans"></p><div id="dash-calendar" class="dash-cal"></div></section>
+        <section class="q s6"><h2><span class="n">5</span>Последние сделки</h2><p class="ans" id="dash-recent-ans"></p><div id="dash-recent"></div></section>
+        <section class="q s6"><h2><span class="n">6</span>Когда торговать лучше</h2><p class="ans" id="dash-time-ans"></p><div id="dash-besttime"></div><div id="dash-split" class="split"></div></section>
+        <section class="q s12 dash-counts-card"><h2><span class="n">7</span>Сколько сделок закрыто</h2><div id="dash-counts" class="split"></div></section>
       </div>
+      <!-- Виджеты, которых нет в макете: JS их по-прежнему рендерит, но они скрыты. -->
+      <div hidden><div id="dash-radar"></div><div id="dash-donut"></div><div id="dash-stats-block"></div></div>
     </div>
 
     <!-- ══ 📰 AI News Analysis ══ -->
-    <div id="screen-news" class="screen">
-      <div class="page-title">📰 AI News Analysis</div>
-      <div class="menu-grid menu-grid--compact">
-        <button type="button" class="menu-card" data-action="news" data-hours="24">
-          <span class="mc-icon blue">🕐</span>
-          <span class="mc-body"><span class="mc-title">Последние 24 часа</span></span>
-        </button>
-        <button type="button" class="menu-card" data-action="news" data-hours="120">
-          <span class="mc-icon green">📅</span>
-          <span class="mc-body"><span class="mc-title">Последние 5 дней</span></span>
-        </button>
-        <button type="button" class="menu-card" data-action="news" data-hours="360">
-          <span class="mc-icon red">📅</span>
-          <span class="mc-body"><span class="mc-title">Последние 15 дней</span></span>
-        </button>
-        <button type="button" class="menu-card" data-action="news" data-hours="720">
-          <span class="mc-icon gold">📅</span>
-          <span class="mc-body"><span class="mc-title">Последние 30 дней</span></span>
-        </button>
-      </div>
+    <div id="screen-news" class="screen clear">
+      <header class="top">
+        <div><h1>Новости · золото</h1><p>AI-разбор новостей за выбранный период</p></div>
+        <div class="tools">
+          <div class="seg" role="group" aria-label="Период новостей">
+            <button type="button" data-action="news" data-hours="24">24 часа</button>
+            <button type="button" data-action="news" data-hours="120">5 дней</button>
+            <button type="button" data-action="news" data-hours="360">15 дней</button>
+            <button type="button" data-action="news" data-hours="720">30 дней</button>
+          </div>
+        </div>
+      </header>
       <div id="news-cached-content"></div>
     </div>
 
     <!-- ══ 📰 News Result ══ -->
-    <div id="screen-news-result" class="screen">
-      <div class="back-row">
-        <button type="button" class="back-btn" data-back="news">⬅️ Back</button>
-      </div>
-      <div class="page-title">📰 AI News Analysis</div>
+    <div id="screen-news-result" class="screen clear">
+      <header class="top">
+        <div><h1>Новости · золото</h1><p>AI-разбор новостей за выбранный период</p></div>
+        <div class="tools"><button type="button" class="btn" data-back="news">← Назад</button></div>
+      </header>
       <div id="news-result-content"></div>
     </div>
 
     <!-- ══ 📈 Market Analysis ══ -->
-    <div id="screen-analysis" class="screen">
-      <div class="page-title">📈 Market Analysis</div>
-      <div class="back-row">
-        <button type="button" id="analysis-refresh" class="form-btn secondary">🔄 Обновить</button>
-      </div>
+    <div id="screen-analysis" class="screen clear">
+      <header class="top">
+        <div><h1>Аналитика рынка · золото</h1><p id="analysis-meta">Анализ ещё не загружен</p></div>
+        <div class="tools"><button type="button" id="analysis-refresh" class="btn">Обновить</button></div>
+      </header>
       <div id="analysis-content"></div>
     </div>
 
     <!-- ══ 📅 Economic Calendar ══ -->
-    <div id="screen-cot" class="screen">
-      <div class="pf-header">
-        <div>
-          <div class="pf-title-main">COT · Позиции по золоту</div>
-          <div class="pf-title-sub">COMEX Gold · 088691 · Legacy, только фьючерсы</div>
-          <div class="pf-title-sub">Публикация обычно по пятницам в 15:30 по Нью-Йорку. История — 52 отчёта.</div>
-        </div>
-        <button type="button" class="pf-action-btn" id="cot-refresh">Обновить</button>
+    <div id="screen-cot" class="screen clear">
+      <header class="top">
+        <div><h1>COT · позиции по золоту</h1><p>COMEX Gold · 088691 · Legacy, только фьючерсы · публикация обычно по пятницам в 15:30 по Нью-Йорку · история — 52 отчёта</p></div>
+        <div class="tools"><button type="button" class="btn" id="cot-refresh">Обновить</button></div>
+      </header>
+      <p id="cot-status" class="empty-note" role="status" aria-live="polite"></p>
+      <!-- Карточки 1, 3, 4 рисует cot.js внутри #cot-content (display: contents),
+           карточка 2 — здесь; порядок 1→2→3→4 задаёт CSS order. -->
+      <div class="grid cot-grid">
+        <section class="q s6 cot-index-card" aria-labelledby="cot-index-title">
+          <h2 id="cot-index-title"><span class="n">2</span>Где мы в диапазоне · COT Index</h2>
+          <div class="seg cot-index-controls" role="group" aria-label="Период расчёта COT Index">
+            <button type="button" class="primary" id="cot-index-26" aria-pressed="true">26 недель</button>
+            <button type="button" id="cot-index-156" aria-pressed="false">156 недель</button>
+          </div>
+          <div id="cot-index-content" aria-live="polite"></div>
+          <p class="sub">Ниже 20 — позиции около минимума, выше 80 — около максимума. От 20 до 80 — нейтральная зона.</p>
+        </section>
+        <div id="cot-content"></div>
       </div>
-      <div id="cot-status" role="status" aria-live="polite"></div>
-      <section class="widget cot-widget" aria-labelledby="cot-index-title">
-        <h2 class="w-title" id="cot-index-title">COT Index · положение в диапазоне</h2>
-        <div class="cot-index-controls" role="group" aria-label="Период расчёта COT Index">
-          <button type="button" class="pf-action-btn primary" id="cot-index-26" aria-pressed="true">26 недель</button>
-          <button type="button" class="pf-action-btn" id="cot-index-156" aria-pressed="false">156 недель</button>
-        </div>
-        <p class="pf-title-sub">Ниже 20 — около минимума, выше 80 — около максимума. От 20 до 80 — нейтральная зона.</p>
-        <div id="cot-index-content" aria-live="polite"></div>
-      </section>
-      <div id="cot-content"></div>
     </div>
-    <div id="screen-calendar" class="screen">
-      <div class="page-title">📅 Economic Calendar</div>
+    <div id="screen-calendar" class="screen clear">
+      <header class="top">
+        <div><h1>Календарь событий</h1><p id="calendar-meta">События на сегодня</p></div>
+      </header>
       <div id="calendar-content"></div>
     </div>
 
     <!-- ══ 🧠 Похожие ситуации ══ -->
-    <div id="screen-similar" class="screen">
-
-      <div class="trades-header">
-        <div class="trades-header-main">
-          <span class="trades-header-icon">🧠</span>
-          <div class="trades-header-text">
-            <div class="trades-header-title">Похожие ситуации</div>
-            <div class="trades-header-sub">Опишите текущую рыночную ситуацию или загрузите график — мы найдём похожие сделки из вашей базы</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="trade-analyze-grid">
-
-        <!-- Опишите ситуацию -->
-        <div class="trade-analyze-card">
-          <div class="tac-head">
-            <span class="tac-icon">✏️</span>
-            <div class="tac-head-text">
-              <div class="tac-title">Опишите ситуацию на рынке</div>
-              <div class="tac-sub">Чем подробнее — тем точнее результаты</div>
-            </div>
-          </div>
-          <textarea id="sim-desc" class="ta-textarea" maxlength="1000" placeholder="Например: золото пробило сопротивление 2450 и держится выше него, объёмы растут, тренд восходящий на H1…"></textarea>
+    <div id="screen-similar" class="screen clear">
+      <header class="top">
+        <div><h1>Похожие ситуации</h1><p>JARVIS ищет похожие сделки в вашей базе</p></div>
+      </header>
+      <div class="grid">
+        <section class="q s6"><h2><span class="n">1</span>Опишите рынок</h2>
+          <p class="ans">Чем подробнее, тем точнее.</p>
+          <textarea id="sim-desc" class="inp ta-textarea" maxlength="1000" aria-label="Описание ситуации на рынке" placeholder="Например: золото пробило сопротивление 2450 и держится выше него, объёмы растут, тренд восходящий на H1…"></textarea>
           <div class="ta-foot">
             <span id="sim-desc-count" class="ta-counter">0 / 1000</span>
-            <button type="button" class="form-btn ta-submit-btn" id="sim-submit">✨ Анализировать</button>
+            <button type="button" class="btn dark ta-submit-btn" id="sim-submit">Найти похожие</button>
           </div>
-        </div>
-
-        <div class="tac-divider"><span>или</span></div>
-
-        <!-- Загрузите скриншот -->
-        <div class="trade-analyze-card">
-          <div class="tac-head">
-            <span class="tac-icon">🖼</span>
-            <div class="tac-head-text">
-              <div class="tac-title">Загрузите скриншот графика</div>
-              <div class="tac-sub">Поддерживаются JPG, PNG, WebP</div>
-            </div>
-          </div>
-          <label id="sim-dropzone" class="ta-dropzone ta-dropzone--tall" for="sim-file">
-            <span class="ta-drop-ico">⬆️</span>
-            <span class="ta-drop-text">Перетащите файл сюда или <span class="ta-drop-link">нажмите для выбора</span></span>
-            <span class="ta-drop-hint">Макс. размер: 8MB</span>
+        </section>
+        <section class="q s6"><h2><span class="n">2</span>Или загрузите график</h2>
+          <p class="ans">Скриншот тоже подойдёт.</p>
+          <label id="sim-dropzone" class="drop ta-dropzone ta-dropzone--tall" for="sim-file">
+            <span class="ta-drop-text"><b>Перетащите файл сюда</b> или нажмите для выбора</span>
+            <span class="ta-drop-hint">JPG, PNG, WebP · до 8 MB</span>
           </label>
           <input type="file" id="sim-file" accept="image/*" class="ta-file-input">
           <div id="sim-file-preview" class="file-preview-box"></div>
-        </div>
-
-      </div>
-
-      <div class="trade-results-head">
-        <div class="tr-title-row">
-          <div class="tr-title">Найденные похожие сделки</div>
-          <span id="sim-count-badge" class="tr-count-badge" style="display:none">0</span>
-        </div>
-        <div class="tr-sub">На основе вашей базы данных</div>
-      </div>
-      <div id="similar-content"></div>
-
-      <div class="tip-banner">
-        <span class="tip-icon">💡</span>
-        <span>Совет: чем точнее вы опишете ситуацию или загрузите качественный скриншот, тем лучше будут результаты.</span>
+        </section>
+        <section class="q s12"><h2><span class="n">3</span>Что нашлось <span id="sim-count-badge" class="tag gold tr-count-badge" style="display:none">0</span></h2>
+          <p class="sub">На основе вашей базы сделок.</p>
+          <div id="similar-content"></div>
+          <p class="foot">Чем точнее описание или качественнее скриншот, тем лучше результаты.</p>
+        </section>
       </div>
     </div>
 
     <!-- ══ 💼 Portfolio ══ -->
-    <div id="screen-portfolio" class="screen">
-      <div class="pf-header">
-        <div class="pf-title-group">
-          <span class="pf-title-ico">💼</span>
-          <div>
-            <div class="pf-title-main">Портфель</div>
-            <div class="pf-title-sub">Управляйте своим капиталом и анализируйте результаты торговли</div>
-          </div>
+    <div id="screen-portfolio" class="screen clear">
+      <header class="top">
+        <div><h1>Портфель</h1><p>Капитал и результаты торговли</p></div>
+        <div class="tools">
+          <button type="button" class="btn gold" data-screen="portfolio-deposit">+ Пополнить</button>
+          <button type="button" class="btn" data-screen="portfolio-withdraw">Снять</button>
+          <button type="button" class="btn" id="pf-export-btn">Экспорт</button>
         </div>
-        <div class="pf-header-right">
-          <button type="button" class="dash-period-btn" id="pf-range-btn">
-            <span id="pf-range-text">Весь период</span> <span class="dash-caret">📅</span>
-          </button>
-          <button type="button" class="dash-icon-btn" title="Фильтр">🧰</button>
-          <button type="button" class="dash-btn pf-export-btn" id="pf-export-btn">⤓ Экспорт отчёта</button>
-        </div>
-      </div>
-
-      <div class="pf-actions">
-        <button type="button" class="pf-action-btn primary" data-screen="portfolio-deposit">➕ Пополнить</button>
-        <button type="button" class="pf-action-btn" data-screen="portfolio-withdraw">⇅ Снять</button>
-      </div>
+      </header>
 
       <div id="pf-loading" class="menu-loading" style="display:none"><span class="spin"></span>Загружаю портфель…</div>
       <div id="pf-error" class="error" style="display:none"></div>
 
-      <div id="pf-stats" class="dash-stats pf-stats"></div>
-
-      <div class="pf-board" id="pf-board">
-        <div class="widget pf-cum">
-          <div class="w-title-row">
-            <div class="w-title">📈 Динамика капитала <span class="pf-info" title="Кумулятивный результат закрытых сделок">ⓘ</span></div>
-            <button type="button" class="dash-period-btn pf-period-mini">Всё время <span class="dash-caret">▾</span></button>
-          </div>
-          <div id="pf-cumulative"></div>
-        </div>
-        <div class="widget pf-donut-trades">
-          <div class="w-title">Распределение сделок</div>
-          <div id="pf-donut-trades"></div>
-        </div>
-        <div class="widget pf-donut-assets">
-          <div class="w-title">Распределение по инструментам</div>
-          <div id="pf-donut-assets"></div>
-        </div>
-        <div class="widget pf-best">
-          <div class="w-title">Лучшие инструменты</div>
-          <div id="pf-best"></div>
-        </div>
-        <div class="widget pf-statsblock">
-          <div class="w-title">Статистика торговли</div>
-          <div id="pf-statsblock"></div>
-        </div>
-        <div class="widget pf-recent">
-          <div class="w-title-row">
-            <div class="w-title">Последние сделки</div>
-            <button type="button" class="dash-period-btn pf-period-mini" data-screen="trades-history">Все сделки ▾</button>
-          </div>
-          <div id="pf-recent"></div>
-        </div>
+      <!-- Блоки макета 6/6. «Движение средств» и «Пополнения/Снятия всего» скрыты:
+           в API нет полных данных (решение Этапа 0). -->
+      <div class="grid" id="pf-board">
+        <section class="q now s6"><h2><span class="n">1</span>Сколько на счёте</h2><div id="pf-now"></div></section>
+        <section class="q s6"><h2><span class="n">2</span>Главные цифры</h2><div id="pf-stats" class="stats"></div></section>
+        <section class="q s6"><h2><span class="n">3</span>Как менялся капитал</h2><p class="ans" id="pf-cum-ans"></p><div id="pf-cumulative" class="chart"></div></section>
+        <section class="q s6"><h2><span class="n">4</span>Статистика торговли</h2><div id="pf-statsblock"></div></section>
+        <section class="q s6"><h2><span class="n">5</span>Последние сделки</h2><div id="pf-recent"></div>
+          <button type="button" class="more-link" data-screen="trades-history">Все сделки →</button></section>
+        <section class="q s6"><h2><span class="n">6</span>Распределение сделок</h2><div id="pf-donut-trades"></div></section>
       </div>
-
-      <div id="pf-banner" class="pf-banner"></div>
+      <!-- Нет в макете / неактивно: id сохранены, JS их по-прежнему находит. -->
+      <div hidden>
+        <button type="button" id="pf-range-btn"><span id="pf-range-text">Весь период</span></button>
+        <div id="pf-donut-assets"></div><div id="pf-best"></div><div id="pf-banner"></div>
+      </div>
     </div>
 
     <!-- ══ 💰 Пополнить ══ -->
-    <div id="screen-portfolio-deposit" class="screen">
-      <div class="back-row">
-        <button type="button" class="back-btn" data-back="portfolio">⬅️ Back</button>
+    <div id="screen-portfolio-deposit" class="screen clear">
+      <header class="top">
+        <div><h1>Пополнить</h1><p>Пополнение счёта · учитывается в балансе и доходности</p></div>
+        <div class="tools"><button type="button" class="btn" data-back="portfolio">← Назад</button></div>
+      </header>
+      <div class="grid">
+        <section class="q s6"><h2><span class="n">1</span>Сколько пополнить</h2>
+          <label class="f" for="deposit-amount">Сумма, $</label>
+          <input id="deposit-amount" type="number" step="any" class="inp form-field" placeholder="Сумма в $">
+          <div class="form-actions">
+            <button type="button" class="btn gold" id="deposit-submit">Пополнить</button>
+            <button type="button" class="btn" data-back="portfolio">Отмена</button>
+          </div>
+          <div id="deposit-result" class="answer"></div>
+        </section>
       </div>
-      <div class="page-title">💰 Пополнить</div>
-      <p class="form-label">Введите сумму пополнения:</p>
-      <input id="deposit-amount" type="number" step="any" class="form-field" placeholder="Сумма в $">
-      <div class="form-actions">
-        <button type="button" class="form-btn" id="deposit-submit">Пополнить</button>
-        <button type="button" class="form-btn secondary" data-back="portfolio">❌ Cancel</button>
-      </div>
-      <div id="deposit-result" class="answer"></div>
     </div>
 
     <!-- ══ 💸 Снять ═─> -->
-    <div id="screen-portfolio-withdraw" class="screen">
-      <div class="back-row">
-        <button type="button" class="back-btn" data-back="portfolio">⬅️ Back</button>
+    <div id="screen-portfolio-withdraw" class="screen clear">
+      <header class="top">
+        <div><h1>Снять</h1><p>Вывод средств · учитывается в балансе и доходности</p></div>
+        <div class="tools"><button type="button" class="btn" data-back="portfolio">← Назад</button></div>
+      </header>
+      <div class="grid">
+        <section class="q s6"><h2><span class="n">1</span>Сколько снять</h2>
+          <label class="f" for="withdraw-amount">Сумма, $</label>
+          <input id="withdraw-amount" type="number" step="any" class="inp form-field" placeholder="Сумма в $">
+          <div class="form-actions">
+            <button type="button" class="btn dark" id="withdraw-submit">Снять</button>
+            <button type="button" class="btn" data-back="portfolio">Отмена</button>
+          </div>
+          <div id="withdraw-result" class="answer"></div>
+        </section>
       </div>
-      <div class="page-title">💸 Снять</div>
-      <p class="form-label">Введите сумму снятия:</p>
-      <input id="withdraw-amount" type="number" step="any" class="form-field" placeholder="Сумма в $">
-      <div class="form-actions">
-        <button type="button" class="form-btn" id="withdraw-submit">Снять</button>
-        <button type="button" class="form-btn secondary" data-back="portfolio">❌ Cancel</button>
-      </div>
-      <div id="withdraw-result" class="answer"></div>
     </div>
 
     <!-- ══ ⚡ Сделки ══ -->
-    <div id="screen-trades" class="screen">
-
-      <div class="trades-header">
-        <div class="trades-header-main">
-          <span class="trades-header-icon">⚡</span>
-          <div class="trades-header-text">
-            <div class="trades-header-title">Сделки</div>
-            <div class="trades-header-sub">Загружайте графики или описывайте рынок — получайте похожие сделки из вашей базы</div>
+    <div id="screen-trades" class="screen clear">
+      <header class="top">
+        <div><h1>Сделки</h1><p>Запись, история и разбор сделок</p></div>
+        <div class="tools"><button type="button" class="btn dark" data-screen="trades-new">+ Новая сделка</button></div>
+      </header>
+      <div class="grid">
+        <section class="q s6"><h2><span class="n">1</span>Итог сделок</h2>
+          <div id="trades-summary" class="trades-summary-strip"></div>
+        </section>
+        <section class="q s6"><h2><span class="n">2</span>Что сделать</h2>
+          <p class="ans">Выберите действие.</p>
+          <div class="acts4">
+            <button type="button" class="act dark trades-menu-card" data-screen="trades-new"><b>Новая сделка</b><small>записать вход и результат</small></button>
+            <button type="button" class="act trades-menu-card" data-screen="trades-stats"><b>Статистика</b><small>Win Rate, стратегии, серия</small></button>
+            <button type="button" class="act trades-menu-card" data-screen="trades-history"><b>История</b><small>все сделки по страницам</small></button>
+            <button type="button" class="act trades-menu-card" data-screen="trades-screenshot"><b>Анализ скриншота</b><small>разбор графика по фото</small></button>
           </div>
-        </div>
+        </section>
+        <section class="q s12"><h2><span class="n">3</span>Открытые сделки</h2>
+          <div id="trades-content"></div>
+        </section>
       </div>
-
-      <div class="trades-menu-grid">
-        <button type="button" class="trades-menu-card" data-screen="trades-new">
-          <span class="tmc-icon purple">➕</span>
-          <div class="tmc-body">
-            <div class="tmc-title">Новая сделка</div>
-            <div class="tmc-sub">Загрузите график или опишите рынок для поиска похожих сделок</div>
-          </div>
-          <span class="tmc-arrow purple">→</span>
-        </button>
-        <button type="button" class="trades-menu-card" data-screen="trades-stats">
-          <span class="tmc-icon green">📊</span>
-          <div class="tmc-body">
-            <div class="tmc-title">Статистика</div>
-            <div class="tmc-sub">Анализ вашей торговли и эффективности стратегий</div>
-          </div>
-          <span class="tmc-arrow green">→</span>
-        </button>
-        <button type="button" class="trades-menu-card" data-screen="trades-history">
-          <span class="tmc-icon amber">🕒</span>
-          <div class="tmc-body">
-            <div class="tmc-title">История сделок</div>
-            <div class="tmc-sub">Просмотр и фильтрация всех ваших сделок</div>
-          </div>
-          <span class="tmc-arrow amber">→</span>
-        </button>
-        <button type="button" class="trades-menu-card" data-screen="trades-screenshot">
-          <span class="tmc-icon blue">📷</span>
-          <div class="tmc-body">
-            <div class="tmc-title">Анализ скриншота</div>
-            <div class="tmc-sub">Загрузите скриншот и получите детальный разбор</div>
-          </div>
-          <span class="tmc-arrow blue">→</span>
-        </button>
-      </div>
-
-      <div id="trades-content"></div>
-
-      <div id="trades-summary" class="trades-summary-strip"></div>
     </div>
 
     <!-- ══ ➕ New Trade ══ -->
-    <div id="screen-trades-new" class="screen">
-      <header class="nt-heading">
-        <button type="button" class="back-btn" data-back="trades">← Назад</button>
-        <div class="nt-heading-title"><span class="nt-icon" data-nt-icon="trend"></span><div><h1 class="page-title">Новая сделка</h1><p>Добавьте детали вашей сделки</p></div></div>
-        <div class="nt-note"><span class="nt-icon" data-nt-icon="trend"></span><span>Дисциплина сегодня<br>= результат завтра</span></div>
+    <div id="screen-trades-new" class="screen clear">
+      <header class="top">
+        <div><h1>Новая сделка</h1><p>Дисциплина сегодня — результат завтра</p></div>
+        <div class="tools"><button type="button" class="btn" data-back="trades">← Назад</button></div>
       </header>
-      <div class="nt-layout">
+      <div class="grid">
+        <section class="q s6"><h2><span class="n">1</span>Что за сделка</h2>
         <div id="new-trade-form" class="nt-form-card">
           <div class="nt-asset nt-asset-main"><span class="nt-gold" data-nt-icon="gold"></span><div><strong>XAUUSD</strong><small>Gold</small></div><span class="nt-badge">Всегда</span><div class="nt-session"><span class="nt-icon" data-nt-icon="trend"></span><div><small>Текущая сессия</small><span>Торговля золотом</span></div></div></div>
           <div class="nt-fields">
@@ -453,72 +332,81 @@
           </div>
           <div id="new-trade-preview" class="nt-preview" style="display:none"></div>
           <div class="nt-upload" id="new-trade-drop"><span class="nt-upload-icon" data-nt-icon="image"></span><div class="nt-upload-copy"><label for="new-trade-shot">Скриншот (необязательно)</label><p>Перетащите файл сюда или выберите</p></div><div class="nt-upload-action"><button type="button" id="new-trade-pick" class="form-btn secondary"><span data-nt-icon="upload"></span>Выбрать файл</button><small>PNG, JPG • До 8 МБ</small></div><input id="new-trade-shot" type="file" accept="image/png,image/jpeg" hidden><div id="new-trade-shot-preview" class="file-preview-box"></div></div>
-          <div class="form-actions"><button type="button" class="form-btn" id="new-trade-submit"><span data-nt-icon="save"></span>Записать сделку</button></div>
+          <div class="form-actions"><button type="button" class="btn dark" id="new-trade-submit"><span data-nt-icon="save"></span>Записать сделку</button><button type="button" class="btn" data-back="trades">Отмена</button></div>
         </div>
+        </section>
+        <section class="q s6"><h2><span class="n">2</span>Перед входом проверь</h2>
         <aside class="nt-aside" aria-label="Информация об инструменте">
           <section class="nt-side-card nt-quote-card"><div class="nt-asset"><span class="nt-gold" data-nt-icon="gold"></span><div><strong>XAUUSD</strong><small>Gold</small></div><span class="nt-badge">Всегда</span></div><div class="nt-quote-values"><div><span>Текущая цена</span><div class="nt-price"><strong id="new-trade-price">—</strong> <small>USD</small></div></div><div id="new-trade-change" class="nt-change">—</div></div><small id="new-trade-price-status" aria-live="polite">Загрузка котировки…</small></section>
           <details class="nt-side-card nt-tips" open><summary><span data-nt-icon="bulb"></span>Быстрые подсказки<span class="nt-chevron">⌄</span></summary><ul><li>Указывайте точные цены входа и выхода</li><li>Лот влияет на итоговый результат</li><li>Выбирайте стратегию для лучшего анализа</li><li>Загружайте скриншоты для подтверждения</li></ul></details>
           <section class="nt-side-card nt-quote"><span class="nt-quote-icon" data-nt-icon="target"></span><div><p>Лучшие трейдеры не угадывают,<br>они следуют своей стратегии.</p><small>— JARVIS</small></div></section>
         </aside>
+        </section>
       </div>
       <div id="new-trade-result" class="answer"></div>
     </div>
 
     <!-- ══ 📜 Trade History ══ -->
-    <div id="screen-trades-history" class="screen">
-      <div class="back-row">
-        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
-      </div>
-      <div class="page-title">📜 Trade History</div>
-      <div id="trade-history-content" class="answer">Загрузка…</div>
+    <div id="screen-trades-history" class="screen clear">
+      <header class="top">
+        <div><h1>История сделок</h1><p>Все сделки по XAUUSD, по страницам</p></div>
+        <div class="tools"><button type="button" class="btn" data-back="trades">← Назад</button></div>
+      </header>
+      <section class="q s12"><h2><span class="n">1</span>Все сделки</h2>
+        <div id="trade-history-content" class="answer">Загрузка…</div>
+      </section>
     </div>
 
     <!-- ══ 📊 Statistics ══ -->
-    <div id="screen-trades-stats" class="screen">
-      <div class="back-row">
-        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
-      </div>
-      <div class="page-title">📊 Statistics</div>
-      <div id="trade-stats-content" class="answer">Загрузка…</div>
+    <div id="screen-trades-stats" class="screen clear">
+      <header class="top">
+        <div><h1>Статистика</h1><p>Итоги журнала сделок · проценты — по движению цены</p></div>
+        <div class="tools"><button type="button" class="btn" data-back="trades">← Назад</button></div>
+      </header>
+      <section class="q s12"><h2><span class="n">1</span>Как идёт торговля</h2>
+        <div id="trade-stats-content" class="answer">Загрузка…</div>
+      </section>
     </div>
 
     <!-- ══ 📷 Analyze Screenshot ══ -->
-    <div id="screen-trades-screenshot" class="screen">
-      <div class="back-row">
-        <button type="button" class="back-btn" data-back="trades">⬅️ Back</button>
+    <div id="screen-trades-screenshot" class="screen clear">
+      <header class="top">
+        <div><h1>Анализ скриншота</h1><p>Разбор графика по фото или поиск похожих по описанию</p></div>
+        <div class="tools"><button type="button" class="btn" data-back="trades">← Назад</button></div>
+      </header>
+      <div class="grid">
+        <section class="q s6"><h2><span class="n">1</span>Скриншот или описание</h2>
+          <label class="f" for="screenshot-file">Скриншот графика (анализ AI) — необязательно</label>
+          <input id="screenshot-file" type="file" accept="image/*" class="inp form-field">
+          <div id="screenshot-file-preview" class="file-preview-box"></div>
+          <label class="f" for="screenshot-desc">Или опишите ситуацию текстом (поиск похожих)</label>
+          <input id="screenshot-desc" type="text" class="inp form-field" placeholder="Например: пробой сопротивления 2450 с ретестом">
+          <div class="form-actions">
+            <button type="button" class="btn dark" id="screenshot-submit">Анализировать</button>
+            <button type="button" class="btn" data-back="trades">Отмена</button>
+          </div>
+        </section>
+        <section class="q s6"><h2><span class="n">2</span>Результат</h2>
+          <div id="screenshot-result" class="answer"></div>
+        </section>
       </div>
-      <div class="page-title">📷 Analyze Screenshot</div>
-      <label class="file-label">Скриншот графика (анализ AI) — необязательно</label>
-      <input id="screenshot-file" type="file" accept="image/*" class="form-field">
-      <div id="screenshot-file-preview" class="file-preview-box"></div>
-      <p class="form-label form-label--lead">Или опишите ситуацию текстом (поиск похожих):</p>
-      <input id="screenshot-desc" type="text" class="form-field" placeholder="Например: пробой сопротивления 2450 с ретестом">
-      <div class="form-actions">
-        <button type="button" class="form-btn" id="screenshot-submit">Анализировать</button>
-        <button type="button" class="form-btn secondary" data-back="trades">❌ Cancel</button>
-      </div>
-      <div id="screenshot-result" class="answer"></div>
     </div>
 
     <!-- ══ 🖼 Скриншоты (галерея) ══ -->
-    <div id="screen-screenshots" class="screen">
-      <div class="shots-header">
-        <div class="pf-title-group">
-          <span class="pf-title-ico">🖼</span>
-          <div>
-            <div class="pf-title-main">Скриншоты</div>
-            <div class="pf-title-sub">Все сохранённые скриншоты ваших графиков и торговых ситуаций</div>
-          </div>
-        </div>
-        <button type="button" class="dash-btn" data-screen="screenshot">➕ Добавить скриншот</button>
-      </div>
+    <div id="screen-screenshots" class="screen clear">
+      <header class="top">
+        <div><h1>Скриншоты</h1><p>Графики, сохранённые к сделкам и разборам</p></div>
+        <div class="tools"><button type="button" class="btn dark" data-screen="screenshot">+ Добавить скриншот</button></div>
+      </header>
 
-      <div id="shots-stats" class="dash-stats shots-stats"></div>
+      <section class="q s12 shots-stats-card"><h2><span class="n">1</span>Сколько сохранено</h2>
+        <div id="shots-stats" class="stats shots-stats"></div>
+      </section>
 
+      <section class="q s12 shots-all-card"><h2><span class="n">2</span>Все скриншоты</h2>
       <div class="shots-toolbar">
         <div class="shots-search">
-          <span class="shots-search-ico">🔍</span>
-          <input type="text" id="shots-search-input" placeholder="Поиск по заметкам…">
+          <input type="text" id="shots-search-input" class="inp" aria-label="Поиск по заметкам" placeholder="Поиск по заметкам…">
         </div>
         <select id="shots-filter-asset" class="shots-select"></select>
         <select id="shots-filter-tag" class="shots-select">
@@ -531,34 +419,35 @@
           <option value="new">Сначала новые</option>
           <option value="old">Сначала старые</option>
         </select>
-        <div class="shots-view-toggle" id="shots-view-toggle">
-          <button type="button" class="svt-btn active" data-view="grid-lg" title="Крупная сетка">▦</button>
-          <button type="button" class="svt-btn" data-view="grid-sm" title="Мелкая сетка">▩</button>
-          <button type="button" class="svt-btn" data-view="list" title="Список">☰</button>
+        <div class="seg shots-view-toggle" id="shots-view-toggle" role="group" aria-label="Вид галереи">
+          <button type="button" class="svt-btn active" data-view="grid-lg" title="Крупная сетка" aria-label="Крупная сетка">▦</button>
+          <button type="button" class="svt-btn" data-view="grid-sm" title="Мелкая сетка" aria-label="Мелкая сетка">▩</button>
+          <button type="button" class="svt-btn" data-view="list" title="Список" aria-label="Список">☰</button>
         </div>
       </div>
 
       <div id="screenshots-content" class="answer">Загрузка…</div>
+      </section>
     </div>
 
     <!-- ══ 🗓 P&L Календарь (полноразмерный, листается по месяцам) ══ -->
-    <div id="screen-calendar-pnl" class="screen">
-      <div class="cal-page-head">
-        <div class="page-title">🗓 Календарь прибыли</div>
-        <div class="cal-toolbar">
-          <label class="cal-month-pill" for="cal-month-input" title="Выбрать месяц">
-            <span class="cal-pill-ico">📅</span>
+    <div id="screen-calendar-pnl" class="screen clear">
+      <header class="top">
+        <div><h1>Календарь</h1><p>Результат по дням · XAUUSD</p></div>
+        <div class="tools cal-toolbar">
+          <button type="button" id="cal-prev-btn" class="btn" title="Предыдущий месяц" aria-label="Предыдущий месяц">‹</button>
+          <label class="btn cal-month-pill" for="cal-month-input" title="Выбрать месяц">
             <span id="cal-pill-label">—</span>
-            <input type="month" id="cal-month-input" class="cal-month-input">
-            <span class="cal-pill-chevron">⌄</span>
+            <input type="month" id="cal-month-input" class="cal-month-input" aria-label="Выбрать месяц">
           </label>
-          <div class="cal-nav-pair">
-            <button type="button" id="cal-prev-btn" class="cal-nav-btn" title="Предыдущий месяц">‹</button>
-            <button type="button" id="cal-next-btn" class="cal-nav-btn" title="Следующий месяц">›</button>
-          </div>
+          <button type="button" id="cal-next-btn" class="btn" title="Следующий месяц" aria-label="Следующий месяц">›</button>
         </div>
+      </header>
+      <div class="grid">
+        <section class="q now s6"><h2><span class="n">1</span>Итог месяца</h2><div id="calpnl-now"></div></section>
+        <section class="q s6"><h2><span class="n">2</span>Лучший и худший день</h2><div id="calpnl-best"></div></section>
+        <section class="q s12"><h2><span class="n">3</span>Каждый день месяца</h2><div id="calendar-pnl-content" class="cal-full"></div></section>
       </div>
-      <div id="calendar-pnl-content" class="cal-full"></div>
     </div>
 
     <!-- ══ Общие элементы загрузки и ошибки ══ -->
@@ -628,19 +517,19 @@
 
 
 <script src="/static/js/core/theme.js?v=20260829a"></script>
-<script src="/static/js/core/dom-helpers.js?v=20260811d"></script>
+<script src="/static/js/core/dom-helpers.js?v=20261103a"></script>
 <script src="/static/js/core/sanitize.js"></script>
 <script src="/static/js/core/api.js?v=20260811d"></script>
-<script src="/static/js/screens/trades.js?v=20260906e"></script>
-<script src="/static/js/screens/dashboard.js?v=20260813e"></script>
+<script src="/static/js/screens/trades.js?v=20261103a"></script>
+<script src="/static/js/screens/dashboard.js?v=20261103d"></script>
 <script src="/static/js/voice.js?v=20260821c"></script>
-<script src="/static/js/screens/analysis.js?v=20261031b"></script>
-<script src="/static/js/screens/news.js?v=20260811d"></script>
-<script src="/static/js/screens/calendar.js?v=20260811d"></script>
-<script src="/static/js/screens/portfolio.js?v=20260811e"></script>
+<script src="/static/js/screens/analysis.js?v=20261103e"></script>
+<script src="/static/js/screens/news.js?v=20261103a"></script>
+<script src="/static/js/screens/calendar.js?v=20261103a"></script>
+<script src="/static/js/screens/portfolio.js?v=20261103c"></script>
 <script src="/static/js/screens/similar.js?v=20260811d"></script>
 <script src="/static/js/screens/screenshots.js?v=20260811d"></script>
-<script src="/static/js/screens/cot.js?v=20260918c"></script>
+<script src="/static/js/screens/cot.js?v=20261103c"></script>
 <script src="/static/js/core/navigation.js?v=20260918a"></script>
 <script src="/static/js/main.js?v=20260811d"></script>
 <script>

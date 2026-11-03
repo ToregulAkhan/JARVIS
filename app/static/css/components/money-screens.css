@@ -1,0 +1,140 @@
+/* Обзор, Портфель, Календарь P&L — дополнения к clear.css для существующих
+   рендеров (кумулятивный график, P&L-календарь, таблицы, статистика, донат).
+   Только токены из tokens.css; работает только внутри .clear. */
+
+/* ── Тёмная карточка: число сверху, фраза снизу ── */
+.clear #dash-now, .clear #pf-now, .clear #calpnl-now {
+  display: grid; gap: 14px; align-content: space-between; height: 100%;
+}
+.clear .now { grid-template-rows: auto 1fr; }
+
+/* ── Карточки — колонкой: график тянется на высоту пары, итоги внизу ── */
+#screen-dashboard .q, #screen-portfolio .q, #screen-calendar-pnl .q { display: flex; flex-direction: column; }
+#dash-now, #pf-now, #calpnl-now { flex: 1 1 auto; }
+#dash-cumulative, #pf-cumulative { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 180px; }
+.clear #dash-cumulative > .chart-svg { flex: 1 1 auto; height: auto; min-height: 180px; }
+.clear #pf-cumulative .pf-chart-wrap { flex: 1 1 auto; }
+.clear #pf-cumulative .pf-chart-main { display: flex; flex-direction: column; }
+.clear #pf-cumulative .chart-svg { flex: 1 1 auto; height: auto; min-height: 180px; }
+#dash-split { margin-top: auto; padding-top: 12px; }
+/* В мини-календаре Обзора недельных сумм нет (как в макете); в полном — есть. */
+.clear .dash-cal .cal-week, .clear .dash-cal .cc-count { display: none; }
+
+/* ── Плитки: цвет значения ── */
+.clear .stats b.up { color: var(--green); }
+.clear .stats b.dn { color: var(--red); }
+
+/* ── Кумулятивный график (SVG из dashboard.js / portfolio.js) ── */
+.clear .chart-svg { display: block; width: 100%; height: 180px; }
+.clear .chart-area { fill: var(--gold-soft); }
+.clear .chart-line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.clear .chart-line-sum { font-size: 14px; font-weight: 600; margin-bottom: 6px; letter-spacing: 0; }
+.clear .chart-line-sum.pos { color: var(--green); }
+.clear .chart-line-sum.neg { color: var(--red); }
+.clear .pf-chart-yaxis, .clear .pf-chart-xaxis { font-size: 11px; color: var(--muted); }
+
+/* ── P&L-календарь (мини на Обзоре и полный на «Календаре») ── */
+.clear .cal-month { display: flex; justify-content: space-between; align-items: center; margin: 12px 0 6px; }
+.clear .cal-month .cal-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.clear .cal-nav { display: flex; gap: 6px; }
+.clear .cal-nav button {
+  width: 34px; height: 34px; border: 1px solid var(--line); background: var(--panel);
+  border-radius: var(--radius-pill); color: var(--text);
+}
+.clear .cal-nav button:hover { background: var(--soft); }
+.clear .cal-weekdays, .clear .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.clear .cal-weekdays span {
+  font-size: 12px; color: var(--muted); text-align: center;
+  text-transform: none; letter-spacing: 0; font-weight: 400; padding: 2px 0;
+}
+.clear .cal-cell {
+  background: var(--soft); border: 0; border-radius: 10px; min-height: 44px;
+  padding: 4px 6px; display: flex; flex-direction: column; justify-content: space-between;
+  overflow: hidden; transform: none;
+}
+.clear .cal-cell:hover { transform: none; background: var(--soft); }
+.clear .cal-cell:empty { background: none; }
+.clear .cal-cell .cc-day { font-size: 11px; color: var(--muted); font-weight: 500; }
+.clear .cal-cell .cc-pnl { font-size: 11.5px; font-weight: 600; color: var(--text); }
+.clear .cal-cell .cc-count { font-size: 11px; color: var(--text-2); }
+.clear .cal-cell.win, .clear .cal-cell.win:hover { background: var(--green-soft); }
+.clear .cal-cell.win .cc-pnl { color: var(--green); }
+.clear .cal-cell.loss, .clear .cal-cell.loss:hover { background: var(--red-soft); }
+.clear .cal-cell.loss .cc-pnl { color: var(--red-deep, var(--red)); }
+.clear .cal-cell.win .cc-day, .clear .cal-cell.loss .cc-day { color: var(--muted); }
+.clear .cal-week {
+  display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-2);
+  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); line-height: 1.6;
+}
+.clear .cal-week b.pos { color: var(--green); }
+.clear .cal-week b.neg { color: var(--red); }
+
+/* полный календарь */
+.clear .cal-full { margin-top: 12px; }
+.clear .cal-full .cal-grid { gap: 6px; }
+.clear .cal-full .cal-cell { min-height: 64px; padding: 7px 8px; gap: 2px; justify-content: space-between; }
+.clear .cal-full .cc-day { font-size: 12px; }
+.clear .cal-full .cc-pnl { font-size: 13px; margin-top: 0; }
+.clear .cal-wd-weekend { color: var(--muted) !important; }
+.clear .cal-week-list { display: grid; gap: 6px; margin-top: 14px; }
+.clear .cal-week-row {
+  display: grid; grid-template-columns: 28px 1fr auto auto 14px; gap: 12px; align-items: center;
+  background: var(--soft); border: 0; border-radius: var(--radius-md); padding: 9px 12px;
+}
+.clear .cal-week-row:hover { background: var(--soft); }
+.clear .cal-week-ico {
+  width: 28px; height: 28px; border-radius: 50%; background: var(--panel);
+  display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--text);
+}
+.clear .cal-week-title { font-size: 13.5px; font-weight: 600; }
+.clear .cal-week-sub { font-size: 12px; color: var(--muted); }
+.clear .cal-week-amount { font-size: 14px; font-weight: 600; }
+.clear .cal-week-amount.neg { color: var(--red-deep, var(--red)); }
+.clear .cal-week-chevron { color: var(--muted); }
+
+/* Шапка «Календаря»: ‹ месяц › капсулами */
+#screen-calendar-pnl .cal-toolbar { gap: 6px; }
+#screen-calendar-pnl .cal-toolbar .btn { min-height: 40px; }
+#screen-calendar-pnl .cal-month-pill { cursor: pointer; font-weight: 600; }
+
+/* ── Таблицы старых рендеров внутри карточек ── */
+.clear .tbl th, .clear .tbl td { font-size: 13.5px; }
+.clear .tbl .num { text-align: right; }
+.clear .tbl td.pos, .clear .tbl .pos { color: var(--green); }
+.clear .tbl td.neg, .clear .tbl .neg { color: var(--red-deep, var(--red)); }
+.clear .tbl td:first-child { font-weight: 400; }
+.clear .pf-dir { display: inline-block; border-radius: var(--radius-pill); padding: 3px 9px; font-size: 12px; font-weight: 500; }
+.clear .pf-dir.buy { background: var(--green-soft); color: var(--green); }
+.clear .pf-dir.sell { background: var(--red-soft); color: var(--red-deep, var(--red)); }
+.clear .recent-more { margin: 0; }
+
+/* ── Статистика торговли (две колонки ключ — значение) ── */
+.clear .pf-dualstats { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; margin-top: 12px; }
+.clear .stats-block { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; font-size: 13.5px; line-height: 1.5; }
+.clear .stats-block .sb-k, .clear .stats-block .sb-v { padding: 8px 0; border-top: 1px solid var(--line); }
+.clear .stats-block .sb-k { color: var(--text-2); }
+.clear .stats-block .sb-v { font-weight: 600; text-align: right; }
+.clear .stats-block .sb-v.pos { color: var(--green); }
+.clear .stats-block .sb-v.neg { color: var(--red-deep, var(--red)); }
+
+/* ── Донат «Распределение сделок» ── */
+.clear .donut-wrap { display: flex; align-items: center; gap: 20px; margin-top: 12px; flex-wrap: wrap; }
+.clear .donut-wrap svg { width: 140px; height: 140px; flex: none; }
+.clear .legend { display: grid; gap: 8px; font-size: 13.5px; }
+.clear .pf-legend-row { display: flex; align-items: center; gap: 8px; }
+.clear .pf-legend-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.clear .pf-legend-pct { font-weight: 600; }
+.clear .pf-legend-count { color: var(--muted); }
+
+/* ── Пустые состояния старых рендеров ── */
+.clear .w-empty, .clear .empty-card { color: var(--muted); font-size: 13.5px; margin-top: 10px; background: none; border: 0; padding: 0; }
+.clear .empty-card .ec-icon { display: none; }
+
+@media (max-width: 720px) {
+  .clear .pf-dualstats { grid-template-columns: 1fr; }
+  .clear .cal-full .cal-cell { min-height: 48px; padding: 4px; }
+  .clear .cal-full .cc-pnl { font-size: 11px; }
+  .clear .cal-full .cc-count, .clear .cal-full .cc-arrow { display: none; }
+  .clear .cal-week-row { grid-template-columns: 28px 1fr auto; }
+  .clear .cal-week-spark, .clear .cal-week-chevron { display: none; }
+}

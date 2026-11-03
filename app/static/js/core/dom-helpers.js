@@ -385,6 +385,22 @@ window.JARVIS = window.JARVIS || {};
 
   function cls(v) { return v > 0 ? "pos" : (v < 0 ? "neg" : ""); }
 
+  // Profit Factor в долларах: сумма прибыльных result_amount / |сумма убыточных|.
+  // Общая для Обзора и Портфеля, чтобы цифры совпадали. Сделки — закрытые
+  // (их отбирает вызывающий экран). Нет убытков и есть прибыль → Infinity.
+  function profitFactorUsd(closed) {
+    var gross = 0, loss = 0;
+    (closed || []).forEach(function (t) {
+      var a = Number(t.result_amount);
+      if (t.result_amount === null || t.result_amount === undefined || !isFinite(a)) return;
+      if (a > 0) gross += a; else if (a < 0) loss += a;
+    });
+    loss = Math.abs(loss);
+    return loss > 0 ? gross / loss : (gross > 0 ? Infinity : 0);
+  }
+
+  function fmtPf(pf) { return isFinite(pf) ? Number(pf).toFixed(2) : "∞"; }
+
   /* --- экспорты для других модулей --- */
   Object.assign(J, {
     MENU_ASSET: MENU_ASSET,
@@ -408,5 +424,7 @@ window.JARVIS = window.JARVIS || {};
     pct: pct,
     money: money,
     cls: cls,
+    profitFactorUsd: profitFactorUsd,
+    fmtPf: fmtPf,
   });
 })(window.JARVIS);

@@ -9,7 +9,7 @@
 
 /* JARVIS-панель на мобильном: bottom sheet поверх экрана (jarvis.html 386–401) */
 @media (max-width: 480px) {
-  #jarvis-widget { right: 12px; bottom: 66px; }
+  #jarvis-widget { right: 12px; bottom: 16px; }
   #jarvis-panel {
     /* Bottom sheet: занимает низ экрана поверх текущего раздела */
     position: fixed; left: 8px; right: 8px; bottom: 8px;
@@ -26,7 +26,7 @@
   }
 }
 
-/* Мобильные сетки и sidebar → нижняя навигация (jarvis.html 482–524) */
+/* Мобильные сетки (jarvis.html 482–524) */
 @media (max-width: 480px) {
   .menu-grid { grid-template-columns: 1fr; }
   .stat-grid { grid-template-columns: 1fr 1fr; }
@@ -34,48 +34,29 @@
   #tools, .answer { padding-bottom: 120px; }
   /* Модалка подтверждения: кнопки друг под другом, карточка с отступами по бокам */
   .confirm-actions { flex-direction: column; }
+}
 
-  /* ── Мобильный: sidebar превращается в нижнюю навигацию-иконки ── */
+/* ── Меню на узком экране (макет, ≤820px): строка сверху с прокруткой.
+   Бренд и иконки скрыты; переключатель темы остаётся в конце строки,
+   чтобы тему можно было сменить и с телефона. ── */
+@media (max-width: 820px) {
   .app { flex-direction: column; }
   #sidebar {
-    position: fixed; top: auto; right: 0; bottom: 0; left: 0;
-    width: 100%; height: 60px;
-    flex-direction: row;
-    align-items: center;
-    border-right: none;
-    border-top: 1px solid var(--border);
-    padding: 0 4px;
+    position: sticky; top: 0; right: auto; bottom: auto; left: auto;
+    width: auto; height: auto;
+    flex-direction: row; align-items: center; gap: 6px;
+    padding: 8px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
     overflow-x: auto; overflow-y: hidden;
-    z-index: 100;
-    background: var(--bg-elevated);
-    backdrop-filter: blur(10px);
-    box-shadow: var(--shadow-lg);
   }
   .sb-brand { display: none; }
-  .sb-nav { flex-direction: row; gap: var(--space-1); justify-content: space-around; flex: 1; }
-  .sb-item {
-    flex: 1 0 auto;
-    /* Перекрываем базовое width:100% — иначе flex-basis:auto берёт его и
-       каждый пункт раздувается на всю ширину, а flex-shrink:0 не даёт сжаться */
-    width: auto;
-    flex-direction: column; gap: 2px;
-    padding: var(--space-2) 4px;
-    font-size: 10px;
-    border-radius: var(--radius-md);
-    min-width: 52px;
-    justify-content: center;
-    padding-left: 4px !important;
-  }
-  .sb-item.active::before { display: none; }
-  .sb-item .sb-ico { font-size: 17px; width: auto; }
-  #content { margin-left: 0; padding: var(--space-4) var(--space-3) 88px; }
-
-  /* Переключатель темы: компактно, справа от иконок навигации */
-  .sb-footer { margin-top: 0; padding-top: 0; border-top: none; flex: 0 0 auto; width: auto; }
-  .theme-toggle { width: 52px; padding: 3px; }
-  .theme-toggle-icon { width: 20px; height: 20px; font-size: 11px; }
-  .theme-toggle-track { height: 20px; }
-  .theme-toggle-label { display: none; }
+  .sb-nav { flex-direction: row; gap: 4px; flex: 0 0 auto; }
+  .sb-item { width: auto; white-space: nowrap; padding: 10px 12px; min-height: 40px; }
+  .sb-item .sb-ico { display: none; }
+  .sb-footer { margin-top: 0; padding-top: 0; flex: 0 0 auto; }
+  .theme-toggle { width: auto; white-space: nowrap; padding: 8px 12px; min-height: 40px; }
+  #content { margin-left: 0; padding: 16px 16px 40px; }
 }
 
 /* Стат-карточки дашборда (jarvis.html 549–550) */

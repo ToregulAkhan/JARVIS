@@ -4,8 +4,9 @@
 
 #content {
   flex: 1;
-  margin-left: 208px;
-  padding: 24px 24px 40px;
+  min-width: 0;
+  margin-left: 196px;
+  padding: 18px 20px 32px;
   /* Ширина под 3 колонки виджетов. Остаток на широких мониторах
      уходит вправо — контент держится рядом с sidebar, без разрыва. */
   max-width: 1440px;
@@ -13,13 +14,10 @@
 
 header { text-align: center; margin-bottom: 20px; }
 header h1 {
-  font-size: 22px;
-  letter-spacing: .3px;
-  background: linear-gradient(135deg, var(--text) 0%, var(--accent-2) 120%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  font-weight: 700;
+  font-size: var(--fs-2xl);
+  letter-spacing: -.02em;
+  color: var(--text);
+  font-weight: 600;
 }
 header p { color: var(--muted); font-size: var(--fs-xs); margin-top: var(--space-1); }
 
@@ -41,16 +39,15 @@ header p { color: var(--muted); font-size: var(--fs-xs); margin-top: var(--space
 /* Дашборд — исключение: он ровно во вьюпорт, нижний воздух съел бы ряд. */
 #content #screen-dashboard.screen { padding-bottom: 0; }
 
+/* Заголовок экрана — как .top h1 макета: слева, 23px, без линии. */
 .page-title {
-  display: flex; align-items: center; justify-content: center; gap: var(--space-2);
-  text-align: center;
-  font-size: var(--fs-md);
+  display: flex; align-items: center; gap: var(--space-2);
+  font-size: var(--fs-2xl);
   color: var(--text);
-  font-weight: 700;
-  letter-spacing: .2px;
-  margin-bottom: var(--space-4);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  letter-spacing: -.02em;
+  line-height: 1.2;
+  margin-bottom: 14px;
 }
 
 .back-row {
@@ -58,18 +55,18 @@ header p { color: var(--muted); font-size: var(--fs-xs); margin-top: var(--space
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
+/* Кнопка «Назад» — капсула .btn макета. */
 .back-btn {
   background: var(--panel);
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 9px 16px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
   cursor: pointer;
   font-family: inherit;
-  box-shadow: var(--shadow-sm);
-  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
-.back-btn:hover { border-color: var(--accent); color: var(--text); background: var(--panel-hover); }
+.back-btn:hover { border-color: var(--line-strong); background: var(--soft); }
 .back-btn:active { transform: scale(.97); }

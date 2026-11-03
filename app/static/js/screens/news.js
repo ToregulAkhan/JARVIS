@@ -14,7 +14,6 @@
   var resultContainers = J.resultContainers;
   var mkEl = J.mkEl;
   var chip = J.chip;
-  var panelCard = J.panelCard;
   var emptyCard = J.emptyCard;
   var renderInto = J.renderInto;
   var menuRequest = J.menuRequest;
@@ -57,15 +56,26 @@
 
   // Блок факторов: заголовок + маркированный список. tone — цвет полосы.
 
-  function factorBlock(tone, title, items) {
-    var blk = mkEl("div", "factor-block" + (tone ? " " + tone : ""));
-    blk.appendChild(mkEl("h4", null, title));
-    var ul = mkEl("ul", "dots");
+  function factorBlock(tone, title, items, cardCls, num) {
+    var blk = newsCard(num, title, "factor-block" + (tone ? " " + tone : "") + " " + (cardCls || "s12"));
+    var ul = mkEl("ul", "why");
     (items || []).forEach(function (s) { ul.appendChild(mkEl("li", null, s)); });
     if (!items || !items.length) ul.appendChild(mkEl("li", "muted", "—"));
     blk.appendChild(ul);
     return blk;
   }
+
+  // Карточка-вопрос макета: «N  Заголовок» (только вид).
+  function newsCard(num, title, cls) {
+    var sec = mkEl("section", "q " + (cls || "s12"));
+    var h = mkEl("h2");
+    h.appendChild(mkEl("span", "n", String(num)));
+    h.appendChild(document.createTextNode(title));
+    sec.appendChild(h);
+    return sec;
+  }
+
+  var SEVERITY_TAG = { CRITICAL: "red", HIGH: "red", MEDIUM: "gold", LOW: "mute" };
 
 
 
@@ -187,33 +197,32 @@
     var sentimentIcon = { BULLISH: "🟢", NEUTRAL: "🟡", BEARISH: "🔴" }[sentiment] || "🟡";
     var sentimentLabel = { BULLISH: "Бычье", NEUTRAL: "Нейтральное", BEARISH: "Медвежье" }[sentiment] || "Нейтральное";
 
-    var wrap = mkEl("div", "result-wrap");
+    // Сетка макета: те же блоки в том же порядке, только в карточках.
+    var wrap = mkEl("div", "grid news-grid");
+    var num = 0;
 
-    // 1. Meta-чипы: период / новостей / время анализа
+    // 1. Meta-чипы + настроение рынка — тёмная карточка
+    var nowCard = newsCard(++num, "Настроение рынка", "s6 now sentiment-card " + sentiment.toLowerCase());
     var chipsRow = mkEl("div", "meta-chips");
     chipsRow.appendChild(chip("📅 Период", periodLabel));
     chipsRow.appendChild(chip("📊 Проанализировано", pluralNews(d.selected_count || 0)));
     chipsRow.appendChild(chip("🕒 Анализ", timeStr + " GMT+5"));
-    wrap.appendChild(chipsRow);
+    nowCard.appendChild(chipsRow);
 
-    // 2. Sentiment banner — крупный блок настроения рынка
-    var banner = mkEl("div", "sentiment-banner " + sentiment.toLowerCase());
+    // 2. Sentiment — крупно
+    var banner = mkEl("div", "price md sentiment-banner " + sentiment.toLowerCase());
     banner.appendChild(mkEl("span", "s-icon", sentimentIcon));
-    var btext = mkEl("div");
-    btext.appendChild(mkEl("div", "s-title", "Настроение рынка"));
-    btext.appendChild(mkEl("div", "s-text", sentimentLabel));
-    banner.appendChild(btext);
-    wrap.appendChild(banner);
+    banner.appendChild(mkEl("span", "s-text", " " + sentimentLabel));
+    nowCard.appendChild(banner);
+    wrap.appendChild(nowCard);
 
     // 3. Источники — карточка с чипами
-    var srcCard = panelCard();
-    srcCard.appendChild(mkEl("div", "sb-title", "🔗 Источники"));
+    var srcCard = newsCard(++num, "Источники", "s6");
     srcCard.appendChild(buildSourceChips(d.selected_news, hours));
     wrap.appendChild(srcCard);
 
     if (rep.cross_asset || rep.technical_period) {
-      var markets = panelCard();
-      markets.appendChild(mkEl("div", "sb-title", "🌍 Другие рынки"));
+      var markets = newsCard(++num, "Другие рынки", "s12");
       var marketNames = { DXY: "DXY", US10Y: "US10Y", VIX: "VIX", oil: "нефть", silver: "серебро", SP500: "S&P 500" };
       markets.appendChild(mkEl("p", null, Object.keys(marketNames).map(function (key) {
         var q = (rep.cross_asset || {})[key] || {};
@@ -221,7 +230,7 @@
           ? " " + (q.change >= 0 ? "+" : "") + q.change.toFixed(2) + (key === "US10Y" ? " б.п." : "%") : ": нет данных");
       }).join(" · ")));
       var tech = rep.technical_period || {};
-      markets.appendChild(mkEl("div", "sb-title", "📐 Золото за выбранный период (GC=F)"));
+      markets.appendChild(mkEl("h3", "sb-title", "Золото за выбранный период (GC=F)"));
       markets.appendChild(mkEl("p", null, tech.status === "ok"
         ? "Изменение: " + tech.change_pct.toFixed(2) + "% · диапазон $" + tech.low.toFixed(2) + "–$" + tech.high.toFixed(2) +
           " · положение: " + tech.range_position_pct.toFixed(1) + "%"
@@ -235,8 +244,7 @@
     }
 
     if (rep.factors && rep.factors.length) {
-      var ranked = panelCard();
-      ranked.appendChild(mkEl("div", "sb-title", "⚡ Факторы по влиянию"));
+      var ranked = newsCard(++num, "Факторы по влиянию", "s12");
       var breadthLine = "Широта относится ко всему периоду.";
       if (rep.factors.some(function (f) { return !f.horizon_from_ai; })) {
         breadthLine += " Без AI горизонт принят как разовый.";
@@ -249,27 +257,24 @@
       wrap.appendChild(ranked);
     }
 
-    // 4. Факторы — два цветных блока рядом + причины на всю ширину
-    var grid = mkEl("div", "factors-grid");
-    grid.appendChild(factorBlock("green", "🟢 Позитивные факторы", rep.positive_factors));
-    grid.appendChild(factorBlock("red", "🔴 Негативные факторы", rep.negative_factors));
-    wrap.appendChild(grid);
-    wrap.appendChild(factorBlock("", "📌 Основные причины", rep.main_reasons));
+    // 4. Факторы — два блока рядом (пара 6/6) + причины на всю ширину
+    wrap.appendChild(factorBlock("green", "Позитивные факторы", rep.positive_factors, "s6", ++num));
+    wrap.appendChild(factorBlock("red", "Негативные факторы", rep.negative_factors, "s6", ++num));
+    wrap.appendChild(factorBlock("", "Основные причины", rep.main_reasons, "s12", ++num));
 
-    // 5. Общий анализ — выделенная цитата
-    var quote = mkEl("div", "analysis-quote");
-    quote.appendChild(mkEl("div", "sb-title", "🧠 Общий анализ новостей"));
-    quote.appendChild(mkEl("p", null, rep.general_analysis || "Недостаточно данных для развёрнутого анализа."));
+    // 5. Общий анализ
+    var quote = newsCard(++num, "Общий анализ новостей", "s12 analysis-quote");
+    quote.appendChild(mkEl("p", "sub", rep.general_analysis || "Недостаточно данных для развёрнутого анализа."));
     wrap.appendChild(quote);
 
-    // 6. Отобранные новости — карточки с severity-пиллом
+    // 6. Отобранные новости — строки с тегом важности
     if (d.selected_news && d.selected_news.length) {
-      var newsCard = panelCard();
-      newsCard.appendChild(mkEl("div", "sb-title", "📌 Отобранные новости"));
+      var listCard = newsCard(++num, "Отобранные новости", "s12");
       var list = mkEl("div", "news-list");
       d.selected_news.forEach(function (n) {
         var item = mkEl("div", "news-item");
-        item.appendChild(mkEl("span", "pill n-sev " + String(n.severity || "MEDIUM").toLowerCase(), n.severity || "—"));
+        var sev = String(n.severity || "MEDIUM").toUpperCase();
+        item.appendChild(mkEl("span", "tag " + (SEVERITY_TAG[sev] || "mute") + " n-sev", n.severity || "—"));
         var body = mkEl("div");
         body.appendChild(mkEl("div", "n-title", n.translated_title || n.title || ""));
         if (n.severity === "CRITICAL" || n.severity === "HIGH") {
@@ -302,8 +307,8 @@
         item.appendChild(body);
         list.appendChild(item);
       });
-      newsCard.appendChild(list);
-      wrap.appendChild(newsCard);
+      listCard.appendChild(list);
+      wrap.appendChild(listCard);
     }
 
     renderInto(el0, wrap);
