@@ -562,7 +562,9 @@ def test_core_report_renders_new_calendar_block_when_present():
     assert "📅 <b>События недели</b>" in core
     assert "Core PCE Price Index m/m" in core
     assert "плохо для золота" in core
-    assert "сократили лонги" in core
+    # Без раздельных лонгов/шортов — только факт по нетто, без «сократили лонги».
+    assert "чистая позиция крупных спекулянтов снизилась на 12 000" in core
+    assert "сократили лонги" not in core
     assert "⚠ <b>Новостной риск</b>" not in core
     assert "Настроение новостей" not in core
 

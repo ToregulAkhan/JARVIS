@@ -137,9 +137,24 @@ test('renders the new calendar/COT block instead of the old news-risk line, with
   assert.ok(text.includes('Реакция золота'));
   assert.ok(text.includes('через'));
   assert.ok(text.includes('COT'));
-  assert.ok(text.includes('сократили лонги'));
+  // cot_summary без change_long/short — только факт по нетто (зеркало format_cot_line_ru).
+  assert.ok(text.includes('чистая позиция крупных спекулянтов снизилась на 12 000'), text);
+  assert.ok(!text.includes('сократили лонги'), text);
   assert.ok(!text.includes('Новостной риск'));
   assert.ok(!text.includes('Настроение новостей'));
+});
+
+test('COT line names what moved when long/short deltas are known (mirrors format_cot_line_ru)', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    calendar_impact: { events: [] },
+    cot_summary: { report_date: '2026-10-27', net_position: 150000, change_net_position: -5000,
+      change_long: 0, change_short: 5000, direction: 'reducing_longs' },
+  }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(text.includes('крупные спекулянты нарастили шорты: лонги 0, шорты +5 000, нетто -5 000 (отчёт 27.10) → осторожность'), text);
+  assert.ok(!text.includes('сократили лонги'), text);
 });
 
 test('falls back to the old "Новостной риск" line when calendar/sentiment keys are absent', () => {

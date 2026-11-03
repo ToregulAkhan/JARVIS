@@ -188,10 +188,19 @@ def latest_cot_summary(db, now=None) -> dict | None:
         direction = "reducing_longs"
     else:
         direction = "flat"
+    # Separate long/short deltas vs the report one week earlier, when stored:
+    # the net position also falls when shorts grow, so the text must say which.
+    previous = db.query(COTReport).filter_by(report_date=report.report_date - timedelta(days=7)).first()
+    change_long = change_short = None
+    if previous is not None:
+        change_long = report.non_commercial_long - previous.non_commercial_long
+        change_short = report.non_commercial_short - previous.non_commercial_short
     return {
         "report_date": report.report_date.isoformat(),
         "net_position": report.net_position_non_commercial,
         "change_net_position": change,
+        "change_long": change_long,
+        "change_short": change_short,
         "direction": direction,
     }
 
@@ -204,21 +213,51 @@ _COT_DIRECTION_RU = {
 }
 
 
+def _group_ru(value: int) -> str:
+    return f"{abs(value):,}".replace(",", " ")
+
+
+def _signed_ru(value: int) -> str:
+    return ("+" if value > 0 else "-" if value < 0 else "") + _group_ru(value)
+
+
+def _long_short_what_ru(change: int, change_long: int, change_short: int) -> str:
+    """What moved the net position: longs, shorts or both (facts, not the net sign)."""
+    if change < 0:
+        parts = (["сократили лонги"] if change_long < 0 else []) + (["нарастили шорты"] if change_short > 0 else [])
+    else:
+        parts = (["нарастили лонги"] if change_long > 0 else []) + (["сократили шорты"] if change_short < 0 else [])
+    return " и ".join(parts) if parts else "изменили позиции"
+
+
 def format_cot_line_ru(summary: dict | None) -> str | None:
-    """Russian one-liner for Telegram/web, or None if there's nothing to show."""
+    """Russian one-liner for Telegram/web, or None if there's nothing to show.
+
+    The verb never claims "longs were cut/added" from the net sign alone: with
+    separate long/short deltas it names what moved; without them it only says
+    the net position fell/rose. The conclusion still follows the net direction.
+    Mirrored by cotLineJs in app/static/js/screens/analysis.js.
+    """
     if summary is None:
         return None
     report_date = datetime.fromisoformat(summary["report_date"]).strftime("%d.%m")
-    direction_text = _COT_DIRECTION_RU.get(summary["direction"], _COT_DIRECTION_RU["unknown"])
+    direction = summary["direction"]
+    direction_text = _COT_DIRECTION_RU.get(direction, _COT_DIRECTION_RU["unknown"])
+    conclusion = direction_text.split("→")[-1].strip()
     change = summary.get("change_net_position")
-    change_text = f"на {abs(change):,}".replace(",", " ") if change else ""
-    verb = "крупные спекулянты " + (
-        f"нарастили лонги {change_text}" if summary["direction"] == "accumulating_longs" else
-        f"сократили лонги {change_text}" if summary["direction"] == "reducing_longs" else
-        "сохраняют позицию без изменений" if summary["direction"] == "flat" else
-        "— изменение позиции неизвестно"
-    )
-    return f"🏦 COT: {verb} (отчёт {report_date}) → {direction_text.split('→')[-1].strip()}"
+    change_long, change_short = summary.get("change_long"), summary.get("change_short")
+    if direction == "flat":
+        return f"🏦 COT: чистая позиция крупных спекулянтов не изменилась (отчёт {report_date})"
+    if direction == "unknown" or not change:
+        return f"🏦 COT: изменение позиции крупных спекулянтов неизвестно (отчёт {report_date}) → {conclusion}"
+    if change_long is not None and change_short is not None:
+        what = _long_short_what_ru(change, change_long, change_short)
+        body = (f"крупные спекулянты {what}: лонги {_signed_ru(change_long)}, шорты {_signed_ru(change_short)}, "
+                f"нетто {_signed_ru(change)}")
+    else:
+        body = (f"чистая позиция крупных спекулянтов {'снизилась' if change < 0 else 'выросла'} "
+                f"на {_group_ru(change)}")
+    return f"🏦 COT: {body} (отчёт {report_date}) → {conclusion}"
 
 
 def sync_cot_job():
