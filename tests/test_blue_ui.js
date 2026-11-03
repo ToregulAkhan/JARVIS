@@ -248,6 +248,37 @@ test('новые цвета только в tokens.css: в стилях сине
   }
 });
 
+test('пара «5 | Подробности»: details в сетке — колонка с бледным логотипом, как у карточек', () => {
+  const clear = read('css/components/clear.css');
+  assert.match(clear, /\.clear \.grid > details\.more\[open\]:not\(\.s12\),[\s\S]*?\{ display: flex; flex-direction: column; \}/);
+  assert.match(clear, /\.clear \.grid > details\.more\[open\]:not\(\.s12\)::after,[\s\S]*?mask:/);
+  assert.match(clear, /@media \(max-width: 1100px\)[^}]*\}[^}]*details\.more::after[^}]*display: none/);
+});
+
+test('текст на всю ширину карточки: у текстовых блоков нет max-width', () => {
+  const clear = read('css/components/clear.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  // В правилах .ans/.sub/.say/.why/p нет ограничения ширины…
+  for (const m of clear.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const sel = m[1], body = m[2];
+    if (/\.(ans|sub|say|why)\b|\bp\b/.test(sel) && /max-width\s*:/.test(body)) {
+      assert.match(body, /max-width:\s*none/, `max-width у ${sel.trim()}`);
+    }
+  }
+  // …и есть явный сброс, перебивающий старые стили (в т.ч. .ec-text 32ch).
+  assert.match(clear, /\.clear \.q \.ans, \.clear \.q \.sub, \.clear \.q \.say, \.clear \.q p, \.clear \.q \.why,\s*\.clear \.mgrid p, \.clear \.empty-card \.ec-text \{ max-width: none; \}/);
+  // Во всех стилях экранов редизайна нет ограничений в ch.
+  for (const f of ['css/components/clear.css', 'css/components/market-analysis.css', 'css/components/money-screens.css',
+    'css/components/info-screens.css', 'css/components/trade-screens.css']) {
+    assert.doesNotMatch(read(f), /max-width:\s*\d+(\.\d+)?ch/, f);
+  }
+});
+
+test('длинный текст и списки — одной колонкой: column-count/columns нигде не используются', () => {
+  const files = walk(STATIC).filter(f => /\.(css|html|js)$/.test(f) && !/(purify|marked)\.min\.js$/.test(f));
+  const hits = files.filter(f => /column-count|(?<![-\w])columns\s*:|columnCount/.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(hits, []);
+});
+
 test('главная карточка: линии и свечение из токенов, акцент --now-accent', () => {
   const clear = read('css/components/clear.css');
   assert.match(clear, /\.clear \.now \{[^}]*background-image: var\(--ink-lines\), var\(--ink-glow\)/);
