@@ -37,12 +37,14 @@
 .clear .now .price.md { font-size: 40px; }
 .clear .now .price small { display: block; font-size: 12.5px; font-weight: 400; letter-spacing: 0; opacity: .6; margin-top: 6px; }
 .clear .now .say { font-size: var(--fs-lg); line-height: 1.4; }
-.clear .now .say b { color: var(--gold); font-weight: 600; }
+.clear .now .say b { color: var(--now-accent); font-weight: 600; }
 .clear .now .say.dim { opacity: .6; font-size: 14px; }
 
 /* ── «Что делать»: золотой бейдж + причины ── */
 .clear .todo { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
 .clear .badge { background: var(--gold); color: var(--gold-t); border-radius: 14px; padding: 10px 14px; font-size: 16px; font-weight: 700; line-height: 1.15; }
+/* Старые правила .badge/.tag (капс, разрядка) сюда не протекают. */
+.clear .badge, .clear .tag { text-transform: none; letter-spacing: 0; }
 .clear .why { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .clear .why li { display: flex; gap: 10px; align-items: baseline; color: var(--text-2); font-size: 14px; }
 .clear .why li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); flex: none; transform: translateY(-1px); }
@@ -95,7 +97,7 @@
 
 /* ── Теги-капсулы ── */
 .clear .tag { display: inline-block; white-space: nowrap; border-radius: var(--radius-pill); padding: 4px 10px; font-size: 12px; font-weight: 500; }
-.clear .tag.red { background: var(--red-soft); color: var(--red); }
+.clear .tag.red { background: var(--red-soft); color: var(--red-deep, var(--red)); }
 .clear .tag.green { background: var(--green-soft); color: var(--green); }
 .clear .tag.gold { background: var(--gold-soft); color: var(--gold-deep); }
 .clear .tag.mute { background: var(--soft); color: var(--text-2); }

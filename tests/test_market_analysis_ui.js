@@ -42,9 +42,10 @@ function makeSandbox() {
   };
   const root = element('div');
   const refreshBtn = element('button');
+  const meta = element('p');
   const calls = { menuRequest: 0, menuRun: 0 };
   const buttonStates = [];
-  const elementsById = { 'analysis-refresh': refreshBtn };
+  const elementsById = { 'analysis-refresh': refreshBtn, 'analysis-meta': meta };
 
   // `data` is swapped per-test via J.__setNextResponse before calling menuAnalysis(true/false-with-stale-cache).
   let nextResponse = null;
@@ -93,7 +94,7 @@ function makeSandbox() {
     },
   );
 
-  return { J, root, refreshBtn, store, calls, buttonStates, setNextResponse: (d) => { nextResponse = d; } };
+  return { J, root, meta, refreshBtn, store, calls, buttonStates, setNextResponse: (d) => { nextResponse = d; } };
 }
 
 function baseAnalysisPayload(extra) {
@@ -128,7 +129,7 @@ test('renders the new calendar/COT block instead of the old news-risk line, with
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('События недели'));
+  assert.ok(text.includes('Какие новости впереди'));
   assert.ok(text.includes('Core PCE Price Index m/m'));
   assert.ok(text.includes('Факт 0.4%'));
   assert.ok(text.includes('плохо для золота'));
@@ -161,8 +162,8 @@ test('shows an age label and reuses a fresh (<15 min) cache without a new reques
 
   assert.equal(sb.calls.menuRequest, 0);
   assert.equal(sb.calls.menuRun, 0);
-  const text = flatten(sb.root);
-  assert.ok(text.includes('5 мин назад'), text);
+  // Время анализа теперь в подписи под заголовком экрана (#analysis-meta).
+  assert.ok(sb.meta.textContent.includes('5 мин назад'), sb.meta.textContent);
 });
 
 test('auto-refreshes instead of showing a cache older than 15 minutes', () => {
@@ -186,8 +187,8 @@ test('the refresh button is disabled with a loading label while the request is i
 
   sb.J.menuAnalysis(true);
 
-  assert.equal(sb.buttonStates[0], '⏳ Собираю анализ…|true');
-  assert.equal(sb.buttonStates[1], '🔄 Обновить|false');
+  assert.equal(sb.buttonStates[0], 'Собираю анализ…|true');
+  assert.equal(sb.buttonStates[1], 'Обновить|false');
 });
 
 test('renders "Толпа ждёт" for an upcoming event and the web-only hint', () => {
@@ -344,15 +345,16 @@ test('market-closed banner REPLACES the price line entirely with one pill, price
   assert.ok(text.includes('Рынок закрыт (выходные)'), text);
   assert.ok(!text.includes('💲 Цена:'), text);
 
-  const priceCards = findAll(sb.root, (n) => hasClass(n, 'ma-price-card'));
-  assert.equal(priceCards.length, 1, text);
-  const pills = findAll(priceCards[0], (n) => hasClass(n, 'ma-pill'));
-  assert.equal(pills.length, 1, 'closed market must show exactly one pill in the price card');
-  const priceNumbers = findAll(priceCards[0], (n) => hasClass(n, 'ma-price'));
+  // Тёмная карточка «1 Что сейчас»: ровно одна плашка .closed, без .price.
+  const nowCards = findAll(sb.root, (n) => hasClass(n, 'now'));
+  assert.equal(nowCards.length, 1, text);
+  const banners = findAll(nowCards[0], (n) => hasClass(n, 'closed'));
+  assert.equal(banners.length, 1, 'closed market must show exactly one banner in the "now" card');
+  const priceNumbers = findAll(nowCards[0], (n) => hasClass(n, 'price'));
   assert.equal(priceNumbers.length, 0, 'closed market must not duplicate a separate price number');
 
   const idxPriceCard = text.indexOf('Рынок закрыт');
-  const idxVerdict = text.indexOf('Вердикт');
+  const idxVerdict = text.indexOf('Что делать');
   assert.ok(idxPriceCard !== -1 && idxVerdict !== -1 && idxPriceCard < idxVerdict, text);
 });
 
@@ -368,7 +370,7 @@ test('shows the price and its time in the price card when the market is open, pr
   assert.ok(!text.includes('Рынок закрыт'), text);
 
   const idxPrice = text.indexOf('3875.35');
-  const idxVerdict = text.indexOf('Вердикт');
+  const idxVerdict = text.indexOf('Что делать');
   assert.ok(idxPrice !== -1 && idxVerdict !== -1 && idxPrice < idxVerdict, text);
 });
 
@@ -437,7 +439,8 @@ test('scenarios header carries the probability-is-a-weight disclaimer', () => {
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('🎭 Сценарии (оценка веса сценария, не статистическая вероятность)'), text);
+  assert.ok(text.includes('Что может произойти'), text);
+  assert.ok(text.includes('Проценты — оценка веса сценария, не статистическая вероятность.'), text);
 });
 
 // ---------------------------------------------------------------------------
@@ -466,7 +469,7 @@ test('zones window carries every inline tag: flip, OB, FVG, liquidity, vulnerabl
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('Зоны интереса'), text);
+  assert.ok(text.includes('Где важные уровни'), text);
   assert.ok(text.includes('4021.03–4035.41'), text);
   assert.ok(text.includes('День'), text);
   assert.ok(text.includes('3 касания'), text);
@@ -478,7 +481,7 @@ test('zones window carries every inline tag: flip, OB, FVG, liquidity, vulnerabl
   assert.ok(text.includes('⚠️уязвимая'), text);
   assert.ok(text.includes('🔄'), text);
   assert.ok(text.includes('Сильная'), text);
-  assert.ok(text.includes('Текущая цена'), text);
+  assert.ok(text.includes('цена здесь'), text);
 });
 
 test('an upcoming event shows "Толпа ждёт" and a countdown, but no verdict pill', () => {
@@ -675,7 +678,7 @@ function feedEvent(title, dateKey, dateLocal, released, extra) {
 function findManualRow(root) {
   const rows = [];
   (function walk(el) {
-    if (el.className === 'ma-row' && flatten(el).includes('midterms')) rows.push(el);
+    if (el.className === 'ev' && flatten(el).includes('midterms')) rows.push(el);
     (el.children || []).forEach(walk);
   })(root);
   return rows[0];
@@ -698,16 +701,19 @@ test('a manual event renders in "Ожидаются" with stars, note and a grey
 
   assert.ok(text.includes('⭐⭐⭐ Выборы в Конгресс США (midterms)'), text);
   assert.ok(text.includes('Итоги придут ночью и утром 04.11 по Казахстану'), text);
-  const iLabel = text.indexOf('Ожидаются');
-  const iReleased = text.indexOf('ISM Manufacturing PMI');
-  const iJolts = text.indexOf('JOLTS Job Openings');
-  const iManual = text.indexOf('midterms');
-  const iServices = text.indexOf('ISM Services PMI');
+  // Порядок проверяем внутри списка событий (.days): крупная фраза блока
+  // «Ближайшее — …» над списком тоже упоминает ближайшее событие.
+  const days = flatten(findAll(sb.root, (n) => hasClass(n, 'days'))[0]);
+  const iLabel = days.indexOf('Ожидаются');
+  const iReleased = days.indexOf('ISM Manufacturing PMI');
+  const iJolts = days.indexOf('JOLTS Job Openings');
+  const iManual = days.indexOf('midterms');
+  const iServices = days.indexOf('ISM Services PMI');
   // released first, then "Ожидаются"; same-date feed event stays before the manual one
   assert.ok(iReleased < iLabel && iLabel < iJolts && iJolts < iManual && iManual < iServices, text);
 
   const row = findManualRow(sb.root);
-  assert.ok(row, 'manual .ma-row not found');
+  assert.ok(row, 'manual .ev row not found');
   const rowText = flatten(row);
   assert.ok(rowText.includes('без вердикта: влияние на золото заранее не определено'), rowText);
   for (const forbidden of ['Прогноз', 'Пред.', 'Факт', 'Ожидание по прогнозу', 'факт >', 'Плохо для золота',
@@ -716,10 +722,10 @@ test('a manual event renders in "Ожидаются" with stars, note and a grey
   }
   let pill = null;
   (function walk(el) {
-    if (typeof el.className === 'string' && el.className.indexOf('ma-pill') === 0) pill = el;
+    if (typeof el.className === 'string' && el.className.indexOf('tag') === 0) pill = el;
     (el.children || []).forEach(walk);
   })(row);
-  assert.equal(pill && pill.className, 'ma-pill mute');
+  assert.equal(pill && pill.className, 'tag mute');
 });
 
 test('only manual events: the window shows "Ожидаются" + the row, not the "no events" note', () => {
@@ -741,4 +747,178 @@ test('no manual_events key keeps the feed rendering unchanged', () => {
   const text = flatten(sb.root);
   assert.ok(text.includes('ISM Services PMI'), text);
   assert.ok(!text.includes('midterms'), text);
+});
+
+// ---------------------------------------------------------------------------
+// Этап 2 редизайна: блоки макета «Аналитика рынка» — порядок, запасные
+// тексты, причины вердикта, границы развилки, ATR. Только отображение.
+// ---------------------------------------------------------------------------
+
+function h2Titles(root) {
+  return findAll(root, (n) => n.tag === 'h2').map((n) => flatten(n).replace(/\s+/g, ' ').trim());
+}
+
+test('blocks render in the mockup order: 1..5, details, charts last', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(Object.assign(baseAnalysisPayload({ calendar_impact: { events: [] } }),
+    { chart_4h_b64: 'AAAA', chart_d1_b64: 'BBBB' }));
+  sb.J.menuAnalysis(true);
+  const titles = h2Titles(sb.root);
+  assert.deepEqual(titles.slice(0, 5).map((t) => t.split(' ')[0]), ['1', '2', '3', '4', '5'], titles.join(' | '));
+  assert.ok(titles[0].includes('Что сейчас с золотом'));
+  assert.ok(titles[1].includes('Что делать'));
+  assert.ok(titles[2].includes('Где важные уровни'));
+  assert.ok(titles[3].includes('Что может произойти'));
+  assert.ok(titles[4].includes('Какие новости впереди'));
+  assert.ok(titles[5].includes('Графики'));
+  const text = flatten(sb.root);
+  const iNews = text.indexOf('Какие новости впереди');
+  const iDetails = text.indexOf('Подробности для проверки');
+  const iCharts = text.indexOf('Графики');
+  assert.ok(iNews < iDetails && iDetails < iCharts, text);
+  const imgs = findAll(sb.root, (n) => n.tag === 'img');
+  assert.equal(imgs.length, 2);
+  // Правая колонка пары 5/6: «Подробности», под ними графики; блок 5 перед ней.
+  const grid = sb.root.children[0];
+  const kids = grid.children;
+  const side = kids[kids.length - 1];
+  assert.ok(hasClass(side, 'side') && hasClass(side, 's6'), side.className);
+  assert.equal(side.children[0].tag, 'details');
+  assert.ok(hasClass(side.children[1], 'charts'));
+  assert.ok(flatten(kids[kids.length - 2]).includes('Какие новости впереди'));
+  assert.ok(!findAll(sb.root, (n) => hasClass(n, 's12')).length, 'charts are no longer full-width');
+});
+
+test('fallback texts when the analysis payload is almost empty', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse({ analysis: {} });
+  assert.doesNotThrow(() => sb.J.menuAnalysis(true));
+  const text = flatten(sb.root);
+  for (const s of ['Подробный разбор — в блоках ниже.', 'Причины вердикта в ответе анализа не указаны.',
+    'Зон рядом с ценой нет', 'Сценарии пока не сформированы', 'Календарь событий недоступен',
+    'Новостной риск', 'AI-разбор недоступен.']) {
+    assert.ok(text.includes(s), s + ' in ' + text);
+  }
+  assert.ok(!text.includes('ATR (D1)'), text);
+  const h3 = findAll(sb.root, (n) => n.tag === 'h3').map((n) => n.textContent);
+  assert.ok(!h3.some((t) => t.startsWith('COT')), h3.join(' | '));
+  assert.equal(findAll(sb.root, (n) => n.tag === 'img').length, 0);
+});
+
+test('verdict badge drops the leading emoji; reason is the big answer', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({ verdict_reason: 'Не входить до закрытия за границей.' }));
+  sb.J.menuAnalysis(true);
+  const badge = findAll(sb.root, (n) => hasClass(n, 'badge'))[0];
+  assert.equal(badge.textContent, 'Лучше подождать');
+  assert.ok(hasClass(badge, 'warn'));
+  const ans = findAll(sb.root, (n) => hasClass(n, 'ans')).map((n) => n.textContent);
+  assert.ok(ans.includes('Не входить до закрытия за границей.'), ans.join(' | '));
+});
+
+function upcoming(title, stars, msFromNow) {
+  return {
+    title, country: 'США', currency: 'USD', stars, released: false,
+    time_utc: new Date(Date.now() + msFromNow).toISOString(), time_local: '20:00', date_local: '03.11',
+    forecast: '7.15M', previous: '7.08M', actual: '',
+  };
+}
+
+test('reasons list adds the nearest ⭐⭐+ event within 24 hours', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    alignment_text: '2/5 Bearish — weak / divergent',
+    premium_discount: 'Discount Zone', momentum_label: 'Weak Bullish',
+    calendar_impact: { events: [upcoming('Low impact', 1, 3600e3), upcoming('JOLTS Job Openings', 2, 2 * 3600e3)] },
+  }));
+  sb.J.menuAnalysis(true);
+  const items = findAll(sb.root, (n) => hasClass(n, 'why'))[0].children.map((n) => n.textContent);
+  assert.equal(items.length, 3, items.join(' | '));
+  assert.ok(items[0].startsWith('Согласованность ТФ: 2/5 медвежье'), items[0]);
+  assert.ok(items[1].includes('дисконт') && items[1].includes('импульс бычий (слабый)'), items[1]);
+  assert.match(items[2], /^(Сегодня|Завтра) в 20:00 JOLTS Job Openings — возможен резкий ход$/);
+});
+
+test('no event reason when the next ⭐⭐+ event is more than 24 hours away or one-star', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    calendar_impact: { events: [upcoming('Far', 3, 30 * 3600e3), upcoming('Small', 1, 3600e3)] },
+  }));
+  sb.J.menuAnalysis(true);
+  assert.ok(!flatten(sb.root).includes('возможен резкий ход'));
+});
+
+test('levels: boundaries come from the range scenario', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    price: 3965.16, atr: 70,
+    zones: [{ low: 3944.23, high: 3975.83, mid: 3960.03, timeframe: 'Weekly', touches: 2, strength: 'сильная' }],
+    scenarios: [
+      { name: 'Боковик', probability: 23, bias: 'range', range_low: 3944.23, range_high: 4023.55, trigger: 'внутри' },
+      { name: 'Снижение', probability: 49, bias: 'bearish', trigger: 'закрытие ниже 3944.23', target1: 3886.97, target2: 3801.82, invalidation: 4100 },
+    ],
+  }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(text.includes('Две границы решают всё: 3944.23 снизу и 4023.55 сверху.'), text);
+  assert.match(text, /закрытие выше\s+4023\.55/);
+  assert.match(text, /закрытие ниже\s+3944\.23/);
+  assert.ok(text.includes('внутри зоны 3944.23–3975.83, сильная'), text);
+  assert.ok(text.includes('внутри сильной зоны'), text);
+  // лидер — наибольший вес
+  const lead = findAll(sb.root, (n) => hasClass(n, 'lead'));
+  assert.equal(lead.length, 1);
+  assert.ok(flatten(lead[0]).includes('Снижение'));
+  assert.ok(text.includes('Больший вес — «Снижение» (49%): закрытие ниже 3944.23.'), text);
+});
+
+test('levels: without a range scenario boundaries come from bearish/bullish invalidation', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    price: 3965.16,
+    scenarios: [
+      { name: 'Снижение', probability: 49, bias: 'bearish', invalidation: 4023.55 },
+      { name: 'Рост', probability: 15, bias: 'bullish', invalidation: 3944.23 },
+    ],
+  }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(text.includes('Две границы решают всё: 3944.23 снизу и 4023.55 сверху.'), text);
+  assert.ok(text.includes('→ бычий сценарий') && text.includes('→ медвежий сценарий'), text);
+});
+
+test('levels: boundary rows are hidden when invalidations are not numbers', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    price: 3965.16, atr: 70,
+    zones: [{ low: 3988.99, high: 4023.55, mid: 4006.27, timeframe: 'Daily', touches: 1, strength: 'средняя' }],
+    scenarios: [{ name: 'Снижение', probability: 60, bias: 'bearish', invalidation: '—' }],
+  }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(!text.includes('Две границы'), text);
+  assert.ok(!text.includes('закрытие выше'), text);
+  assert.ok(text.includes('Ближайшие зоны выше и ниже цены.'), text);
+  assert.ok(text.includes('3988.99–4023.55'), text);
+});
+
+test('details show ATR (D1) as the average daily move, without a zone-width line', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({ atr: 71.43, ai_summary: 'Daily медвежий, импульс 1H бычий.' }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(text.includes('ATR (D1): 71.43 — средний дневной ход'), text);
+  assert.ok(!text.includes('Зона не шире'), text);
+  assert.ok(text.includes('Разбор AI'), text);
+  assert.ok(text.includes('Daily медвежий, импульс 1H бычий.'), text);
+  const details = findAll(sb.root, (n) => n.tag === 'details');
+  assert.equal(details.length, 1);
+  assert.equal(details[0].open, true);
+});
+
+test('header meta shows age, candle time and data source without emoji', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({ price_time_utc: '02.11 19:45 (GMT+5)', data_source: 'twelvedata' }));
+  sb.J.menuAnalysis(true);
+  assert.match(sb.meta.textContent, /^Анализ от \d\d:\d\d \(только что\) · по свече 02\.11 19:45 \(GMT\+5\) · Источник: Twelve Data/);
 });

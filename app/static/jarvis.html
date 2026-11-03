@@ -27,10 +27,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/css/tokens.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/tokens.css?v=20261103d">
   <link rel="stylesheet" href="/static/css/base.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/layout.css?v=20261103a">
-  <link rel="stylesheet" href="/static/css/components/clear.css?v=20261103a">
+  <link rel="stylesheet" href="/static/css/components/clear.css?v=20261103d">
   <link rel="stylesheet" href="/static/css/components/sidebar.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/components/ptt-button.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/answer.css?v=20260811d">
@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="/static/css/components/cot.css?v=20260918c">
   <link rel="stylesheet" href="/static/css/components/calendar.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/result-cards.css?v=20261026a">
-  <link rel="stylesheet" href="/static/css/components/market-analysis.css?v=20261031b">
+  <link rel="stylesheet" href="/static/css/components/market-analysis.css?v=20261103f">
   <link rel="stylesheet" href="/static/css/components/news.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/forms.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/screenshots.css?v=20260811d">
@@ -181,11 +181,11 @@
     </div>
 
     <!-- ══ 📈 Market Analysis ══ -->
-    <div id="screen-analysis" class="screen">
-      <div class="page-title">📈 Market Analysis</div>
-      <div class="back-row">
-        <button type="button" id="analysis-refresh" class="form-btn secondary">🔄 Обновить</button>
-      </div>
+    <div id="screen-analysis" class="screen clear">
+      <header class="top">
+        <div><h1>Аналитика рынка · золото</h1><p id="analysis-meta">Анализ ещё не загружен</p></div>
+        <div class="tools"><button type="button" id="analysis-refresh" class="btn">Обновить</button></div>
+      </header>
       <div id="analysis-content"></div>
     </div>
 
@@ -637,7 +637,7 @@
 <script src="/static/js/screens/trades.js?v=20260906e"></script>
 <script src="/static/js/screens/dashboard.js?v=20260813e"></script>
 <script src="/static/js/voice.js?v=20260821c"></script>
-<script src="/static/js/screens/analysis.js?v=20261031b"></script>
+<script src="/static/js/screens/analysis.js?v=20261103e"></script>
 <script src="/static/js/screens/news.js?v=20260811d"></script>
 <script src="/static/js/screens/calendar.js?v=20260811d"></script>
 <script src="/static/js/screens/portfolio.js?v=20260811e"></script>
