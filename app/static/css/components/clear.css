@@ -27,7 +27,7 @@
 .clear .q > h2 { margin: 0 0 4px; font-size: 12px; font-weight: 500; color: var(--muted); display: flex; align-items: center; gap: 10px; }
 .clear .q > h2 > .n { width: 18px; height: 18px; border-radius: 50%; background: var(--soft); color: var(--text); display: grid; place-items: center; font-size: 11.5px; font-weight: 600; flex: none; }
 .clear .ans { font-size: var(--fs-xl); font-weight: 600; letter-spacing: -.015em; line-height: 1.3; margin: 4px 0 0; }
-.clear .sub { color: var(--text-2); margin: 8px 0 0; max-width: 62ch; }
+.clear .sub { color: var(--text-2); margin: 8px 0 0; }
 .clear .foot { font-size: 12px; color: var(--muted); margin-top: 8px; }
 .clear .empty-note { color: var(--muted); font-size: var(--fs-sm); margin-top: 10px; }
 
@@ -224,12 +224,15 @@
    логотип JARVIS (маска). Нет места — нет логотипа. Не на тёмной карточке
    и не на карточках во всю ширину. ── */
 .clear .grid > .q:not(.now):not(.s12),
+.clear .grid > details.more[open]:not(.s12),
 .clear .cot-grid > #cot-content > .q:not(.now):not(.s12) { display: flex; flex-direction: column; }
+.clear .grid > details.more[open]:not(.s12) > * { flex: none; }
 .clear .grid > .q:not(.now):not(.s12) > .seg,
 .clear .grid > .q:not(.now):not(.s12) > .more-link,
 .clear .grid > .q:not(.now):not(.s12) > .btn,
 .clear .grid > .q:not(.now):not(.s12) > .tag { align-self: flex-start; }
 .clear .grid > .q:not(.now):not(.s12)::after,
+.clear .grid > details.more[open]:not(.s12)::after,
 .clear .cot-grid > #cot-content > .q:not(.now):not(.s12)::after {
   content: ""; flex: 1 1 0; min-height: 0; margin-top: 10px;
   background-color: var(--muted); opacity: .10;
@@ -239,10 +242,19 @@
 /* Карточка с графиком сама растягивает график на свободное место — логотип не нужен. */
 .clear .grid > .q:has(> .chart)::after { display: none; }
 
+/* ── Текст на всю ширину карточки: никаких max-width у текстовых блоков
+   (ответы, пояснения, фразы, абзацы отчётов, пустые состояния). ── */
+.clear .q .ans, .clear .q .sub, .clear .q .say, .clear .q p, .clear .q .why,
+.clear .mgrid p, .clear .empty-card .ec-text { max-width: none; }
+
+/* Длинный текст и списки — одной колонкой на всю ширину карточки
+   (без колонок: разрыв посередине выглядел как невидимая граница). */
+
 /* ── Адаптив ── */
 @media (max-width: 1100px) {
   .clear .s6 { grid-column: span 12; }
-  .clear .grid > .q::after, .clear .cot-grid > #cot-content > .q::after { display: none; }
+  .clear .grid > .q::after, .clear .grid > details.more::after,
+  .clear .cot-grid > #cot-content > .q::after { display: none; }
 }
 @media (max-width: 820px) {
   .clear .stats b { font-size: 18px; }

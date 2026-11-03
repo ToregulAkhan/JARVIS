@@ -1173,7 +1173,7 @@
       charts.push({ b64: d.chart_b64, label: "График цены" });
     }
     if (!charts.length) return null;
-    var card = qCard("·", "Графики", "charts");
+    var card = qCard("·", "Графики", "s12 charts");
     var grid = mkEl("div", "chart-grid");
     charts.forEach(function (c) {
       var fig = mkEl("figure", "chart");
@@ -1212,13 +1212,14 @@
     grid.appendChild(buildLevelsBlock(a));     // 3 Где важные уровни
     grid.appendChild(buildScenariosBlock(a));  // 4 Что может произойти
     grid.appendChild(buildNewsBlock(a));       // 5 Какие новости впереди
-    // Правая колонка пары 5/6: «Подробности», под ними графики друг под
-    // другом. На телефоне порядок: 5 → Подробности → графики.
-    var side = mkEl("div", "s6 side");
-    side.appendChild(buildDetailsBlock(a));
+    // Пара к блоку 5 — «Подробности» (одной высоты с ним).
+    var details = buildDetailsBlock(a);
+    details.className += " s6";
+    grid.appendChild(details);
+    // Под парой — «Графики» во всю ширину: каждый график на всю ширину,
+    // друг под другом (4H/1H, затем Daily).
     var charts = buildChartsBlock(d, a);
-    if (charts) side.appendChild(charts);
-    grid.appendChild(side);
+    if (charts) grid.appendChild(charts);
 
     renderInto(el0, grid);
   }

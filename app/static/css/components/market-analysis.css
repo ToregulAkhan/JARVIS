@@ -38,26 +38,17 @@
 
 #screen-analysis .mgrid .tbl { margin-top: 0; }
 
-/* Правая колонка пары 5/6: «Подробности» + графики. Колонка тянется до
-   высоты блока 5; карточка графиков забирает остаток, графики делят его
-   поровну (картинка вписывается, без искажений) — пустых полос нет. */
-#screen-analysis .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-#screen-analysis .side > .charts { flex: 1 1 auto; display: flex; flex-direction: column; }
-#screen-analysis .chart-grid { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
-/* min-height = картинка 170 + подпись: иначе при низкой паре графики
-   наезжали друг на друга и выходили за карточку. */
-#screen-analysis .chart-grid .chart { margin: 0; flex: 1 1 0; min-height: 196px; display: flex; flex-direction: column; }
-#screen-analysis .chart-grid img {
-  flex: 1 1 auto; min-height: 170px; width: 100%; height: 100%;
-  object-fit: contain; object-position: center; background: transparent;
+/* «Графики» — отдельная карточка во всю ширину под парой 5 | Подробности.
+   Каждый график на всю ширину, друг под другом; картинка в своих
+   пропорциях (height: auto) — без искажения и обрезки, и на телефоне. */
+#screen-analysis .charts .chart-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 8px; }
+#screen-analysis .charts .chart { margin: 0; min-width: 0; }
+#screen-analysis .charts .chart img {
+  display: block; width: 100%; max-width: 100%; height: auto;
+  border-radius: var(--radius-lg); background: transparent;
 }
-#screen-analysis .chart-grid figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; flex: none; }
+#screen-analysis .charts figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; }
 
-/* Когда колонка одна (≤1100px), графики идут своей высотой. */
-@media (max-width: 1100px) {
-  #screen-analysis .chart-grid .chart { flex: none; }
-  #screen-analysis .chart-grid img { height: auto; }
-}
 @media (max-width: 720px) {
   #screen-analysis .ev-note { padding-left: 58px; }
 }

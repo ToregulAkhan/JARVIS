@@ -793,15 +793,48 @@ test('blocks render in the mockup order: 1..5, details, charts last', () => {
   assert.ok(iNews < iDetails && iDetails < iCharts, text);
   const imgs = findAll(sb.root, (n) => n.tag === 'img');
   assert.equal(imgs.length, 2);
-  // Правая колонка пары 5/6: «Подробности», под ними графики; блок 5 перед ней.
+  // Пара «5 Какие новости впереди» | «Подробности» (обе s6), под ней —
+  // «Графики» во всю ширину (s12). Правой колонки .side больше нет.
   const grid = sb.root.children[0];
   const kids = grid.children;
-  const side = kids[kids.length - 1];
-  assert.ok(hasClass(side, 'side') && hasClass(side, 's6'), side.className);
-  assert.equal(side.children[0].tag, 'details');
-  assert.ok(hasClass(side.children[1], 'charts'));
-  assert.ok(flatten(kids[kids.length - 2]).includes('Какие новости впереди'));
-  assert.ok(!findAll(sb.root, (n) => hasClass(n, 's12')).length, 'charts are no longer full-width');
+  const charts = kids[kids.length - 1];
+  const details = kids[kids.length - 2];
+  const news = kids[kids.length - 3];
+  assert.ok(flatten(news).includes('Какие новости впереди'));
+  assert.ok(hasClass(news, 's6'), news.className);
+  assert.equal(details.tag, 'details');
+  assert.ok(hasClass(details, 'more') && hasClass(details, 's6'), details.className);
+  assert.ok(hasClass(charts, 'charts') && hasClass(charts, 's12'), charts.className);
+  assert.ok(!findAll(sb.root, (n) => hasClass(n, 'side')).length, 'no right column');
+});
+
+test('charts: each chart is its own full-width figure, 4H/1H first then Daily, alt unchanged', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(Object.assign(baseAnalysisPayload({ calendar_impact: { events: [] } }),
+    { chart_4h_b64: 'AAAA', chart_d1_b64: 'BBBB' }));
+  sb.J.menuAnalysis(true);
+  const charts = findAll(sb.root, (n) => hasClass(n, 'charts'))[0];
+  const grid = findAll(charts, (n) => hasClass(n, 'chart-grid'))[0];
+  const figs = grid.children;
+  assert.equal(figs.length, 2);
+  assert.ok(figs.every((f) => f.tag === 'figure' && hasClass(f, 'chart')));
+  assert.deepEqual(figs.map((f) => flatten(f.children[1])), ['График 4H / 1H', 'График Daily']);
+  const imgs = figs.map((f) => f.children[0]);
+  assert.ok(imgs[0].src.endsWith('AAAA') && imgs[1].src.endsWith('BBBB'));
+  assert.ok(imgs[0].alt.endsWith('— График 4H / 1H') && imgs[1].alt.endsWith('— График Daily'),
+    imgs.map((i) => i.alt).join(' | '));
+});
+
+test('charts CSS: one column, image width 100% / height auto, no fixed sizes', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../app/static/css/components/market-analysis.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.charts \.chart-grid \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  const img = css.match(/\.charts \.chart img \{([^}]*)\}/)[1];
+  assert.match(img, /width: 100%/);
+  assert.match(img, /height: auto/);
+  assert.doesNotMatch(img, /object-fit|min-height|max-height/);
+  assert.doesNotMatch(css, /\.side\b/, 'old right-column rules removed');
+  assert.doesNotMatch(css, /chart[^{]*\{[^}]*(min-width|min-height):\s*\d+px/);
 });
 
 test('fallback texts when the analysis payload is almost empty', () => {
