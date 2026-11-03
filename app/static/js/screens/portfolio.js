@@ -453,11 +453,8 @@
     var bestTrade = o.best_trade_pct == null ? null : Number(o.best_trade_pct);
     var worstTrade = o.worst_trade_pct == null ? null : Number(o.worst_trade_pct);
 
-    var grossProfit = closed.filter(function (t) { return Number(t.result_amount) > 0; })
-      .reduce(function (s, t) { return s + Number(t.result_amount); }, 0);
-    var grossLoss = Math.abs(closed.filter(function (t) { return Number(t.result_amount) < 0; })
-      .reduce(function (s, t) { return s + Number(t.result_amount); }, 0));
-    var profitFactor = grossLoss > 0 ? (grossProfit / grossLoss) : (grossProfit > 0 ? Infinity : 0);
+    // Profit Factor в долларах — общая функция, та же, что на Обзоре.
+    var profitFactor = J.profitFactorUsd(closed);
 
     var maxDdPct = dd.max_drawdown_pct !== undefined ? dd.max_drawdown_pct : p.max_drawdown_pct;
     var maxDdAmt = dd.max_drawdown_amount || 0;
@@ -477,7 +474,7 @@
     var colB = [
       ["Средняя прибыль", avgProfit !== null ? pct(avgProfit) : "—", "pos"],
       ["Средний убыток", avgLoss !== null ? pct(avgLoss) : "—", "neg"],
-      ["Profit Factor", isFinite(profitFactor) ? profitFactor.toFixed(2) : "∞", ""],
+      ["Profit Factor", J.fmtPf(profitFactor), ""],
       ["Recovery Factor", recoveryFactor !== null ? recoveryFactor.toFixed(2) : "—", ""],
       ["Best Hour (UTC)", bestHour, ""]
     ];
@@ -492,6 +489,8 @@
       wrap.appendChild(grid);
     });
     container.appendChild(wrap);
+    container.appendChild(mkEl("p", "foot",
+      "Проценты сделок — по движению цены. Profit Factor и Recovery Factor — в долларах, просадка — от баланса."));
   }
 
   /* ===== Таблица «Последние сделки» ===== */
@@ -507,7 +506,7 @@
     var table = document.createElement("table");
     table.className = "tbl pf-trades-table";
     table.innerHTML = "<thead><tr><th>Инструмент</th><th>Направление</th><th class='num'>Объем</th>" +
-      "<th class='num'>Вход</th><th class='num'>Выход</th><th class='num'>Результат</th>" +
+      "<th class='num'>Вход</th><th class='num'>Выход</th><th class='num'>% по движению цены</th>" +
       "<th class='num'>Прибыль</th><th>Дата</th></tr></thead><tbody></tbody>";
     var tbody = table.querySelector("tbody");
     recent.forEach(function (t) {

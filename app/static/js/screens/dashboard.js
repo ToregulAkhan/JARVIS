@@ -653,9 +653,9 @@
     var netPnl = sumAmounts(closed);
     var winRate = o.win_rate_pct;
     var avgRR = o.avg_rr;
-    var totalLossPct = Math.abs(o.total_loss_pct || 0);
-    var pf = (totalLossPct > 0) ? ((o.total_profit_pct || 0) / totalLossPct) : ((o.total_profit_pct || 0) > 0 ? 999 : 0);
-    var pfText = pf >= 999 ? "∞" : (pf > 0 ? pf.toFixed(2) : "—");
+    // Profit Factor — в долларах (result_amount), той же функцией, что на Портфеле.
+    var pf = J.profitFactorUsd(closed);
+    var pfText = closed.length ? J.fmtPf(pf) : "—";
     var streak = formatStreak(o.current_streak || computeStreak(closed));
     var ddPct = (dd.max_drawdown_pct === null || dd.max_drawdown_pct === undefined) ? null : Math.abs(Number(dd.max_drawdown_pct));
     var kinds = { win: 0, loss: 0, breakeven: 0 };
@@ -826,20 +826,24 @@
     return pad(start + 5) + "–" + pad(start + 8);
   }
 
-  // Подсчёт закрытых сделок сегодня / за неделю / за месяц (по closed_at, локально).
-  function countTradesByPeriod(closed) {
-    var now = new Date();
-    var startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    var startOfWeek = new Date(startOfDay);
-    startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay()); // вс = начало недели
-    var startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  // Подсчёт закрытых сделок сегодня / за неделю / за месяц по календарю
+  // Казахстана (GMT+5, без летнего времени): неделя — с понедельника 00:00.
+  // nowMs — необязательный «сейчас» (для тестов).
+  var KZ_MS = 5 * 3600 * 1000, DAY_MS = 24 * 3600 * 1000;
+  function countTradesByPeriod(closed, nowMs) {
+    var now = nowMs === undefined ? Date.now() : nowMs;
+    var kzNow = new Date(now + KZ_MS);                       // UTC-поля = время Казахстана
+    var startOfDay = Date.UTC(kzNow.getUTCFullYear(), kzNow.getUTCMonth(), kzNow.getUTCDate()) - KZ_MS;
+    var sinceMonday = (kzNow.getUTCDay() + 6) % 7;           // пн = 0 … вс = 6
+    var startOfWeek = startOfDay - sinceMonday * DAY_MS;
+    var startOfMonth = Date.UTC(kzNow.getUTCFullYear(), kzNow.getUTCMonth(), 1) - KZ_MS;
     var counts = { today: 0, week: 0, month: 0 };
     for (var i = 0; i < closed.length; i++) {
-      var d = new Date(closed[i].closed_at);
-      if (isNaN(d.getTime())) continue;
-      if (d >= startOfDay) counts.today++;
-      if (d >= startOfWeek) counts.week++;
-      if (d >= startOfMonth) counts.month++;
+      var t = new Date(closed[i].closed_at).getTime();
+      if (isNaN(t) || t > now) continue;
+      if (t >= startOfDay) counts.today++;
+      if (t >= startOfWeek) counts.week++;
+      if (t >= startOfMonth) counts.month++;
     }
     return counts;
   }
@@ -910,7 +914,7 @@
     }
     var table = document.createElement("table");
     table.className = "tbl dash-trades-table";
-    table.innerHTML = "<thead><tr><th>Тип</th><th class='r'>Лот</th><th class='r'>Вход</th><th class='r'>Выход</th><th class='r'>Результат</th><th>Дата</th></tr></thead><tbody></tbody>";
+    table.innerHTML = "<thead><tr><th>Тип</th><th class='r'>Лот</th><th class='r'>Вход</th><th class='r'>Выход</th><th class='r'>Результат: % по движению цены · $</th><th>Дата</th></tr></thead><tbody></tbody>";
     var tbody = table.querySelector("tbody");
     recent.forEach(function (t) {
       var tr = document.createElement("tr");
@@ -1015,5 +1019,6 @@
     menuDashboard: menuDashboard,
     menuCalendarPnl: menuCalendarPnl,
     pnlMonthSummary: pnlMonthSummary,
+    countTradesByPeriod: countTradesByPeriod,
   });
 })(window.JARVIS);

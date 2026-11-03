@@ -180,22 +180,81 @@ test('Обзор: сдвиг на GMT+5 переходит через полно
   assert.equal($2('dash-besttime').querySelector('.lv .p').textContent, '23:00–02:00');
 });
 
-test('Обзор: при Profit Factor < 1 фраза нейтральная, без «в плюсе»', async () => {
+test('Обзор: Profit Factor считается в долларах, а не по процентам цены', async () => {
+  // Проценты цены дали бы PF 0.70; по долларам 23 / 9 = 2.56.
   const trades = [trade(1, 13, 'win', '2026-10-01T10:00:00Z'), trade(2, 5, 'win', '2026-10-02T10:00:00Z'),
     trade(3, -9, 'loss', '2026-10-03T10:00:00Z'), trade(4, 5, 'win', '2026-10-04T10:00:00Z')];
   const { J, $ } = boot('js/screens/dashboard.js', {
     '/api/trades?': { trades, has_next: false },
-    // Проценты движения цены: прибыльные +1.32%, убыточные −1.89% → PF 0.70 при +$14 по суммам.
     '/api/trades/stats': { overall: { total_trades: 4, wins: 3, losses: 1, win_rate_pct: 75,
       total_profit_pct: 1.32, total_loss_pct: -1.89, net_profit_pct: -0.57 }, drawdown: {} },
     '/api/trades/pnl-calendar': { month: '2026-10', days: [] },
   });
   J.menuDashboard();
   await settle();
+  assert.match($('dash-now').textContent, /\+\$14\.00.*3 из 4 сделок в плюсе\. Profit Factor 2\.56/s);
+  assert.match($('dash-stats').textContent, /Profit Factor2\.56/);
+});
+
+test('Обзор: при Profit Factor < 1 (в долларах) фраза нейтральная, без «в плюсе»', async () => {
+  const trades = [trade(1, 10, 'win', '2026-10-01T10:00:00Z'), trade(2, 5, 'win', '2026-10-02T10:00:00Z'),
+    trade(3, -20, 'loss', '2026-10-03T10:00:00Z')];
+  const { J, $ } = boot('js/screens/dashboard.js', {
+    '/api/trades?': { trades, has_next: false },
+    '/api/trades/stats': { overall: { total_trades: 3, wins: 2, losses: 1, win_rate_pct: 66.67 }, drawdown: {} },
+    '/api/trades/pnl-calendar': { month: '2026-10', days: [] },
+  });
+  J.menuDashboard();
+  await settle();
   const now = $('dash-now').textContent;
-  assert.match(now, /\+\$14\.00/);
-  assert.match(now, /Прибыльных: 3, убыточных: 1 из 4\. Profit Factor 0\.70/);
+  assert.match(now, /−\$5\.00/);
+  assert.match(now, /Прибыльных: 2, убыточных: 1 из 3\. Profit Factor 0\.75/);
   assert.ok(!now.includes('в плюсе'), now);
+});
+
+test('Profit Factor на Обзоре и Портфеле совпадает на одних и тех же сделках', async () => {
+  const trades = [trade(1, 96, 'win', '2026-10-01T10:00:00Z'), trade(2, -60, 'loss', '2026-10-02T10:00:00Z'),
+    trade(3, 140, 'win', '2026-10-03T10:00:00Z'), trade(4, -268, 'loss', '2026-10-04T10:00:00Z'),
+    trade(5, 0, 'breakeven', '2026-10-05T10:00:00Z'), trade(6, 235, 'win', '2026-10-06T10:00:00Z'),
+    { ...trade(7, 50, 'open', '2026-10-07T10:00:00Z'), status: 'OPEN', closed_at: null }];
+  const routes = {
+    '/api/trades?': { trades, has_next: false },
+    '/api/trades/stats': { overall: { total_trades: 6, win_rate_pct: 50, total_profit_pct: 0.4, total_loss_pct: -2.0 },
+      drawdown: { start_balance: 10000, return_pct: 1.4, equity_curve: [] } },
+    '/api/trades/pnl-calendar': { month: '2026-10', days: [] },
+    '/api/portfolio?': { portfolio: {}, balance: { current_balance: 10143 } },
+    '/api/trades/open': { count: 1 },
+  };
+  const dash = boot('js/screens/dashboard.js', routes);
+  dash.J.menuDashboard();
+  const pf = boot('js/screens/portfolio.js', routes);
+  pf.J.menuPortfolio();
+  await settle();
+  const dashPf = [...dash.$('dash-stats').children].find((t) => t.querySelector('span').textContent === 'Profit Factor').querySelector('b').textContent;
+  const keys = [...pf.$('pf-statsblock').querySelectorAll('.sb-k')];
+  const pfPf = keys.find((k) => k.textContent === 'Profit Factor').nextElementSibling.textContent;
+  assert.equal(dashPf, '1.44'); // (96 + 140 + 235) / (60 + 268) = 471 / 328 = 1.436
+  assert.equal(pfPf, dashPf);
+  assert.match(pf.$('pf-statsblock').textContent, /по движению цены/);
+});
+
+test('Счётчики: неделя с понедельника 00:00 по Казахстану (GMT+5)', () => {
+  const { J } = boot('js/screens/dashboard.js', {});
+  const at = (iso) => ({ closed_at: iso });
+  // Среда 04.11.2026 15:00 по Казахстану.
+  const now = Date.parse('2026-11-04T10:00:00Z');
+  const closed = [
+    at('2026-11-04T05:00:00Z'), // ср 10:00 KZ — сегодня
+    at('2026-11-03T18:59:00Z'), // вт 23:59 KZ — неделя, не сегодня
+    at('2026-11-01T19:01:00Z'), // пн 00:01 KZ — первый момент недели
+    at('2026-11-01T18:59:00Z'), // вс 23:59 KZ — прошлая неделя, но ноябрь
+    at('2026-10-31T18:59:00Z'), // сб 31.10 23:59 KZ — октябрь
+  ];
+  assert.deepEqual({ ...J.countTradesByPeriod(closed, now) }, { today: 1, week: 3, month: 4 });
+  // Воскресенье 08.11 15:00 KZ: неделя всё ещё с понедельника 02.11.
+  assert.equal(J.countTradesByPeriod(closed, Date.parse('2026-11-08T10:00:00Z')).week, 3);
+  // Понедельник 09.11 00:30 KZ: новая неделя — ни одной сделки.
+  assert.equal(J.countTradesByPeriod(closed, Date.parse('2026-11-08T19:30:00Z')).week, 0);
 });
 
 test('Обзор: карточка «Сколько сделок закрыто» — сегодня / неделя / месяц', async () => {
