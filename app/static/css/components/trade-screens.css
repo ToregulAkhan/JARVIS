@@ -4,41 +4,41 @@
    Только токены из tokens.css; работает только внутри .clear / id экранов. */
 
 /* ── Общее: формы и результаты внутри карточек ── */
-.clear .q .answer { margin-top: 12px; padding: 0; background: none; border: 0; box-shadow: none; }
+.clear .q .answer { margin-top: 8px; padding: 0; background: none; border: 0; box-shadow: none; }
 .clear .q .answer:empty { display: none; }
-.clear .form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.clear label.f { margin-top: 12px; }
+.clear .form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.clear label.f { margin-top: 10px; }
 .clear input.inp[type="file"] { padding: 7px 10px; }
 .clear .file-preview-box:empty { display: none; }
 .clear .file-preview-box { margin-top: 10px; }
 .clear .file-preview-box img { max-width: 100%; border-radius: var(--radius-lg); }
-.clear > section.q + section.q { margin-top: 12px; }
+.clear > section.q + section.q { margin-top: 10px; }
 
 /* ── Сделки: итог (плитки) ── */
 .clear .trades-summary-strip {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;
   background: none; border: 0; padding: 0; box-shadow: none;
 }
-.clear .trades-summary-strip:empty::before { content: "Закрытых сделок пока нет."; color: var(--muted); font-size: 13.5px; }
-.clear .ts-tile { display: block; background: var(--soft); border: 0; border-radius: var(--radius-lg); padding: 12px 14px; box-shadow: none; }
+.clear .trades-summary-strip:empty::before { content: "Закрытых сделок пока нет."; color: var(--muted); font-size: 13px; }
+.clear .ts-tile { display: block; background: var(--soft); border: 0; border-radius: 11px; padding: 9px 11px; box-shadow: none; }
 .clear .ts-icon { display: none; }
-.clear .ts-label { font-size: 12.5px; color: var(--muted); text-transform: none; letter-spacing: 0; }
+.clear .ts-label { font-size: 11.5px; color: var(--muted); text-transform: none; letter-spacing: 0; }
 .clear .ts-value-row { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
-.clear .ts-value { font-size: 22px; font-weight: 600; letter-spacing: -.02em; color: var(--text); }
-.clear .ts-sub { font-size: 12.5px; color: var(--muted); }
-.clear .ts-value.pos, .clear .ts-sub.pos { color: var(--green); }
-.clear .ts-value.neg, .clear .ts-sub.neg { color: var(--red-deep, var(--red)); }
+.clear .ts-value { font-size: 19px; font-weight: 600; letter-spacing: -.02em; color: var(--text); }
+.clear .ts-sub { font-size: 12px; color: var(--muted); }
+.clear .ts-value.pos, .clear .ts-sub.pos { color: var(--green-deep); }
+.clear .ts-value.neg, .clear .ts-sub.neg { color: var(--red-deep); }
 
 /* ── Плитки-действия: старые .trades-menu-card не протекают ── */
 .clear .act.trades-menu-card { border: 0; box-shadow: none; min-height: 0; transform: none; }
-.clear .act.trades-menu-card b { font-size: 15px; }
+.clear .act.trades-menu-card b { font-size: 14px; }
 
 /* ── Карточки сделок (trades.js → .trade-card) ── */
-.clear .result-wrap { display: grid; gap: 8px; margin-top: 12px; }
+.clear .result-wrap { display: grid; gap: 6px; margin-top: 8px; }
 .clear .trade-card {
   display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center;
   background: var(--soft); border: 0; border-left: 5px solid var(--line-strong);
-  border-radius: var(--radius-md); padding: 10px 12px; box-shadow: none; margin: 0;
+  border-radius: var(--radius-md); padding: 8px 10px; box-shadow: none; margin: 0;
 }
 .clear .trade-card.win { border-left-color: var(--green); }
 .clear .trade-card.loss { border-left-color: var(--red); }
@@ -48,32 +48,32 @@
 .clear .tc-dir { font-weight: 600; }
 .clear .tc-status {
   background: var(--panel); color: var(--text-2); border: 0; border-radius: var(--radius-pill);
-  padding: 2px 9px; font-size: 12px; text-transform: none; letter-spacing: 0;
+  padding: 2px 9px; font-size: 11.5px; text-transform: none; letter-spacing: 0;
 }
-.clear .tc-date { color: var(--muted); font-size: 12.5px; }
+.clear .tc-date { color: var(--muted); font-size: 12px; }
 .clear .tc-kv { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 13px; }
 .clear .tc-kv > div { display: flex; gap: 6px; }
-.clear .tc-kv .k { color: var(--muted); text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+.clear .tc-kv .k { color: var(--muted); text-transform: none; letter-spacing: 0; font-size: 12px; }
 .clear .tc-kv .v { font-weight: 500; }
 .clear .tc-pnl { text-align: right; }
-.clear .tc-pnl .p { font-size: 16px; font-weight: 600; }
-.clear .tc-pnl .p.pos { color: var(--green); }
-.clear .tc-pnl .p.neg { color: var(--red-deep, var(--red)); }
-.clear .tc-pnl .a { font-size: 12.5px; color: var(--text-2); }
+.clear .tc-pnl .p { font-size: 15px; font-weight: 600; }
+.clear .tc-pnl .p.pos { color: var(--green-deep); }
+.clear .tc-pnl .p.neg { color: var(--red-deep); }
+.clear .tc-pnl .a { font-size: 12px; color: var(--text-2); }
 .clear .tc-del {
   width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line);
-  background: var(--panel); border-radius: var(--radius-pill); color: var(--red-deep, var(--red));
+  background: var(--panel); border-radius: var(--radius-pill); color: var(--red-deep);
 }
 .clear .tc-del svg { width: 16px; height: 16px; }
 .clear .pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
 .clear .pager .page-info { color: var(--muted); font-size: 13px; }
 
 /* ── Похожие ситуации ── */
-#screen-similar .ta-textarea { min-height: 120px; margin-top: 12px; resize: vertical; }
+#screen-similar .ta-textarea { min-height: 110px; margin-top: 8px; resize: vertical; }
 #screen-similar .ta-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
 #screen-similar .ta-counter { color: var(--muted); font-size: 12.5px; }
 #screen-similar .drop.ta-dropzone {
-  display: grid; place-items: center; gap: 4px; min-height: 150px; margin-top: 12px; cursor: pointer;
+  display: grid; place-items: center; gap: 4px; min-height: 130px; margin-top: 8px; cursor: pointer;
   border: 1.5px dashed var(--line-strong); background: var(--soft); color: var(--muted);
 }
 #screen-similar .drop.ta-dropzone.dragover { border-color: var(--gold); background: var(--gold-soft); }
@@ -85,14 +85,14 @@
 #screen-trades-new.clear { max-width: none; }
 #screen-trades-new .nt-form-card,
 #screen-trades-new .nt-side-card { background: none; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
-#screen-trades-new .nt-side-card + .nt-side-card { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
-#screen-trades-new .nt-form-card > .nt-asset { margin-top: 12px; }
-#screen-trades-new .nt-aside { display: block; margin-top: 12px; }
+#screen-trades-new .nt-side-card + .nt-side-card { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+#screen-trades-new .nt-form-card > .nt-asset { margin-top: 8px; }
+#screen-trades-new .nt-aside { display: block; margin-top: 8px; }
 #screen-trades-new .nt-badge { color: var(--gold-deep); background: var(--gold-soft); }
 #screen-trades-new .nt-tips ul { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
-#screen-trades-new .nt-tips li { display: flex; gap: 10px; align-items: baseline; color: var(--text-2); font-size: 14px; }
+#screen-trades-new .nt-tips li { display: flex; gap: 10px; align-items: baseline; color: var(--text-2); font-size: 13px; }
 #screen-trades-new .nt-tips li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); flex: none; }
-#screen-trades-new .form-actions .btn { min-height: 42px; }
+#screen-trades-new .form-actions .btn { min-height: 40px; }
 /* Старый золотой акцент на светлом фоне — 2:1; здесь контрастные цвета. */
 #screen-trades-new .nt-upload-action .form-btn {
   color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-pill);
@@ -100,28 +100,31 @@
 #screen-trades-new .nt-quote small, #screen-trades-new .nt-quote-icon { color: var(--gold-deep); }
 
 /* ── Скриншоты ── */
-#screen-screenshots > section.q { margin-top: 12px; }
-#screen-screenshots .shots-stats { margin-top: 12px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+#screen-screenshots > section.q { margin-top: 10px; }
+#screen-screenshots .shots-stats { margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 #screen-screenshots .shots-stats > * { background: var(--soft); border: 0; border-radius: var(--radius-lg); box-shadow: none; }
-#screen-screenshots .shots-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; background: none; border: 0; padding: 0; }
+#screen-screenshots .shots-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; background: none; border: 0; padding: 0; }
 #screen-screenshots .shots-search { flex: 1 1 220px; }
 #screen-screenshots .shots-select {
   border: 1px solid var(--line); background: var(--panel); color: var(--text);
-  border-radius: var(--radius-pill); padding: 8px 12px; font: inherit; font-size: 13.5px;
+  border-radius: var(--radius-pill); padding: 7px 12px; font: inherit; font-size: 13px;
 }
 #screen-screenshots .seg .svt-btn { min-width: 36px; }
+/* Старые 10px у метки и даты карточки — ниже нижней границы подписей (11.5px). */
+#screen-screenshots .shot-badge, #screen-screenshots .shot-date2 { font-size: 11.5px; }
+#screen-screenshots .shot-badge--journal { color: var(--green-deep); background: var(--green-soft); }
 #screen-screenshots .seg .svt-btn.active { background: var(--ink); color: var(--ink-t); }
 
 /* ── Плитки статистики старых рендеров (statTile, .dash-stat): плоско, без капса ── */
-.clear .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 12px; }
+.clear .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-top: 8px; }
 .clear .stat-tile, .clear .dash-stat {
-  background: var(--soft); border: 0; border-radius: var(--radius-lg); box-shadow: none; padding: 12px 14px;
+  background: var(--soft); border: 0; border-radius: 11px; box-shadow: none; padding: 9px 11px;
 }
-.clear .st-label, .clear .ds-label { font-size: 12.5px; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 400; }
-.clear .st-value, .clear .ds-value { font-size: 22px; font-weight: 600; letter-spacing: -.02em; color: var(--text); }
-.clear .st-value.pos, .clear .ds-value.pos { color: var(--green); }
-.clear .st-value.neg, .clear .ds-value.neg { color: var(--red-deep, var(--red)); }
-.clear .ds-note { font-size: 12px; color: var(--muted); }
+.clear .st-label, .clear .ds-label { font-size: 12.5px; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11.5px; }
+.clear .st-value, .clear .ds-value { font-size: 19px; font-weight: 600; letter-spacing: -.02em; color: var(--text); }
+.clear .st-value.pos, .clear .ds-value.pos { color: var(--green-deep); }
+.clear .st-value.neg, .clear .ds-value.neg { color: var(--red-deep); }
+.clear .ds-note { font-size: 11.5px; color: var(--muted); }
 .clear .ds-icon-box { display: none; }
 
 @media (max-width: 720px) {

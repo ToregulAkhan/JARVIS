@@ -1,66 +1,82 @@
-/* Боковое меню — по макету: 196px, капсула активного пункта, тема внизу.
+/* Боковое меню — по макету (синий вариант): 180px, капсула активного пункта,
+   тема внизу. Кнопка #sb-toggle сворачивает меню до значков (64px): класс
+   sb-collapsed на <html>, ставится в <head> до отрисовки.
    На ширине ≤820px меню становится строкой сверху (см. responsive.css). */
 #sidebar {
   position: fixed; top: 0; left: 0; bottom: 0;
-  width: 196px;
+  width: var(--sb-w);
   display: flex; flex-direction: column;
   background: var(--panel);
   border-right: 1px solid var(--line);
-  padding: 14px 10px;
-  overflow-y: auto;
+  padding: 12px 8px;
+  overflow-y: auto; overflow-x: hidden;
   z-index: 100;
+  transition: width var(--dur) var(--ease), background-color var(--dur) var(--ease);
 }
 
-/* ── Бренд: тёмная плитка «J» с золотой точкой ── */
+/* ── Шапка меню: бренд + кнопка сворачивания ── */
+.sb-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .sb-brand {
-  display: flex; align-items: center; gap: 10px;
-  padding: 4px 8px 12px;
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 2px 6px 10px;
 }
+.sb-brand > div { min-width: 0; }
 .sb-mark {
   position: relative;
-  width: 36px; height: 36px; flex: none;
+  width: 30px; height: 30px; flex: none;
   display: grid; place-items: center;
-  border-radius: 11px;
+  border-radius: 9px;
   background: var(--ink); color: var(--ink-t);
-  font-style: normal; font-weight: 700; font-size: 16px;
+  font-style: normal; font-weight: 700; font-size: 15px;
 }
 .sb-mark::after {
   content: "";
-  position: absolute; right: 6px; top: 6px;
-  width: 6px; height: 6px; border-radius: 50%;
+  position: absolute; right: 5px; top: 5px;
+  width: 5px; height: 5px; border-radius: 50%;
   background: var(--gold);
 }
-.sb-logo { display: block; font-size: 16px; font-weight: 600; color: var(--text); line-height: 1.2; }
-.sb-sub { display: block; font-size: 11.5px; color: var(--muted); }
+.sb-logo { display: block; font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.2; }
+.sb-sub { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.sb-toggle {
+  flex: none; width: 30px; height: 30px; padding: 0; margin-bottom: 8px;
+  display: grid; place-items: center;
+  border-radius: 9px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text-2);
+  cursor: pointer;
+}
+.sb-toggle:hover { color: var(--text); border-color: var(--muted); }
+.sb-toggle svg { width: 16px; height: 16px; transition: transform var(--dur) var(--ease); }
 
 /* ── Пункты меню ── */
 .sb-nav { display: flex; flex-direction: column; gap: 2px; }
 .sb-item {
-  display: flex; align-items: center; gap: 11px;
+  display: flex; align-items: center; gap: 9px;
   width: 100%;
   background: transparent;
   border: 0;
   border-radius: var(--radius-pill);
   color: var(--text-2);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 400;
   text-align: left;
-  padding: 8px 11px;
+  padding: 7px 10px;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 .sb-item .sb-ico {
   display: flex; align-items: center; justify-content: center;
-  width: 17px; height: 17px;
+  width: 15px; height: 15px;
   flex: none;
   color: inherit;
 }
 .sb-item .sb-ico svg { width: 100%; height: 100%; display: block; }
+.sb-label { white-space: nowrap; overflow: hidden; }
 .sb-item:hover { background: var(--soft); color: var(--text); }
 .sb-item.active { background: var(--ink); color: var(--ink-t); }
 
-/* ── Переключатель темы (низ меню): капсула .btn макета ── */
+/* ── Переключатель темы (низ меню): капсула .btn макета со значком луны ── */
 .sb-footer { margin-top: auto; padding-top: var(--space-3); }
 .theme-toggle {
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -69,17 +85,45 @@
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  padding: 9px 16px;
+  padding: 7px 13px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 .theme-toggle:hover { border-color: var(--line-strong); background: var(--soft); }
-/* Кружок-индикатор: тёмная тема — заполненный, светлая — золотой. */
-.theme-toggle-dot {
-  width: 10px; height: 10px; border-radius: 50%; flex: none;
-  background: var(--text);
-}
-:root[data-theme="light"] .theme-toggle-dot { background: var(--gold); }
+.theme-toggle-dot { display: grid; place-items: center; width: 16px; height: 16px; flex: none; color: inherit; }
+.theme-toggle-dot svg { width: 16px; height: 16px; display: block; }
 .theme-toggle-label { white-space: nowrap; }
+
+/* ── Свёрнутое меню (только на широком экране): 64px, только значки.
+   Цвета зависят от темы — токены --sbc-* в tokens.css: в светлой
+   светло-голубое, в тёмной тёмно-синее. ── */
+@media (min-width: 821px) {
+  html.sb-collapsed #sidebar {
+    width: var(--sb-w-collapsed);
+    background-color: var(--sbc-bg); background-image: var(--sbc-lines);
+    border-right-color: transparent;
+  }
+  html.sb-collapsed .sb-head { flex-direction: column; gap: 8px; }
+  html.sb-collapsed .sb-brand { padding: 2px 0 0; justify-content: center; }
+  html.sb-collapsed .sb-brand > div { display: none; }
+  html.sb-collapsed .sb-mark { background: var(--sbc-logo-bg); color: var(--sbc-logo-fg); }
+  html.sb-collapsed .sb-toggle svg { transform: rotate(180deg); }
+  html.sb-collapsed .sb-item { justify-content: center; padding: 9px 0; color: var(--sbc-ic); }
+  html.sb-collapsed .sb-item .sb-ico { width: 18px; height: 18px; }
+  html.sb-collapsed .sb-label { display: none; }
+  html.sb-collapsed .sb-item:hover { background: var(--sbc-hover); color: var(--sbc-ic-hover); }
+  html.sb-collapsed .sb-item.active { background: var(--sbc-act-bg); color: var(--sbc-act-ic); }
+  html.sb-collapsed .sb-toggle,
+  html.sb-collapsed .theme-toggle { background: var(--sbc-btn); border-color: var(--sbc-btn-line); color: var(--sbc-btn-ic); }
+  html.sb-collapsed .sb-toggle:hover,
+  html.sb-collapsed .theme-toggle:hover { background: var(--sbc-btn-hover); border-color: var(--sbc-btn-line); }
+  html.sb-collapsed .theme-toggle { padding: 8px 0; }
+  /* Кольцо фокуса, видимое на фоне свёрнутого меню в каждой теме. */
+  html.sb-collapsed #sidebar :focus-visible { outline-color: var(--sbc-focus); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #sidebar, .sb-toggle svg { transition: none; }
+}

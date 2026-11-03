@@ -6,35 +6,35 @@
 .clear .meta-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .clear .meta-chips .chip {
   background: rgba(127, 127, 127, .22); border: 0; border-radius: var(--radius-pill);
-  padding: 4px 10px; font-size: 12.5px; color: inherit;
+  padding: 3px 9px; font-size: 12px; color: inherit;
 }
 .clear .meta-chips .chip b { font-weight: 600; color: inherit; }
 .clear .now .meta-chips .chip { color: var(--ink-t); }
 /* Старый .sentiment-banner (градиент, рамка) сюда не протекает. */
-.clear .sentiment-banner { display: flex; align-items: center; gap: 10px; margin-top: 14px;
+.clear .sentiment-banner { display: flex; align-items: center; gap: 10px; margin-top: 10px;
   background: none; border: 0; padding: 0; box-shadow: none; color: inherit; }
 .clear .sentiment-banner .s-text { color: inherit; font-size: inherit; font-weight: inherit; }
 .clear .news-grid .sb-title { text-transform: none; letter-spacing: 0; color: var(--text); }
 .clear .sentiment-banner .s-icon { font-size: 30px; line-height: 1; }
-.clear .src-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.clear .src-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .clear .src-chip {
   display: inline-flex; align-items: center; gap: 4px; background: var(--soft); border: 0;
-  border-radius: var(--radius-pill); padding: 5px 11px; font-size: 12.5px; color: var(--text);
+  border-radius: var(--radius-pill); padding: 3px 9px; font-size: 12px; color: var(--text);
 }
 .clear .src-chip a { color: var(--text); text-decoration: none; }
 .clear .src-chip a:hover { text-decoration: underline; }
-.clear .src-chip .sc-icon { font-size: 11px; }
+.clear .src-chip .sc-icon { font-size: 11.5px; }
 .clear .src-chip-toggle { cursor: pointer; color: var(--text-2); }
-.clear .news-grid .q > p { margin-top: 8px; color: var(--text-2); font-size: 14px; }
-.clear .news-grid .q > p.n-source, .clear .n-source { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
-.clear .news-grid .q > h3.sb-title { margin-top: 14px; font-size: 14px; font-weight: 600; }
+.clear .news-grid .q > p { margin-top: 6px; color: var(--text-2); font-size: 13px; }
+.clear .news-grid .q > p.n-source, .clear .n-source { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.clear .news-grid .q > h3.sb-title { margin-top: 10px; font-size: 13.5px; font-weight: 600; }
 .clear .factor-block.green .why li::before { background: var(--green); }
 .clear .factor-block.red .why li::before { background: var(--red); }
 .clear .why li.muted { color: var(--muted); }
-.clear .news-list { display: grid; margin-top: 10px; }
+.clear .news-list { display: grid; margin-top: 8px; }
 .clear .news-item {
   display: grid; grid-template-columns: 92px 1fr; gap: 12px; align-items: start;
-  padding: 10px 0; border-top: 1px solid var(--line);
+  padding: 8px 0; border-top: 1px solid var(--line);
 }
 .clear .news-item:first-child { border-top: 0; }
 .clear .news-item .tag { justify-self: start; }
@@ -50,25 +50,25 @@
 #screen-cot #cot-status:empty { display: none; }
 #screen-cot .cot-index-controls { margin-top: 10px; align-self: flex-start; }
 #screen-cot .cot-index-controls button.primary { background: var(--ink); color: var(--ink-t); }
-.clear .cot-index-list { display: grid; gap: 12px; margin-top: 12px; }
-.clear .cot-index-item { background: var(--soft); border-radius: var(--radius-lg); padding: 12px 14px; }
-.clear .cot-index-item .ds-label { font-size: 12.5px; color: var(--muted); text-transform: none; letter-spacing: 0; }
-.clear .cot-index-item .ds-value { font-size: 18px; font-weight: 600; margin-top: 2px; }
-.clear .cot-index-item .ds-note { font-size: 12.5px; color: var(--text-2); }
+.clear .cot-index-list { display: grid; gap: 8px; margin-top: 8px; }
+.clear .cot-index-item { background: var(--soft); border-radius: 11px; padding: 9px 11px; }
+.clear .cot-index-item .ds-label { font-size: 11.5px; color: var(--muted); text-transform: none; letter-spacing: 0; }
+.clear .cot-index-item .ds-value { font-size: 17px; font-weight: 600; margin-top: 2px; }
+.clear .cot-index-item .ds-note { font-size: 12px; color: var(--text-2); }
 .clear .cot-index-meter {
-  position: relative; height: 12px; border-radius: 99px; margin-top: 14px;
+  position: relative; height: 12px; border-radius: 99px; margin-top: 12px;
   background: linear-gradient(to right, var(--panel) 0 20%, var(--gold-soft) 20% 80%, var(--panel) 80% 100%);
 }
 .clear .cot-index-marker {
   position: absolute; top: -5px; width: 4px; height: 22px; border-radius: 2px;
   background: var(--ink); transform: translateX(-50%);
 }
-.clear .cot-index-ticks { position: relative; height: 16px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.clear .cot-index-ticks { position: relative; height: 16px; margin-top: 6px; font-size: 11.5px; color: var(--muted); }
 .clear .cot-index-ticks span { position: absolute; transform: translateX(-50%); }
 .clear .cot-index-ticks span:first-child { transform: none; }
 .clear .cot-index-ticks span:last-child { transform: translateX(-100%); }
-.clear .cot-index-warning { color: var(--red-deep, var(--red)); }
-.clear .cot-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; margin-top: 8px; color: var(--text-2); }
+.clear .cot-index-warning { color: var(--red-deep); }
+.clear .cot-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; margin-top: 8px; color: var(--text-2); }
 .clear .cot-swatch { font-style: normal; font-weight: 700; margin-right: 4px; }
 /* Цифры последнего среза в тёмной карточке 1. */
 .clear .now .cot-stats > div { background: rgba(127, 127, 127, .2); }
@@ -76,13 +76,14 @@
 .clear .now .cot-stats small.cot-down, .clear .now .cot-stats small.cot-up { opacity: 1; font-weight: 600; }
 /* Старое #screen-cot .cot-down/.cot-up (cot.css) перебивается так же — через id. */
 #screen-cot .now .cot-stats small.cot-down, #screen-cot .now .cot-stats small.cot-up { color: var(--ink-t); }
-#screen-cot .cot-table .cot-down { color: var(--red-deep, var(--red)); }
+#screen-cot .cot-table .cot-up { color: var(--green-deep); }
+#screen-cot .cot-table .cot-down { color: var(--red-deep); }
 .clear .cot-chart svg { display: block; width: 100%; height: auto; margin-top: 8px; }
 .clear .cot-table-wrap { overflow-x: auto; }
 .clear .cot-table td, .clear .cot-table th { white-space: nowrap; }
-.clear .cot-up { color: var(--green); }
-.clear .cot-down { color: var(--red-deep, var(--red)); }
-#screen-cot .empty-card.q { padding: 18px 20px; }
+.clear .cot-up { color: var(--green-deep); }
+.clear .cot-down { color: var(--red-deep); }
+#screen-cot .empty-card.q { padding: 14px 16px; }
 
 /* ══ Календарь событий: строки .ev и теги — из clear.css ══ */
 #screen-calendar .ev .tag { justify-self: end; }
