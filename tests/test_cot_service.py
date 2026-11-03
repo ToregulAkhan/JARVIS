@@ -164,13 +164,53 @@ def test_latest_cot_summary_direction_and_missing_report(db_session, http):
     assert summary["change_net_position"] > 0
 
 
-def test_format_cot_line_ru_reflects_direction():
-    accumulating = {"report_date": "2026-09-15", "net_position": 250000,
-                     "change_net_position": 20000, "direction": "accumulating_longs"}
-    reducing = {"report_date": "2026-09-15", "net_position": 100000,
-                "change_net_position": -12000, "direction": "reducing_longs"}
+def _summary(change, direction, change_long=None, change_short=None):
+    return {"report_date": "2026-09-15", "net_position": 100000, "change_net_position": change,
+            "change_long": change_long, "change_short": change_short, "direction": direction}
+
+
+def test_format_cot_line_ru_names_what_moved_when_long_short_known():
+    # Net fell only because shorts grew: must NOT say longs were cut.
+    shorts_up = cot.format_cot_line_ru(_summary(-5000, "reducing_longs", 0, 5000))
+    assert "крупные спекулянты нарастили шорты: лонги 0, шорты +5 000, нетто -5 000" in shorts_up
+    assert "сократили лонги" not in shorts_up
+    assert shorts_up.endswith("→ осторожность")
+    # Both moved.
+    both = cot.format_cot_line_ru(_summary(-6100, "reducing_longs", -3000, 3100))
+    assert "сократили лонги и нарастили шорты: лонги -3 000, шорты +3 100, нетто -6 100" in both
+    # Net rose only because shorts were covered.
+    covered = cot.format_cot_line_ru(_summary(4000, "accumulating_longs", 0, -4000))
+    assert "сократили шорты" in covered and "нарастили лонги" not in covered
+    assert covered.endswith("→ ждут роста")
+
+
+def test_format_cot_line_ru_net_only_without_separate_data():
+    down = cot.format_cot_line_ru(_summary(-12000, "reducing_longs"))
+    assert down == "🏦 COT: чистая позиция крупных спекулянтов снизилась на 12 000 (отчёт 15.09) → осторожность"
+    up = cot.format_cot_line_ru(_summary(20000, "accumulating_longs"))
+    assert up == "🏦 COT: чистая позиция крупных спекулянтов выросла на 20 000 (отчёт 15.09) → ждут роста"
+    for line in (down, up):
+        assert "лонги" not in line
+
+
+def test_format_cot_line_ru_flat_unknown_and_none():
     assert cot.format_cot_line_ru(None) is None
-    assert "нарастили лонги" in cot.format_cot_line_ru(accumulating)
-    assert "ждут роста" in cot.format_cot_line_ru(accumulating)
-    assert "сократили лонги" in cot.format_cot_line_ru(reducing)
-    assert "осторожность" in cot.format_cot_line_ru(reducing)
+    assert cot.format_cot_line_ru(_summary(0, "flat", 0, 0)) == \
+        "🏦 COT: чистая позиция крупных спекулянтов не изменилась (отчёт 15.09)"
+    assert "неизвестно" in cot.format_cot_line_ru(_summary(None, "unknown"))
+
+
+def test_latest_cot_summary_long_short_deltas_from_previous_report(db_session, http):
+    http.return_value.json.return_value = [source_row(), source_row("2026-09-08", 280000)]
+    cot.backfill_cot_history(2, db_session)  # stores both weeks
+    summary = cot.latest_cot_summary(db_session, now=datetime.fromisoformat("2026-09-16T12:00:00"))
+    assert summary["change_long"] == 20000   # 280000 → 300000
+    assert summary["change_short"] == 0      # 50000 → 50000
+    assert "нарастили лонги: лонги +20 000, шорты 0, нетто +20 000" in cot.format_cot_line_ru(summary)
+
+
+def test_latest_cot_summary_without_previous_report_has_no_long_short(db_session, http):
+    cot.fetch_latest_cot(db_session)  # only the newest week is stored
+    summary = cot.latest_cot_summary(db_session, now=datetime.fromisoformat("2026-09-16T12:00:00"))
+    assert summary["change_long"] is None and summary["change_short"] is None
+    assert "выросла на 20 000" in cot.format_cot_line_ru(summary)

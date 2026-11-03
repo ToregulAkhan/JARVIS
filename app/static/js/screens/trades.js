@@ -110,10 +110,12 @@ Statistics, удаление сделки, форматирование дат.
       var lossRate = (o.win_rate_pct === null || o.win_rate_pct === undefined) ? null : Math.max(0, 100 - o.win_rate_pct);
       strip.innerHTML = "";
       strip.appendChild(summaryTile("🧮", "Всего сделок", String(total), null, null));
+      // Доля сделок — без знака «+» (это не результат, а процент от числа сделок).
+      var share = function (v) { return v.toFixed(1) + "%"; };
       strip.appendChild(summaryTile("📈", "Прибыльных", String(o.wins || 0),
-        (o.win_rate_pct === null || o.win_rate_pct === undefined) ? null : pct(o.win_rate_pct, 1), "pos"));
+        (o.win_rate_pct === null || o.win_rate_pct === undefined) ? null : share(o.win_rate_pct), "pos"));
       strip.appendChild(summaryTile("📉", "Убыточных", String(o.losses || 0),
-        lossRate === null ? null : pct(lossRate, 1), "neg"));
+        lossRate === null ? null : share(lossRate), "neg"));
       strip.appendChild(summaryTile("⚖️", "Средний RRR", (o.avg_rr === null || o.avg_rr === undefined) ? "—" : ("1:" + o.avg_rr.toFixed(2)), null, null));
       strip.appendChild(summaryTile("💰", "Итог, % по движению цены", pct(o.net_profit_pct), null, cls(o.net_profit_pct)));
     }).catch(function () { strip.innerHTML = ""; });

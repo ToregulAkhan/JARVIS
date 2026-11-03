@@ -82,7 +82,8 @@ test('порядок блоков: Обзор 1–6, Портфель 1–6, К�
   const d = w.document;
   assert.ok(d.querySelector('#screen-portfolio [data-screen="portfolio-deposit"]'));
   assert.ok(d.querySelector('#screen-portfolio [data-screen="portfolio-withdraw"]'));
-  assert.ok(d.getElementById('pf-export-btn'));
+  // Готового экспорта в API нет — кнопка скрыта, id сохранён.
+  assert.ok(d.getElementById('pf-export-btn').hidden);
   assert.ok(d.querySelector('#screen-dashboard [data-screen="trades-new"]'));
   // Скрытые «Движение средств» / «Пополнения всего» не выводятся.
   assert.ok(!d.getElementById('screen-portfolio').textContent.includes('Движение средств'));
@@ -321,4 +322,8 @@ test('Портфель: баланс, фраза, четыре плитки и �
   assert.equal($('pf-cum-ans').textContent, 'От $10000.00 до $10150.00.');
   assert.ok($('pf-recent').querySelector('table.tbl'));
   assert.ok(!$('pf-stats').textContent.includes('Пополнения'));
+  // Убыток в «Последних сделках» — со знаком минус, прибыль — с плюсом.
+  const recent = $('pf-recent').textContent;
+  assert.ok(recent.includes('−$50.00'), recent);
+  assert.ok(recent.includes('+$200.00'), recent);
 });

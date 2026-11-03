@@ -49,8 +49,9 @@ test('навигация и формы сохранены: data-screen, data-bac
   assert.deepEqual([...d.querySelectorAll('[data-pl]')].map((b) => b.dataset.pl), ['profit', 'loss']);
   assert.deepEqual([...d.querySelectorAll('[data-view]')].map((b) => b.dataset.view), ['grid-lg', 'grid-sm', 'list']);
   assert.ok(d.querySelectorAll('#screen-trades-new [data-nt-icon]').length >= 9);
-  // Кнопка галереи — как была (баг data-screen="screenshot" — отдельной задачей).
-  assert.ok(d.querySelector('#screen-screenshots [data-screen="screenshot"]'));
+  // «Добавить скриншот» ведёт на существующий экран анализа (он сохраняет снимок в галерею).
+  assert.ok(d.querySelector('#screen-screenshots [data-screen="trades-screenshot"]'));
+  assert.equal(d.querySelectorAll('[data-screen="screenshot"]').length, 0);
   // Поля и подписи связаны (доступность).
   for (const id of ['deposit-amount', 'withdraw-amount', 'screenshot-file', 'screenshot-desc']) {
     assert.ok(d.querySelector('label[for="' + id + '"]'), id);
@@ -72,4 +73,15 @@ test('итог сделок: проценты подписаны «по движ
   const strip = w.document.getElementById('trades-summary').textContent;
   assert.match(strip, /Итог, % по движению цены-0\.57%/);
   assert.ok(!strip.includes('Всего прибыль'));
+  // Доли прибыльных/убыточных — без знака «+».
+  assert.match(strip, /Прибыльных375\.0%/);
+  assert.match(strip, /Убыточных125\.0%/);
+  assert.ok(!strip.includes('+75.0%') && !strip.includes('+25.0%'), strip);
+});
+
+test('мёртвый контейнер #portfolio-content больше не ищется', () => {
+  const w = new JSDOM(HTML, { url: 'http://127.0.0.1:8010/', runScripts: 'outside-only' }).window;
+  w.eval(read('js/core/dom-helpers.js'));
+  assert.ok(!('portfolio' in w.JARVIS.resultContainers));
+  assert.ok(!read('js/core/dom-helpers.js').includes('portfolio-content'));
 });

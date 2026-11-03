@@ -623,16 +623,40 @@
     unknown: "динамика недоступна"
   };
 
+  // Числа как в Python: "6 100", знак "+"/"-".
+  function cotGroup(v) { return String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, " "); }
+  function cotSigned(v) { return (v > 0 ? "+" : v < 0 ? "-" : "") + cotGroup(v); }
+
+  // Что сдвинуло нетто: лонги, шорты или оба (по фактам, не по знаку нетто).
+  function cotLongShortWhat(change, dL, dS) {
+    var parts = change < 0
+      ? (dL < 0 ? ["сократили лонги"] : []).concat(dS > 0 ? ["нарастили шорты"] : [])
+      : (dL > 0 ? ["нарастили лонги"] : []).concat(dS < 0 ? ["сократили шорты"] : []);
+    return parts.length ? parts.join(" и ") : "изменили позиции";
+  }
+
   function cotLineJs(summary) {
     if (!summary) return null;
     var direction = COT_DIRECTION_RU[summary.direction] || COT_DIRECTION_RU.unknown;
+    var conclusion = direction.split("→").pop().trim();
     var dateParts = (summary.report_date || "").split("-");
     var reportDate = dateParts.length === 3 ? dateParts[2] + "." + dateParts[1] : "";
-    var verb = summary.direction === "accumulating_longs" ? "нарастили лонги"
-      : summary.direction === "reducing_longs" ? "сократили лонги"
-      : summary.direction === "flat" ? "сохраняют позицию без изменений"
-      : "изменение позиции неизвестно";
-    return "🏦 COT: крупные спекулянты " + verb + " (отчёт " + reportDate + ") → " + direction.split("→").pop().trim();
+    var change = summary.change_net_position;
+    var dL = summary.change_long, dS = summary.change_short;
+    if (summary.direction === "flat") {
+      return "🏦 COT: чистая позиция крупных спекулянтов не изменилась (отчёт " + reportDate + ")";
+    }
+    if (summary.direction === "unknown" || !change) {
+      return "🏦 COT: изменение позиции крупных спекулянтов неизвестно (отчёт " + reportDate + ") → " + conclusion;
+    }
+    var body;
+    if (dL !== null && dL !== undefined && dS !== null && dS !== undefined) {
+      body = "крупные спекулянты " + cotLongShortWhat(change, dL, dS) + ": лонги " + cotSigned(dL) +
+        ", шорты " + cotSigned(dS) + ", нетто " + cotSigned(change);
+    } else {
+      body = "чистая позиция крупных спекулянтов " + (change < 0 ? "снизилась" : "выросла") + " на " + cotGroup(change);
+    }
+    return "🏦 COT: " + body + " (отчёт " + reportDate + ") → " + conclusion;
   }
 
   // Та же подпись источника данных, что и в Telegram (зеркалит source_label

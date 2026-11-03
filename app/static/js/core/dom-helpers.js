@@ -44,7 +44,6 @@ window.JARVIS = window.JARVIS || {};
     "analysis":      document.getElementById("analysis-content"),
     "calendar":      document.getElementById("calendar-content"),
     "similar":       document.getElementById("similar-content"),
-    "portfolio":     document.getElementById("portfolio-content"),
     "deposit":       document.getElementById("deposit-result"),
     "withdraw":      document.getElementById("withdraw-result"),
     "trades":        document.getElementById("trades-content"),

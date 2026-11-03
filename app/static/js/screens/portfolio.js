@@ -521,7 +521,7 @@
         "<td class='num'>" + t.entry_price + "</td>" +
         "<td class='num'>" + (t.exit_price !== null && t.exit_price !== undefined ? t.exit_price : "—") + "</td>" +
         "<td class='num " + cls(resultPct) + "'>" + (resultPct !== null ? pct(resultPct) : "—") + "</td>" +
-        "<td class='num " + cls(resultAmt) + "'>" + (resultAmt !== null ? ((resultAmt >= 0 ? "+" : "") + "$" + money(Math.abs(resultAmt))) : "—") + "</td>" +
+        "<td class='num " + cls(resultAmt) + "'>" + (resultAmt !== null ? pfUsd(resultAmt) : "—") + "</td>" +
         "<td>" + _fmtDate(t.closed_at || t.opened_at) + "</td>";
       tbody.appendChild(tr);
     });
