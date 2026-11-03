@@ -280,8 +280,9 @@
       var preParts = [];
       if (ev.forecast) preParts.push("Прогноз " + ev.forecast);
       if (ev.previous) preParts.push("Пред. " + ev.previous);
-      if (ev.pre_hint) preParts.push(ev.pre_hint);
       if (preParts.length) lines.push("   " + preParts.join(" · "));
+      (ev.expectation_lines || []).forEach(function (line) { lines.push("   " + line); });
+      if (ev.pre_hint) lines.push("   " + ev.pre_hint);
       var crowdLine = formatCrowdLineRu(ev.crowd_sentiment);
       if (crowdLine) lines.push("   " + crowdLine);
     }
@@ -340,14 +341,15 @@
     return line;
   }
 
-  function calendarImpactTextJs(block) {
-    if (!block || !block.events || !block.events.length) {
-      if (block && block.feed_has_week_data === false) return "календарь этой недели ещё не загружен";
-      return "Важных событий на этой неделе нет";
-    }
-    var now = Date.now();
-    var events = block.events;
-    var lines = [];
+  // Display order — mirrors _calendar_display_items (app/market_analysis.py):
+  // feed events keep their own order (released simultaneous releases
+  // grouped); display-only manual events (app/manual_events.py) go into
+  // the upcoming part by date, after every feed event of the same date.
+  function calendarDisplayItemsJs(events, manual) {
+    var items = [];
+    var pending = (manual || []).slice().sort(function (a, b) {
+      return (a.date_key || "") < (b.date_key || "") ? -1 : (a.date_key || "") > (b.date_key || "") ? 1 : 0;
+    });
     var i = 0;
     while (i < events.length) {
       var ev = events[i];
@@ -356,15 +358,48 @@
         while (j + 1 < events.length && events[j + 1].released && events[j + 1].time_utc === ev.time_utc) {
           j++;
         }
+      } else {
+        while (pending.length && (pending[0].date_key || "") < (ev.date_key || "")) {
+          items.push({ kind: "manual", ev: pending.shift() });
+        }
       }
-      var group = events.slice(i, j + 1);
-      for (var k = 0; k < group.length; k++) {
-        lines.push(calendarEventLineJs(group[k], now));
-      }
-      lines = lines.concat(calendarGroupTrailerLinesJs(group));
+      items.push({ kind: "group", group: events.slice(i, j + 1) });
       i = j + 1;
     }
-    var hasCrowdSentiment = block.events.some(function (ev) { return !!ev.crowd_sentiment; });
+    pending.forEach(function (m) { items.push({ kind: "manual", ev: m }); });
+    return items;
+  }
+
+  // Manual event as text — mirrors _format_manual_event_lines. Display
+  // only: no time, countdown, numbers, expectation, verdict or reaction.
+  function manualEventLineJs(ev) {
+    var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
+    var lines = [starPrefix + "⏳ ⚪ " + ev.title + " — " + ev.date_local];
+    if (ev.note) lines.push("   " + ev.note);
+    lines.push("   ⚪ " + ev.verdict_label);
+    return lines.join("\n");
+  }
+
+  function calendarImpactTextJs(block) {
+    var manual = (block && block.manual_events) || [];
+    if (!block || ((!block.events || !block.events.length) && !manual.length)) {
+      if (block && block.feed_has_week_data === false) return "календарь этой недели ещё не загружен";
+      return "Важных событий на этой неделе нет";
+    }
+    var now = Date.now();
+    var events = block.events || [];
+    var lines = [];
+    calendarDisplayItemsJs(events, manual).forEach(function (item) {
+      if (item.kind === "manual") {
+        lines.push(manualEventLineJs(item.ev));
+        return;
+      }
+      for (var k = 0; k < item.group.length; k++) {
+        lines.push(calendarEventLineJs(item.group[k], now));
+      }
+      lines = lines.concat(calendarGroupTrailerLinesJs(item.group));
+    });
+    var hasCrowdSentiment = events.some(function (ev) { return !!ev.crowd_sentiment; });
     if (hasCrowdSentiment) {
       lines.push("💬 Это мнение рынка по новостям, не прогноз Jarvis");
     }
@@ -403,10 +438,14 @@
         main.appendChild(mkEl("div", "ma-row-sub", "⚪ " + ev.verdict_text));
         side.appendChild(mkEl("span", "ma-pill mute", "Без вердикта"));
       } else {
-        var prefixLower = emoji === "🔴" ? "плохо для золота" : emoji === "🟢" ? "хорошо для золота" : ev.verdict_text;
-        var mechLine = emoji + " " + prefixLower;
-        if (ev.mechanism) mechLine += ": " + ev.mechanism;
-        main.appendChild(mkEl("div", "ma-row-sub", mechLine));
+        // A bare ⚪ verdict ("в рамках ожиданий") with no mechanism would
+        // just repeat the pill's own text — show it once, in the pill.
+        if (emoji !== "⚪" || ev.mechanism) {
+          var prefixLower = emoji === "🔴" ? "плохо для золота" : emoji === "🟢" ? "хорошо для золота" : ev.verdict_text;
+          var mechLine = emoji + " " + prefixLower;
+          if (ev.mechanism) mechLine += ": " + ev.mechanism;
+          main.appendChild(mkEl("div", "ma-row-sub", mechLine));
+        }
         var pillClass = emoji === "🔴" ? "red" : emoji === "🟢" ? "green" : "mute";
         var pillLabel = emoji === "🔴" ? "Плохо для золота" : emoji === "🟢" ? "Хорошо для золота" : ev.verdict_text;
         side.appendChild(mkEl("span", "ma-pill " + pillClass, pillLabel));
@@ -415,12 +454,32 @@
       var preParts = [];
       if (ev.forecast) preParts.push("Прогноз " + ev.forecast);
       if (ev.previous) preParts.push("Пред. " + ev.previous);
-      if (ev.pre_hint) preParts.push(ev.pre_hint);
       if (preParts.length) main.appendChild(mkEl("div", "ma-row-sub", preParts.join(" · ")));
+      (ev.expectation_lines || []).forEach(function (line) {
+        main.appendChild(mkEl("div", "ma-row-sub", line));
+      });
+      if (ev.pre_hint) main.appendChild(mkEl("div", "ma-row-sub", ev.pre_hint));
       var deltaSeconds = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
       side.appendChild(mkEl("span", "ma-pill accent", formatCountdownRu(deltaSeconds)));
     }
 
+    row.appendChild(main);
+    row.appendChild(side);
+    return row;
+  }
+
+  // Ручное событие (app/manual_events.py) — только отображение: заголовок
+  // со звёздами, дата и заметка, справа серая плашка «без вердикта».
+  // Без времени, обратного отсчёта, чисел, ожидания и реакции.
+  function buildManualEventRow(ev) {
+    var row = mkEl("div", "ma-row");
+    var main = mkEl("div", "ma-row-main");
+    var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
+    main.appendChild(mkEl("div", "ma-row-title", starPrefix + ev.title));
+    var sub = ev.date_local + (ev.note ? " · " + ev.note : "");
+    main.appendChild(mkEl("div", "ma-row-sub", sub));
+    var side = mkEl("div", "ma-row-side");
+    side.appendChild(mkEl("span", "ma-pill mute", ev.verdict_label));
     row.appendChild(main);
     row.appendChild(side);
     return row;
@@ -443,29 +502,27 @@
 
     var body = mkEl("div", "ma-win-body");
     var events = calBlock.events || [];
+    var manual = calBlock.manual_events || [];
 
-    if (!events.length) {
+    if (!events.length && !manual.length) {
       var msg = (calBlock.feed_has_week_data === false)
         ? "Календарь этой недели ещё не загружен"
         : "Важных событий на этой неделе нет";
       body.appendChild(mkEl("div", "ma-note", msg));
     } else {
       var now = Date.now();
-      var i = 0;
       var shownExpectedLabel = false;
-      while (i < events.length) {
-        var ev = events[i];
-        var j = i;
-        if (ev.released) {
-          while (j + 1 < events.length && events[j + 1].released && events[j + 1].time_utc === ev.time_utc) {
-            j++;
-          }
-        }
-        var group = events.slice(i, j + 1);
-        if (!ev.released && !shownExpectedLabel) {
+      calendarDisplayItemsJs(events, manual).forEach(function (item) {
+        var upcoming = item.kind === "manual" || !item.group[0].released;
+        if (upcoming && !shownExpectedLabel) {
           body.appendChild(mkEl("div", "ma-group-label", "Ожидаются"));
           shownExpectedLabel = true;
         }
+        if (item.kind === "manual") {
+          body.appendChild(buildManualEventRow(item.ev));
+          return;
+        }
+        var group = item.group;
         group.forEach(function (member) {
           body.appendChild(buildCalendarEventRow(member, now));
           if (!member.released) {
@@ -476,8 +533,7 @@
         calendarGroupTrailerLinesJs(group).forEach(function (line) {
           body.appendChild(mkEl("div", "ma-note", line.replace(/^\s+/, "")));
         });
-        i = j + 1;
-      }
+      });
       var hasCrowdSentiment = events.some(function (ev) { return !!ev.crowd_sentiment; });
       if (hasCrowdSentiment) {
         body.appendChild(mkEl("div", "ma-note", "💬 Это мнение рынка по новостям, не прогноз Jarvis"));

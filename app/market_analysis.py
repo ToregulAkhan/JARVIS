@@ -67,8 +67,9 @@ from app.market_overview import (
 from app.technical_analysis import calculate_rsi
 from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events
 from app.calendar_actuals import source_feed_label
-from app.calendar_impact import classify_event, pre_release_hint, verdict_for_event
+from app.calendar_impact import classify_event, expectation_lines, pre_release_hint, verdict_for_event
 from app.calendar_crowd_sentiment import format_crowd_line_ru
+from app.manual_events import manual_events_for_week
 from app.news_market_context import REACTION_LABELS, measure_reaction
 from app.cot_service import format_cot_line_ru, latest_cot_summary
 
@@ -2606,6 +2607,12 @@ def _merge_combo_rows(rows: list[dict]) -> list[dict]:
         merged_row = dict(main)
         merged_row["display_title"] = combo_label(combo_id, [m["event"] for m in members])
         merged_row["stars"] = max(m["stars"] for m in members)
+        # Every member's own numbers — the merged row only displays the
+        # main member's, but the pre-release expectation is per indicator.
+        merged_row["members"] = [
+            {"event": m["event"], "forecast": m.get("forecast") or "", "previous": m.get("previous") or ""}
+            for m in members
+        ]
         merged.append(merged_row)
 
     for row in standalone:
@@ -2705,6 +2712,9 @@ def build_calendar_impact_block(
             "time_utc": row["time_utc"].isoformat(),
             "time_local": row["time"],
             "date_local": local_dt.strftime("%d.%m"),
+            # Local (Kazakhstan) date, sort key only — lets the renderers
+            # slot display-only manual events in by date (see manual_events).
+            "date_key": local_dt.strftime("%Y-%m-%d"),
             "forecast": row.get("forecast") or "",
             "previous": row.get("previous") or "",
             "actual": row.get("actual") or "",
@@ -2724,6 +2734,7 @@ def build_calendar_impact_block(
                 available=verdict["available"],
                 polarity=verdict["polarity"],
                 pre_hint=None,
+                expectation_lines=[],
             )
             if verdict["available"]:
                 direction = _VERDICT_EMOJI_TO_DIRECTION.get(verdict["emoji"], "NEUTRAL")
@@ -2735,6 +2746,13 @@ def build_calendar_impact_block(
                 verdict_emoji=None, verdict_text=None, mechanism=None, surprise=None,
                 available=False,
                 pre_hint=pre_release_hint(classify_event(row["event"]), row["currency"]),
+                expectation_lines=expectation_lines(
+                    row.get("members") or [{
+                        "event": row["event"], "forecast": row.get("forecast") or "",
+                        "previous": row.get("previous") or "",
+                    }],
+                    row["currency"],
+                ),
                 reaction=None,
             )
         events.append(entry)
@@ -2754,8 +2772,16 @@ def build_calendar_impact_block(
 
     monday_local, sunday_local = current_week_bounds(offset_hours, now_utc)
 
+    # ISOLATION BOUNDARY: hand-added macro events (app/manual_events.py) go
+    # into their OWN key, never into "events" — every computing consumer
+    # (actuals fill, "Толпа ждёт", reactions, false_breakout_risk_note →
+    # ai_summary) reads "events" only. Only the three renderers
+    # (_format_calendar_impact_ru, calendarImpactTextJs,
+    # buildCalendarEventsWindow) merge them in, for display.
+    manual_rows = manual_events_for_week(now_utc, offset_hours, monday_local, sunday_local)
+
     return {
-        "events": events, "generated_at_utc": now_utc.isoformat(),
+        "events": events, "manual_events": manual_rows, "generated_at_utc": now_utc.isoformat(),
         "feed_stale": feed_status["stale"], "feed_as_of_local": feed_as_of_local,
         "feed_has_week_data": feed_has_week_data,
         "week_start_local": monday_local.strftime("%d.%m"),
@@ -2885,10 +2911,12 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
             parts.append(f"Прогноз {ev['forecast']}")
         if ev["previous"]:
             parts.append(f"Пред. {ev['previous']}")
-        if ev.get("pre_hint"):
-            parts.append(ev["pre_hint"])
         if parts:
             lines.append("   " + " · ".join(parts))
+        for expectation_line in ev.get("expectation_lines") or []:
+            lines.append("   " + expectation_line)
+        if ev.get("pre_hint"):
+            lines.append("   " + ev["pre_hint"])
         crowd_line = format_crowd_line_ru(ev.get("crowd_sentiment"))
         if crowd_line:
             lines.append("   " + crowd_line)
@@ -2926,13 +2954,32 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
         header = "📅 <b>События недели</b>"
     if block and block.get("feed_stale") and block.get("feed_as_of_local"):
         header += f" (календарь от {block['feed_as_of_local']}, по Казахстану)"
-    if not block or not block.get("events"):
+    manual = (block or {}).get("manual_events") or []
+    if not block or (not block.get("events") and not manual):
         if block and not block.get("feed_has_week_data", True):
             return [header, "календарь этой недели ещё не загружен"]
         return [header, "Важных событий на этой неделе нет"]
     now_utc = now_utc or datetime.now(timezone.utc)
     lines = [header]
-    events = block["events"]
+    for kind, item in _calendar_display_items(block.get("events") or [], manual):
+        if kind == "manual":
+            lines.extend(_format_manual_event_lines(item))
+            continue
+        for member in item:
+            lines.extend(_format_calendar_event_line(member, now_utc))
+        lines.extend(_format_calendar_group_trailer_lines(item))
+    return lines
+
+
+def _calendar_display_items(events: list[dict], manual: list[dict]) -> list[tuple[str, object]]:
+    """Display order for the "События недели" block: feed events in their
+    own (unchanged) order, released simultaneous releases grouped; manual
+    (display-only) events go into the upcoming part by date — before the
+    first upcoming feed event with a LATER date, after every feed event of
+    the same date (they never push a feed event down). Mirrored by
+    calendarDisplayItemsJs in app/static/js/screens/analysis.js."""
+    items: list[tuple[str, object]] = []
+    pending = sorted(manual, key=lambda m: m.get("date_key") or "")
     i, n = 0, len(events)
     while i < n:
         ev = events[i]
@@ -2940,11 +2987,26 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
         if ev["released"]:
             while j + 1 < n and events[j + 1]["released"] and events[j + 1]["time_utc"] == ev["time_utc"]:
                 j += 1
-        group = events[i:j + 1]
-        for member in group:
-            lines.extend(_format_calendar_event_line(member, now_utc))
-        lines.extend(_format_calendar_group_trailer_lines(group))
+        else:
+            while pending and (pending[0].get("date_key") or "") < (ev.get("date_key") or ""):
+                items.append(("manual", pending.pop(0)))
+        items.append(("group", events[i:j + 1]))
         i = j + 1
+    items.extend(("manual", m) for m in pending)
+    return items
+
+
+def _format_manual_event_lines(ev: dict) -> list[str]:
+    """A display-only manual event (app/manual_events.py): stars, title and
+    date — no time of day, no countdown, no forecast/previous/actual, no
+    expectation, no verdict direction, no reaction, no "Толпа ждёт"."""
+    star_prefix = _STAR_EMOJI.get(ev.get("stars"))
+    header = f"{star_prefix} " if star_prefix else ""
+    header += f"⏳ ⚪ {ev['title']} — {ev['date_local']}"
+    lines = [header]
+    if ev.get("note"):
+        lines.append(f"   {ev['note']}")
+    lines.append(f"   ⚪ {ev['verdict_label']}")
     return lines
 
 

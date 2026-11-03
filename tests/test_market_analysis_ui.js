@@ -564,3 +564,181 @@ test('market_closed_banner replaces the price in the price card (pill, not a pla
   assert.ok(text.includes('Рынок закрыт (выходные)'), text);
   assert.ok(!text.includes('9999.99'), text);
 });
+
+test('an upcoming event renders the "Ожидание по прогнозу" line above "Толпа ждёт", hint after it', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'CPI m/m', country: 'США', currency: 'USD', stars: 3,
+        time_utc: '2099-01-01T13:30:00+00:00', time_local: '18:30', date_local: '01.01',
+        forecast: '0.3%', previous: '0.1%', actual: '', released: false,
+        expectation_lines: ['📌 Ожидание по прогнозу: прогноз 0.3% против пред. 0.1%, ускорение → давление на золото 🔴'],
+        pre_hint: 'факт > прогноза → 🔴, < → 🟢',
+        crowd_sentiment: { gold_direction: 'DOWN', reason: 'горячая инфляция', materials_count: 3, agree_count: 2 },
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  const iExp = text.indexOf('📌 Ожидание по прогнозу: прогноз 0.3% против пред. 0.1%');
+  const iHint = text.indexOf('факт > прогноза → 🔴, < → 🟢');
+  const iCrowd = text.indexOf('Толпа ждёт');
+  assert.ok(iExp >= 0 && iHint > iExp && iCrowd > iHint, text);
+});
+
+test('a two-star upcoming event renders every expectation line it carries', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'Average Hourly Earnings m/m + Unemployment Rate', country: 'США', currency: 'USD', stars: 2,
+        time_utc: '2099-01-01T13:30:00+00:00', time_local: '18:30', date_local: '01.01',
+        forecast: '0.4%', previous: '0.2%', actual: '', released: false,
+        expectation_lines: [
+          '📌 Ожидание по прогнозу (Average Hourly Earnings m/m): прогноз 0.4% против пред. 0.2%, ускорение → давление на золото 🔴',
+          '📌 Ожидание по прогнозу (Unemployment Rate): прогноз 4.3% против пред. 4.1%, рост → поддержка золоту 🟢',
+        ],
+        pre_hint: 'факт > прогноза → 🔴, < → 🟢',
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('(Average Hourly Earnings m/m): прогноз 0.4%'), text);
+  assert.ok(text.includes('(Unemployment Rate): прогноз 4.3%'), text);
+});
+
+test('no expectation line when the event carries none', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'CPI m/m', country: 'США', currency: 'USD', stars: 3,
+        time_utc: '2099-01-01T13:30:00+00:00', time_local: '18:30', date_local: '01.01',
+        forecast: '0.3%', previous: '', actual: '', released: false,
+        expectation_lines: [], pre_hint: 'факт > прогноза → 🔴, < → 🟢',
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(!text.includes('Ожидание по прогнозу'), text);
+});
+
+test('a released "в рамках ожиданий" verdict is printed once, not twice', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'CPI m/m', country: 'США', currency: 'USD', stars: 3,
+        time_utc: '2026-10-28T12:30:00+00:00', time_local: '17:30', date_local: '28.10',
+        forecast: '0.3%', previous: '0.2%', actual: '0.31%', released: true,
+        verdict_emoji: '⚪', verdict_text: 'в рамках ожиданий', available: true, mechanism: null,
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  const count = text.split('в рамках ожиданий').length - 1;
+  assert.equal(count, 1, text);
+});
+
+// --- Ручные события (app/manual_events.py): только отображение ---
+
+const MIDTERMS = {
+  manual: true, title: 'Выборы в Конгресс США (midterms)', stars: 3,
+  note: 'Итоги придут ночью и утром 04.11 по Казахстану, время зависит от подсчёта. Возможна повышенная волатильность.',
+  date_key: '2026-11-03', date_local: '03.11',
+  verdict_label: 'без вердикта: влияние на золото заранее не определено',
+};
+
+function feedEvent(title, dateKey, dateLocal, released, extra) {
+  return Object.assign({
+    title, country: 'США', currency: 'USD', stars: 2,
+    time_utc: released ? '2026-11-02T14:00:00+00:00' : '2099-01-01T14:00:00+00:00',
+    time_local: '19:00', date_local: dateLocal, date_key: dateKey,
+    forecast: '52.0', previous: '51.0', actual: released ? '55.5' : '', released,
+    verdict_emoji: released ? '🔴' : null, verdict_text: released ? 'выше прогноза' : null,
+    available: released, mechanism: released ? 'экономика сильнее ожиданий' : null,
+    expectation_lines: released ? [] : ['📌 Ожидание по прогнозу: прогноз 52.0 против пред. 51.0, рост → давление на золото 🔴'],
+    pre_hint: released ? null : 'факт > прогноза → 🔴, < → 🟢',
+  }, extra || {});
+}
+
+function findManualRow(root) {
+  const rows = [];
+  (function walk(el) {
+    if (el.className === 'ma-row' && flatten(el).includes('midterms')) rows.push(el);
+    (el.children || []).forEach(walk);
+  })(root);
+  return rows[0];
+}
+
+test('a manual event renders in "Ожидаются" with stars, note and a grey "без вердикта" pill', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        feedEvent('ISM Manufacturing PMI', '2026-11-02', '02.11', true),
+        feedEvent('JOLTS Job Openings', '2026-11-03', '03.11', false),
+        feedEvent('ISM Services PMI', '2026-11-04', '04.11', false),
+      ],
+      manual_events: [MIDTERMS],
+    },
+  }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  assert.ok(text.includes('⭐⭐⭐ Выборы в Конгресс США (midterms)'), text);
+  assert.ok(text.includes('Итоги придут ночью и утром 04.11 по Казахстану'), text);
+  const iLabel = text.indexOf('Ожидаются');
+  const iReleased = text.indexOf('ISM Manufacturing PMI');
+  const iJolts = text.indexOf('JOLTS Job Openings');
+  const iManual = text.indexOf('midterms');
+  const iServices = text.indexOf('ISM Services PMI');
+  // released first, then "Ожидаются"; same-date feed event stays before the manual one
+  assert.ok(iReleased < iLabel && iLabel < iJolts && iJolts < iManual && iManual < iServices, text);
+
+  const row = findManualRow(sb.root);
+  assert.ok(row, 'manual .ma-row not found');
+  const rowText = flatten(row);
+  assert.ok(rowText.includes('без вердикта: влияние на золото заранее не определено'), rowText);
+  for (const forbidden of ['Прогноз', 'Пред.', 'Факт', 'Ожидание по прогнозу', 'факт >', 'Плохо для золота',
+                           'Хорошо для золота', 'Реакция', 'Толпа ждёт', 'через']) {
+    assert.ok(!rowText.includes(forbidden), forbidden + ' in ' + rowText);
+  }
+  let pill = null;
+  (function walk(el) {
+    if (typeof el.className === 'string' && el.className.indexOf('ma-pill') === 0) pill = el;
+    (el.children || []).forEach(walk);
+  })(row);
+  assert.equal(pill && pill.className, 'ma-pill mute');
+});
+
+test('only manual events: the window shows "Ожидаются" + the row, not the "no events" note', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({ calendar_impact: { events: [], manual_events: [MIDTERMS] } }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(text.includes('Ожидаются'), text);
+  assert.ok(text.includes('midterms'), text);
+  assert.ok(!text.includes('Важных событий на этой неделе нет'), text);
+});
+
+test('no manual_events key keeps the feed rendering unchanged', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({
+    calendar_impact: { events: [feedEvent('ISM Services PMI', '2026-11-04', '04.11', false)] },
+  }));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  assert.ok(text.includes('ISM Services PMI'), text);
+  assert.ok(!text.includes('midterms'), text);
+});

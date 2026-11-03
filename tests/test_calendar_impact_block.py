@@ -79,7 +79,7 @@ def test_build_calendar_impact_block_not_released_has_pre_hint_and_no_reaction()
 
     ev = block["events"][0]
     assert ev["released"] is False
-    assert ev["pre_hint"] == "выше прогноза → 🔴, ниже → 🟢"
+    assert ev["pre_hint"] == "факт > прогноза → 🔴, < → 🟢"  # shortened hint
     assert ev["reaction"] is None
     assert ev["verdict_emoji"] is None
 
@@ -651,3 +651,85 @@ def test_week_header_shows_not_loaded_message_when_feed_missing(monkeypatch):
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     lines = ma._format_calendar_impact_ru(block, now)
     assert lines[1] == "календарь этой недели ещё не загружен"
+
+
+# --- "📌 Ожидание по прогнозу" для ожидаемых событий ---
+
+def test_two_star_upcoming_event_gets_expectation_line(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row("ISM Manufacturing PMI", 2, now + timedelta(hours=5), forecast="50.5", previous="49.0")]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    ev = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)["events"][0]
+    assert ev["stars"] == 2
+    assert ev["expectation_lines"] == [
+        "📌 Ожидание по прогнозу: прогноз 50.5 против пред. 49.0, рост → давление на золото 🔴"
+    ]
+
+
+def test_three_star_upcoming_event_gets_expectation_line(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row("CPI m/m", 3, now + timedelta(hours=5), forecast="0.3%", previous="0.1%")]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    ev = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)["events"][0]
+    assert len(ev["expectation_lines"]) == 1
+    assert "ускорение → давление на золото 🔴" in ev["expectation_lines"][0]
+
+
+def test_upcoming_event_without_previous_has_no_expectation_line(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row("CPI m/m", 3, now + timedelta(hours=5), forecast="0.3%", previous="")]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
+    assert block["events"][0]["expectation_lines"] == []
+    text = "\n".join(ma._format_calendar_event_line(block["events"][0], now))
+    assert "Ожидание" not in text
+
+
+def test_released_event_has_no_expectation_line(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row("CPI m/m", 3, now - timedelta(hours=1), forecast="0.3%", previous="0.1%", actual="0.4%")]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    ev = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)["events"][0]
+    assert ev["expectation_lines"] == []
+
+
+def test_composite_upcoming_event_gets_one_line_per_indicator(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    t = now + timedelta(hours=5)
+    rows = [
+        _row("Average Hourly Earnings m/m", 3, t, forecast="0.4%", previous="0.2%"),
+        _row("Unemployment Rate", 3, t, forecast="4.3%", previous="4.1%"),
+    ]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    events = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)["events"]
+    assert len(events) == 1
+    ev = events[0]
+    assert ev["title"] == "Average Hourly Earnings m/m + Unemployment Rate"
+    assert len(ev["expectation_lines"]) == 2
+    assert "(Average Hourly Earnings m/m)" in ev["expectation_lines"][0]
+    assert "🔴" in ev["expectation_lines"][0]
+    assert "(Unemployment Rate)" in ev["expectation_lines"][1]
+    assert "🟢" in ev["expectation_lines"][1]
+
+
+def test_text_order_expectation_then_hint_then_crowd(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row("CPI m/m", 3, now + timedelta(hours=5), forecast="0.3%", previous="0.1%")]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    ev = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)["events"][0]
+    ev["crowd_sentiment"] = {"gold_direction": "DOWN", "reason": "горячая инфляция",
+                             "materials_count": 3, "agree_count": 2}
+    text = "\n".join(ma._format_calendar_event_line(ev, now))
+    i_exp = text.index("📌 Ожидание по прогнозу")
+    i_hint = text.index("факт > прогноза → 🔴, < → 🟢")
+    i_crowd = text.index("🗣 Толпа ждёт")
+    assert i_exp < i_hint < i_crowd
+
+
+def test_released_pmi_one_point_above_forecast_is_red(monkeypatch):
+    now = datetime(2026, 10, 29, 13, 0, tzinfo=timezone.utc)
+    rows = [_row("ISM Manufacturing PMI", 2, now - timedelta(hours=1), forecast="54.5", previous="52.0", actual="55.5")]
+    monkeypatch.setattr(ma, "get_current_week_events", MagicMock(return_value=(rows, True)))
+    ev = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)["events"][0]
+    assert ev["verdict_emoji"] == "🔴"
+    assert ev["verdict_text"] == "выше прогноза"

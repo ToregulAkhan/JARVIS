@@ -3,7 +3,8 @@ import pytest
 
 from app.calendar_impact import (
     classify_event, parse_value, compute_surprise, pre_release_hint, verdict_for_event, event_star_level,
-    is_gdp_price_index_variant,
+    is_gdp_price_index_variant, expectation_for_event, expectation_lines,
+    EXPECTATION_PREFIX, INDEX_EPS_POINTS,
 )
 
 
@@ -114,8 +115,9 @@ def test_classify_event(title, expected):
 
 
 def test_pre_release_hint_text_per_polarity():
-    assert pre_release_hint("higher_bad") == "выше прогноза → 🔴, ниже → 🟢"
-    assert pre_release_hint("higher_good") == "выше прогноза → 🟢, ниже → 🔴"
+    # Shortened: the hint now follows the "📌 Ожидание по прогнозу" line.
+    assert pre_release_hint("higher_bad") == "факт > прогноза → 🔴, < → 🟢"
+    assert pre_release_hint("higher_good") == "факт > прогноза → 🟢, < → 🔴"
     assert "ставки" in pre_release_hint("rate_decision")
     assert pre_release_hint("tone_dependent") == "⚪ зависит от тона"
     assert pre_release_hint("unknown") is None
@@ -291,3 +293,112 @@ def test_verdict_tone_dependent_event():
     assert v["emoji"] == "⚪"
     assert v["text"] == "зависит от тона"
     assert v["available"] is True
+
+
+# --- expectation_for_event: прогноз против пред. (до выхода данных) ---
+
+def test_expectation_acceleration_is_pressure_on_gold():
+    e = expectation_for_event("CPI m/m", "0.3%", "0.1%")
+    assert e["emoji"] == "🔴"
+    assert e["text"] == "прогноз 0.3% против пред. 0.1%, ускорение → давление на золото 🔴"
+
+
+def test_expectation_deceleration_is_support_for_gold():
+    e = expectation_for_event("CPI m/m", "0.1%", "0.3%")
+    assert e["emoji"] == "🟢"
+    assert e["text"] == "прогноз 0.1% против пред. 0.3%, замедление → поддержка золоту 🟢"
+
+
+def test_expectation_flat_within_percent_threshold():
+    e = expectation_for_event("Core PCE Price Index m/m", "0.25%", "0.2%")
+    assert e["emoji"] == "⚪"
+    assert "≈" in e["text"] and "без явного смещения" in e["text"]
+    # exactly 0.1 п.п. is already a change (float-noise safe: 0.3 - 0.2)
+    assert expectation_for_event("CPI m/m", "0.3%", "0.2%")["emoji"] == "🔴"
+
+
+def test_expectation_unemployment_is_inverted():
+    up = expectation_for_event("Unemployment Rate", "4.3%", "4.1%")
+    assert up["emoji"] == "🟢"
+    assert up["text"] == "прогноз 4.3% против пред. 4.1%, рост → поддержка золоту 🟢"
+    down = expectation_for_event("Unemployment Rate", "3.9%", "4.1%")
+    assert down["emoji"] == "🔴"
+    assert "снижение → давление на золото 🔴" in down["text"]
+
+
+def test_expectation_jobless_claims_is_inverted_with_relative_threshold():
+    assert expectation_for_event("Initial Jobless Claims", "250K", "220K")["emoji"] == "🟢"
+    assert expectation_for_event("Initial Jobless Claims", "225K", "220K")["emoji"] == "⚪"  # +2.3% < 5%
+
+
+def test_expectation_pmi_uses_absolute_points():
+    assert INDEX_EPS_POINTS == 0.5
+    assert expectation_for_event("ISM Manufacturing PMI", "49.3", "49.0")["emoji"] == "⚪"
+    assert expectation_for_event("ISM Manufacturing PMI", "49.5", "49.0")["emoji"] == "🔴"
+    assert expectation_for_event("ISM Services PMI", "51.0", "52.0")["emoji"] == "🟢"
+
+
+def test_expectation_rate_decision_fed_and_non_usd():
+    assert "ожидается повышение ставки → давление на золото 🔴" in \
+        expectation_for_event("Federal Funds Rate", "4.75%", "4.50%")["text"]
+    assert expectation_for_event("Main Refinancing Rate", "2.75%", "2.50%", "EUR")["emoji"] == "🟢"
+
+
+@pytest.mark.parametrize("forecast,previous", [("", "0.2%"), ("0.3%", ""), (None, None), ("n/a", "0.2%")])
+def test_expectation_missing_forecast_or_previous_gives_nothing(forecast, previous):
+    assert expectation_for_event("CPI m/m", forecast, previous) is None
+    assert expectation_lines([{"event": "CPI m/m", "forecast": forecast, "previous": previous}]) == []
+
+
+def test_expectation_none_for_tone_dependent_and_unknown():
+    assert expectation_for_event("FOMC Statement", "1", "2") is None
+    assert expectation_for_event("Some Totally Unknown Indicator", "5", "4") is None
+
+
+def test_expectation_lines_single_event_has_no_label():
+    lines = expectation_lines([{"event": "CPI m/m", "forecast": "0.3%", "previous": "0.1%"}])
+    assert lines == [f"{EXPECTATION_PREFIX}: прогноз 0.3% против пред. 0.1%, ускорение → давление на золото 🔴"]
+
+
+def test_expectation_lines_composite_event_per_indicator():
+    members = [
+        {"event": "Average Hourly Earnings m/m", "forecast": "0.4%", "previous": "0.2%"},
+        {"event": "Unemployment Rate", "forecast": "4.3%", "previous": "4.1%"},
+    ]
+    lines = expectation_lines(members)
+    assert len(lines) == 2
+    assert lines[0].startswith(f"{EXPECTATION_PREFIX} (Average Hourly Earnings m/m): ")
+    assert lines[0].endswith("ускорение → давление на золото 🔴")
+    assert lines[1].startswith(f"{EXPECTATION_PREFIX} (Unemployment Rate): ")
+    assert lines[1].endswith("рост → поддержка золоту 🟢")
+
+
+def test_expectation_lines_composite_event_only_member_with_data():
+    members = [
+        {"event": "Average Hourly Earnings m/m", "forecast": "0.4%", "previous": ""},
+        {"event": "Unemployment Rate", "forecast": "4.3%", "previous": "4.1%"},
+    ]
+    lines = expectation_lines(members)
+    assert len(lines) == 1
+    assert "(Unemployment Rate)" in lines[0]
+
+
+# --- Проблема 2: PMI сравнивается в абсолютных пунктах ---
+
+def test_verdict_ism_pmi_one_point_above_is_red():
+    v = verdict_for_event("ISM Manufacturing PMI", "55.5", "54.5", "52.0")
+    assert v["emoji"] == "🔴"
+    assert v["text"] == "выше прогноза"
+
+
+def test_verdict_ism_pmi_within_half_point_is_in_line():
+    v = verdict_for_event("ISM Services PMI", "54.8", "54.5", "52.0")
+    assert v["emoji"] == "⚪"
+    assert v["text"] == "в рамках ожиданий"
+
+
+def test_verdict_non_index_absolute_rule_unchanged():
+    # 260K vs 250K is +4% — still in line under the 10% relative rule.
+    assert verdict_for_event("Non-Farm Payrolls", "260K", "250K", "200K")["emoji"] == "⚪"
+    # %-values keep the 0.1 п.п. rule.
+    assert verdict_for_event("CPI m/m", "0.35%", "0.3%", "0.2%")["emoji"] == "⚪"

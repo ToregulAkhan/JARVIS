@@ -289,13 +289,46 @@ def parse_value(raw: str | None) -> tuple[float, str] | None:
     return (number * multiplier, "count")
 
 
-def compute_surprise(actual_raw: str | None, forecast_raw: str | None) -> dict | None:
+# ---------------------------------------------------------------------------
+# Thresholds — the ONE place both the post-release verdict (compute_surprise)
+# and the pre-release expectation (expectation_for_event) read them from.
+# ---------------------------------------------------------------------------
+# Verdict, %-values: |actual - forecast| below this is "в рамках ожиданий".
+VERDICT_EPS_PERCENT_PP = 0.1
+# Verdict, absolute values (non-index): below this share of |forecast|.
+VERDICT_EPS_RELATIVE = 0.10
+# Diffusion indexes (ISM / PMI): absolute points, for BOTH the verdict and
+# the expectation — a 10%/5% relative band on a ~50-point index is 2.5-5
+# points wide and hid real surprises (ISM 55.5 vs 54.5 came out "⚪").
+INDEX_EPS_POINTS = 0.5
+# Expectation (forecast vs previous), %-values: below this is "прогноз ≈ пред.".
+EXPECTATION_EPS_PERCENT_PP = 0.1
+# Expectation, other absolute values: below this share of |previous|.
+EXPECTATION_EPS_RELATIVE = 0.05
+
+_INDEX_KEYWORDS: tuple[str, ...] = ("ism manufacturing", "ism services", "pmi")
+
+
+def is_index_event(title: str | None) -> bool:
+    """ISM Manufacturing/Services and other PMI-style diffusion indexes —
+    compared in absolute index points (INDEX_EPS_POINTS), not relatively."""
+    title_lower = (title or "").lower()
+    return any(keyword in title_lower for keyword in _INDEX_KEYWORDS)
+
+
+def _abs_diff(diff: float) -> float:
+    # Rounded so float noise (0.3 - 0.2 = 0.0999…) can't flip a boundary case.
+    return round(abs(diff), 9)
+
+
+def compute_surprise(actual_raw: str | None, forecast_raw: str | None, title: str | None = None) -> dict | None:
     """Compare ACTUAL to FORECAST. Returns None if either side is missing
     or unparseable — callers must show "факт ещё не доступен", never guess.
 
     "in_line" (⚪, within tolerance) is:
-      - |actual - forecast| < 0.1 percentage points for %-denominated values
-      - |actual - forecast| < 10% of |forecast| for absolute values
+      - |actual - forecast| < VERDICT_EPS_PERCENT_PP for %-denominated values
+      - |actual - forecast| < INDEX_EPS_POINTS for ISM/PMI indexes (`title`)
+      - |actual - forecast| < VERDICT_EPS_RELATIVE of |forecast| otherwise
     """
     actual = parse_value(actual_raw)
     forecast = parse_value(forecast_raw)
@@ -305,9 +338,11 @@ def compute_surprise(actual_raw: str | None, forecast_raw: str | None) -> dict |
     forecast_val, _ = forecast
     diff = actual_val - forecast_val
     if unit == "percent":
-        in_line = abs(diff) < 0.1
+        in_line = abs(diff) < VERDICT_EPS_PERCENT_PP
+    elif is_index_event(title):
+        in_line = _abs_diff(diff) < INDEX_EPS_POINTS
     else:
-        in_line = abs(forecast_val) > 0 and abs(diff) / abs(forecast_val) < 0.10
+        in_line = abs(forecast_val) > 0 and abs(diff) / abs(forecast_val) < VERDICT_EPS_RELATIVE
         if forecast_val == 0:
             in_line = actual_val == 0
     return {
@@ -330,9 +365,9 @@ def pre_release_hint(polarity: Polarity, currency: str = "USD") -> str | None:
     the OPPOSITE way from a Fed hike/cut (see that function's docstring).
     """
     if polarity == "higher_bad":
-        return "выше прогноза → 🔴, ниже → 🟢"
+        return "факт > прогноза → 🔴, < → 🟢"
     if polarity == "higher_good":
-        return "выше прогноза → 🟢, ниже → 🔴"
+        return "факт > прогноза → 🟢, < → 🔴"
     if polarity == "rate_decision":
         is_fed = (currency or "USD").upper() == "USD"
         if is_fed:
@@ -405,7 +440,7 @@ def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | No
         return {"emoji": "⚪", "text": "без изменений, как и ожидалось", "mechanism": None,
                 "surprise": None, "available": True, "polarity": polarity}
 
-    surprise = compute_surprise(actual_raw, forecast_raw)
+    surprise = compute_surprise(actual_raw, forecast_raw, title)
     if surprise is None:
         return {"emoji": "⚪", "text": "нет прогноза для сравнения", "mechanism": None,
                 "surprise": None, "available": True, "polarity": polarity}
@@ -425,3 +460,78 @@ def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | No
     text = "выше прогноза" if surprise["direction"] == "above" else "ниже прогноза"
     return {"emoji": emoji, "text": text, "mechanism": mechanism,
             "surprise": surprise, "available": True, "polarity": polarity}
+
+
+# ---------------------------------------------------------------------------
+# Pre-release EXPECTATION: what the consensus forecast itself implies for
+# gold, read off FORECAST vs PREVIOUS with the same direction rules as
+# verdict_for_event() (incl. the higher_good inversion for unemployment /
+# jobless claims and the non-USD rate-decision flip). It is an expectation
+# by forecast, never a prediction of the actual print.
+# ---------------------------------------------------------------------------
+EXPECTATION_PREFIX = "📌 Ожидание по прогнозу"
+_CHANGE_METRIC_RE = re.compile(r"\b[mqy]/[mqy]\b", re.IGNORECASE)
+
+
+def _expectation_is_flat(diff: float, previous_val: float, unit: str, title: str) -> bool:
+    if unit == "percent":
+        return _abs_diff(diff) < EXPECTATION_EPS_PERCENT_PP
+    if is_index_event(title):
+        return _abs_diff(diff) < INDEX_EPS_POINTS
+    if previous_val == 0:
+        return diff == 0
+    return _abs_diff(diff) / abs(previous_val) < EXPECTATION_EPS_RELATIVE
+
+
+def expectation_for_event(title: str, forecast_raw: str | None, previous_raw: str | None,
+                          currency: str = "USD") -> dict | None:
+    """{"emoji": "🔴"|"🟢"|"⚪", "text": str} or None when there's nothing
+    honest to say: FORECAST or PREVIOUS missing/unparseable, mismatched
+    units, or an event without a numeric direction rule (tone-dependent /
+    unknown)."""
+    polarity = classify_event(title)
+    if polarity not in ("higher_bad", "higher_good", "rate_decision"):
+        return None
+    forecast = parse_value(forecast_raw)
+    previous = parse_value(previous_raw)
+    if forecast is None or previous is None or forecast[1] != previous[1]:
+        return None
+    forecast_val, unit = forecast
+    previous_val = previous[0]
+    diff = forecast_val - previous_val
+    f_txt, p_txt = str(forecast_raw).strip(), str(previous_raw).strip()
+
+    if _expectation_is_flat(diff, previous_val, unit, title):
+        return {"emoji": "⚪", "text": f"прогноз {f_txt} ≈ пред. {p_txt} → ⚪ без явного смещения"}
+
+    up = diff > 0
+    if polarity == "rate_decision":
+        is_fed = (currency or "USD").upper() == "USD"
+        word = "ожидается повышение ставки" if up else "ожидается снижение ставки"
+        emoji = ("🔴" if is_fed else "🟢") if up else ("🟢" if is_fed else "🔴")
+    else:
+        if _CHANGE_METRIC_RE.search(title or ""):
+            word = "ускорение" if up else "замедление"
+        else:
+            word = "рост" if up else "снижение"
+        emoji = "🔴" if up == (polarity == "higher_bad") else "🟢"
+    effect = "давление на золото" if emoji == "🔴" else "поддержка золоту"
+    return {"emoji": emoji, "text": f"прогноз {f_txt} против пред. {p_txt}, {word} → {effect} {emoji}"}
+
+
+def expectation_lines(members: list[dict], currency: str = "USD") -> list[str]:
+    """One "📌 Ожидание по прогнозу" line per indicator that has BOTH a
+    forecast and a previous. `members` are {"event","forecast","previous"}
+    dicts — a combo row (e.g. "Average Hourly Earnings m/m + Unemployment
+    Rate") passes all its members and each line is labelled with its own
+    indicator; a plain event passes itself and gets an unlabelled line."""
+    labelled = len(members) > 1
+    lines: list[str] = []
+    for member in members:
+        result = expectation_for_event(member.get("event", ""), member.get("forecast"),
+                                       member.get("previous"), currency)
+        if result is None:
+            continue
+        prefix = f"{EXPECTATION_PREFIX} ({member['event']})" if labelled else EXPECTATION_PREFIX
+        lines.append(f"{prefix}: {result['text']}")
+    return lines
