@@ -887,3 +887,67 @@ def test_build_scenarios_prompt_instructs_zone_role_must_carry_its_own_numbers()
     prompt = _build_scenarios_prompt({"price": 4017.72, "scenarios": []})
     assert "сопротивление" in prompt.lower()
     assert "never swap them" in prompt.lower()
+
+
+# ---------------------------------------------------------------------------
+# Report 04.11: "сценарий имеет наибольший вес … благодаря триггеру …" is
+# false causality — the weight comes from TF alignment / zone strength,
+# never from the trigger. Dropped and replaced by a neutral statement.
+# ---------------------------------------------------------------------------
+
+def _payload_0411():
+    return _scenarios_payload(
+        ("Бычий сценарий", 15, "закрытие 4H/D1 выше 4098.87"),
+        ("Медвежий сценарий", 49, "закрытие 4H/D1 ниже 4029.98"),
+        ("Боковик (диапазон)", 23, "удержание диапазона 4029.98-4098.87"),
+        ("Альтернативный сценарий (разворот от HTF-зоны)", 13, "отказ от зоны 4150.52-4164.30 (Daily) после теста и закрытие ниже неё"),
+    )
+
+
+def test_sentence_violation_flags_weight_explained_by_trigger():
+    from app.market_analysis import _sentence_attributes_weight_to_trigger, _sentence_violation
+
+    bad = "Медвежий сценарий имеет наибольший вес (49%) благодаря триггеру — закрытию 4H/D1 ниже 4029.98."
+    assert _sentence_attributes_weight_to_trigger(bad)
+    assert _sentence_violation(bad, _payload_0411()) is not None
+    assert _sentence_attributes_weight_to_trigger("Вес бычьего выше из-за пробоя 4098.87.")
+    # Neutral statements are left alone.
+    assert not _sentence_attributes_weight_to_trigger("Наибольший вес — медвежий сценарий (49%).")
+    assert not _sentence_attributes_weight_to_trigger("Медвежий сценарий включится при закрытии ниже 4029.98.")
+    assert not _sentence_attributes_weight_to_trigger("Весь диапазон удерживается из-за пробоя вверх.")
+
+
+def test_drop_flawed_sentences_replaces_false_weight_causality_with_neutral_line():
+    text = (
+        "Медвежий сценарий имеет наибольший вес (49%) благодаря триггеру — закрытию 4H/D1 ниже 4029.98. "
+        "Бычий сценарий возможен (15%) при закрытии выше 4098.87."
+    )
+    fixed = _drop_flawed_sentences(text, "fallback", _payload_0411())
+    assert "благодаря" not in fixed
+    assert fixed.startswith(
+        "Наибольший вес — медвежий сценарий (49%); он включится при закрытии 4H/D1 ниже 4029.98."
+    )
+    assert "Бычий сценарий возможен (15%)" in fixed
+
+
+def test_drop_flawed_sentences_main_summary_payload_also_neutralized():
+    # The main technical summary carries scenarios under "сценарии".
+    payload = {"сценарии": [
+        {"name": "Боковик (диапазон)", "probability_pct": 49, "trigger": "удержание диапазона 4029.98-4098.87"},
+        {"name": "Бычий сценарий", "probability_pct": 23, "trigger": "закрытие 4H/D1 выше 4098.87"},
+    ]}
+    text = "Структура смешанная. Боковик получает больший вес за счёт триггера удержания диапазона."
+    fixed = _drop_flawed_sentences(text, "fallback", payload)
+    assert fixed == (
+        "Структура смешанная. Наибольший вес — боковик (диапазон) (49%); "
+        "он включится при удержании диапазона 4029.98-4098.87."
+    )
+
+
+def test_drop_flawed_sentences_tie_drops_without_neutral_line():
+    payload = _scenarios_payload(
+        ("Бычий сценарий", 40, "закрытие 4H/D1 выше 4098.87"),
+        ("Медвежий сценарий", 40, "закрытие 4H/D1 ниже 4029.98"),
+    )
+    text = "Бычий сценарий имеет наибольший вес благодаря триггеру выше 4098.87. Структура смешанная."
+    assert _drop_flawed_sentences(text, "fallback", payload) == "fallback"

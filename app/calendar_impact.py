@@ -295,16 +295,22 @@ def parse_value(raw: str | None) -> tuple[float, str] | None:
 # ---------------------------------------------------------------------------
 # Verdict, %-values: |actual - forecast| below this is "в рамках ожиданий".
 VERDICT_EPS_PERCENT_PP = 0.1
+# Absolute values (non-%, non-index): ONE relative band for both the
+# verdict (|actual - forecast| / |forecast|) and the expectation line
+# (|forecast - previous| / |previous|). Two different bands (10% vs 5%)
+# made "≈" and "в рамках ожиданий" disagree (JOLTS 7.523M vs 7.15M, +5.2%,
+# came out ⚪ in the verdict).
+RELATIVE_EPS = 0.05
 # Verdict, absolute values (non-index): below this share of |forecast|.
-VERDICT_EPS_RELATIVE = 0.10
+VERDICT_EPS_RELATIVE = RELATIVE_EPS
 # Diffusion indexes (ISM / PMI): absolute points, for BOTH the verdict and
-# the expectation — a 10%/5% relative band on a ~50-point index is 2.5-5
+# the expectation — a 5% relative band on a ~50-point index is 2.5
 # points wide and hid real surprises (ISM 55.5 vs 54.5 came out "⚪").
 INDEX_EPS_POINTS = 0.5
 # Expectation (forecast vs previous), %-values: below this is "прогноз ≈ пред.".
 EXPECTATION_EPS_PERCENT_PP = 0.1
 # Expectation, other absolute values: below this share of |previous|.
-EXPECTATION_EPS_RELATIVE = 0.05
+EXPECTATION_EPS_RELATIVE = RELATIVE_EPS
 
 _INDEX_KEYWORDS: tuple[str, ...] = ("ism manufacturing", "ism services", "pmi")
 

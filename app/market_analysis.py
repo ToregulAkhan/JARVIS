@@ -1389,8 +1389,15 @@ def _nearest_zone(zones: list[dict], current_price: float, side: str) -> dict | 
     return max(candidates, key=lambda z: z["mid"]) if candidates else None
 
 
+# A target must sit at least this many ATR(D1) beyond the previous level
+# (the trigger edge for target1, target1 for target2). A zone edge a few
+# points past the trigger is not a meaningful target — it is skipped.
+_MIN_TARGET_GAP_ATR = 0.5
+
+
 def _next_chain_candidate(
     zones: list[dict], last_price: float, trigger_edge: float, side: str, max_dist: float, exclude_key,
+    min_gap: float = 0.0,
 ) -> tuple[float, tuple[float, float]] | None:
     """
     The nearest usable target beyond `last_price`, among zones OTHER than
@@ -1401,8 +1408,9 @@ def _next_chain_candidate(
     `last_price`; if it only overlaps (near edge not beyond yet), its FAR
     edge is used instead, since the near edge isn't a meaningfully new
     level. Nothing further than `max_dist` from `trigger_edge` is
-    considered. Returns (value, zone_key) so the caller can track which
-    zone to exclude next, or None if nothing qualifies.
+    considered, nor anything closer than `min_gap` to `last_price` (such
+    zones are skipped). Returns (value, zone_key) so the caller can track
+    which zone to exclude next, or None if nothing qualifies.
     """
     best: float | None = None
     best_key: tuple[float, float] | None = None
@@ -1418,6 +1426,8 @@ def _next_chain_candidate(
         near_beyond = near > last_price if side == "above" else near < last_price
         value = near if near_beyond else far
         if abs(value - trigger_edge) > max_dist:
+            continue
+        if abs(value - last_price) < min_gap:
             continue
         if best is None or (side == "above" and value < best) or (side == "below" and value > best):
             best = value
@@ -1435,7 +1445,10 @@ def _chain_targets(
     from a DIFFERENT zone than the previous one when a separate zone
     qualifies within range — the far edge of the zone the previous target
     came from is only a fallback once no other zone is available. No
-    target may sit further than 3xATR(D1) from the trigger edge.
+    target may sit further than 3xATR(D1) from the trigger edge, and none
+    may sit closer than _MIN_TARGET_GAP_ATR x ATR(D1) to the previous level
+    (trigger edge for target1, target1 for target2) — closer zones are
+    skipped.
 
     If NO zone qualifies at all for a given target (neither another zone
     nor the ref zone's far edge), fall back to the trigger edge offset by
@@ -1446,13 +1459,14 @@ def _chain_targets(
     INTO the zone from below). "below": mirrored.
     """
     max_dist = 3 * atr if atr else current_price * 0.03
+    min_gap = _MIN_TARGET_GAP_ATR * atr if atr else 0.0
     trigger_edge = start_zone["high"] if side == "above" else start_zone["low"]
     targets: list[tuple[float | None, bool]] = []
     last_price = trigger_edge
     ref_key = _zone_key(start_zone)
 
     for i in range(count):
-        found = _next_chain_candidate(zones, last_price, trigger_edge, side, max_dist, ref_key)
+        found = _next_chain_candidate(zones, last_price, trigger_edge, side, max_dist, ref_key, min_gap)
         if found is None:
             # Fallback #1: the far edge of the zone the previous target came
             # from, since no OTHER zone qualifies within range.
@@ -1461,13 +1475,22 @@ def _chain_targets(
             if ref_zone is not None:
                 far_edge = ref_zone["high"] if side == "above" else ref_zone["low"]
                 beyond_ok = far_edge > last_price if side == "above" else far_edge < last_price
-                if not (beyond_ok and abs(far_edge - trigger_edge) <= max_dist):
+                if not (
+                    beyond_ok
+                    and abs(far_edge - trigger_edge) <= max_dist
+                    and abs(far_edge - last_price) >= min_gap
+                ):
                     far_edge = None
             if far_edge is None:
                 # Fallback #2: N×ATR(D1) from the trigger edge itself.
                 if atr:
                     sign = 1 if side == "above" else -1
-                    atr_target = round(trigger_edge + sign * (i + 1) * atr, 2)
+                    atr_target = trigger_edge + sign * (i + 1) * atr
+                    if sign * (atr_target - last_price) < min_gap:
+                        # target1 came from a zone already past trigger±N·ATR:
+                        # keep this target a full ATR beyond the previous one.
+                        atr_target = last_price + sign * atr
+                    atr_target = round(atr_target, 2)
                     targets.append((atr_target, True))
                     last_price = atr_target
                     continue
@@ -2429,6 +2452,65 @@ def _sentence_misattributes_ob_beyond_target_as_trigger(sentence: str, data: dic
     return False
 
 
+# "сценарий имеет наибольший вес … благодаря триггеру …" — false
+# causality: the weight comes from timeframe alignment and zone strength
+# (_scenario_probabilities), never from the trigger. A weight claim plus a
+# causal connector plus a trigger/breakout word in the SAME sentence is
+# dropped and replaced by the neutral _neutral_top_weight_sentence().
+_WEIGHT_CLAIM_RE = re.compile(
+    r"(?:наи)?больш\w*\s+вес\w*|вес\w*\s+(?:выше|больше)|(?<!\w)вес(?:а|у|ом|е)?(?!\w)",
+    re.IGNORECASE,
+)
+_CAUSAL_CONNECTOR_RE = re.compile(
+    r"благодаря|из-за|за\s+сч[её]т|поскольку|так\s+как|потому\s+что|ввиду|вследствие"
+    r"|обусловлен\w*|объясня\w*|обеспечива\w*|обеспечен\w*",
+    re.IGNORECASE,
+)
+_TRIGGER_WORD_RE = re.compile(r"триггер\w*|trigger|пробо\w*|закрыти\w*", re.IGNORECASE)
+_FALSE_WEIGHT_CAUSALITY_REASON = "scenario weight attributed to its trigger (false causality)"
+
+
+def _sentence_attributes_weight_to_trigger(sentence: str) -> bool:
+    """True if `sentence` explains a scenario's WEIGHT by its trigger
+    ("наибольший вес … благодаря триггеру …", "вес выше из-за пробоя …")."""
+    return bool(
+        _WEIGHT_CLAIM_RE.search(sentence)
+        and _CAUSAL_CONNECTOR_RE.search(sentence)
+        and _TRIGGER_WORD_RE.search(sentence)
+    )
+
+
+_TRIGGER_PREPOSITIONAL = (
+    (re.compile(r"^закрытие(?!\w)", re.IGNORECASE), "закрытии"),
+    (re.compile(r"^удержание(?!\w)", re.IGNORECASE), "удержании"),
+    (re.compile(r"^отказ(?!\w)", re.IGNORECASE), "отказе"),
+    (re.compile(r"(?<!\w)и закрытие(?!\w)", re.IGNORECASE), "и закрытии"),
+)
+
+
+def _neutral_top_weight_sentence(data: dict) -> str | None:
+    """«Наибольший вес — {сценарий} ({X}%); он включится при {триггер}.»
+    for the single top-weighted scenario, or None on a tie / no data
+    (then the flawed sentence is simply dropped)."""
+    scenarios = _payload_scenarios(data)
+    if not scenarios:
+        return None
+    max_prob = max(sc.get("probability_pct", 0) for sc in scenarios)
+    top = [sc for sc in scenarios if sc.get("probability_pct", 0) == max_prob]
+    if len(top) != 1:
+        return None
+    name = (top[0].get("name") or "").strip()
+    if not name:
+        return None
+    name = name[0].lower() + name[1:]
+    trigger = (top[0].get("trigger") or "").strip()
+    if not trigger or trigger.startswith("недостаточно"):
+        return f"Наибольший вес — {name} ({max_prob}%)."
+    for rx, repl in _TRIGGER_PREPOSITIONAL:
+        trigger = rx.sub(repl, trigger)
+    return f"Наибольший вес — {name} ({max_prob}%); он включится при {trigger}."
+
+
 def _sentence_violation(sentence: str, data: dict) -> str | None:
     """Reason to drop `sentence` from an AI summary, or None if it's
     clean. Checked as ONE pass so an uncertain edge case (e.g. a
@@ -2445,6 +2527,8 @@ def _sentence_violation(sentence: str, data: dict) -> str | None:
         return "liquidity/OB blamed for range stability"
     if _sentence_misattributes_ob_beyond_target_as_trigger(sentence, data):
         return "OB/FVG beyond target1 misstated as trigger condition"
+    if _sentence_attributes_weight_to_trigger(sentence):
+        return _FALSE_WEIGHT_CAUSALITY_REASON
     if _sentence_has_wrong_position_claim(sentence, data):
         return "wrong above/below claim"
     if _sentence_has_wrong_zone_role_claim(sentence, data):
@@ -2467,11 +2551,20 @@ def _drop_flawed_sentences(text: str, fallback: str, data: dict) -> str:
     sentences = re.split(r"(?<=[.!?])\s+", text.strip())
     kept: list[str] = []
     dropped_any = False
+    neutral_used = False
     for sentence in sentences:
         reason = _sentence_violation(sentence, data)
         if reason:
             logger.warning("AI market_analysis summary: dropping sentence (%s): %r", reason, sentence)
             dropped_any = True
+            if reason == _FALSE_WEIGHT_CAUSALITY_REASON and not neutral_used:
+                # Replace (not just drop) with a neutral, data-backed
+                # statement of the same fact, so the summary keeps its
+                # "which scenario leads" sentence without the false "because".
+                neutral = _neutral_top_weight_sentence(data)
+                if neutral:
+                    kept.append(neutral)
+                    neutral_used = True
             continue
         kept.append(sentence)
 
@@ -2976,22 +3069,32 @@ def _calendar_display_items(events: list[dict], manual: list[dict]) -> list[tupl
     own (unchanged) order, released simultaneous releases grouped; manual
     (display-only) events go into the upcoming part by date — before the
     first upcoming feed event with a LATER date, after every feed event of
-    the same date (they never push a feed event down). Mirrored by
+    the same date (they never push a feed event down). A manual event
+    whose date is already past (`past`, "итоги подводятся") goes into the
+    RELEASED part instead: after every released feed event of the same or
+    an earlier date, before any later-dated or upcoming one. Mirrored by
     calendarDisplayItemsJs in app/static/js/screens/analysis.js."""
     items: list[tuple[str, object]] = []
-    pending = sorted(manual, key=lambda m: m.get("date_key") or "")
+    ordered = sorted(manual, key=lambda m: m.get("date_key") or "")
+    past = [m for m in ordered if m.get("past")]
+    pending = [m for m in ordered if not m.get("past")]
     i, n = 0, len(events)
     while i < n:
         ev = events[i]
         j = i
         if ev["released"]:
+            while past and (past[0].get("date_key") or "") < (ev.get("date_key") or ""):
+                items.append(("manual", past.pop(0)))
             while j + 1 < n and events[j + 1]["released"] and events[j + 1]["time_utc"] == ev["time_utc"]:
                 j += 1
         else:
+            while past:
+                items.append(("manual", past.pop(0)))
             while pending and (pending[0].get("date_key") or "") < (ev.get("date_key") or ""):
                 items.append(("manual", pending.pop(0)))
         items.append(("group", events[i:j + 1]))
         i = j + 1
+    items.extend(("manual", m) for m in past)
     items.extend(("manual", m) for m in pending)
     return items
 
@@ -3002,7 +3105,10 @@ def _format_manual_event_lines(ev: dict) -> list[str]:
     expectation, no verdict direction, no reaction, no "Толпа ждёт"."""
     star_prefix = _STAR_EMOJI.get(ev.get("stars"))
     header = f"{star_prefix} " if star_prefix else ""
-    header += f"⏳ ⚪ {ev['title']} — {ev['date_local']}"
+    if ev.get("past"):
+        header += f"⚪ {ev['title']} — {ev['date_local']} · {ev.get('status_label') or 'итоги подводятся'}"
+    else:
+        header += f"⏳ ⚪ {ev['title']} — {ev['date_local']}"
     lines = [header]
     if ev.get("note"):
         lines.append(f"   {ev['note']}")

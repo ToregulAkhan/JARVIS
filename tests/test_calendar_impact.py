@@ -86,12 +86,41 @@ def test_compute_surprise_percent_in_line_threshold():
     assert s2["direction"] == "above"
 
 
-def test_compute_surprise_absolute_10_percent_threshold():
-    # 275K vs 250K forecast = +10% exactly -> NOT in_line (strict <)
-    s = compute_surprise("275K", "250K")
+def test_compute_surprise_absolute_5_percent_threshold():
+    # 262.5K vs 250K forecast = +5% exactly -> NOT in_line (strict <)
+    s = compute_surprise("262.5K", "250K")
     assert s["in_line"] is False
     s2 = compute_surprise("260K", "250K")  # +4% -> in_line
     assert s2["in_line"] is True
+
+
+def test_verdict_and_expectation_share_one_relative_threshold():
+    from app.calendar_impact import RELATIVE_EPS, VERDICT_EPS_RELATIVE, EXPECTATION_EPS_RELATIVE
+    assert RELATIVE_EPS == 0.05
+    assert VERDICT_EPS_RELATIVE == EXPECTATION_EPS_RELATIVE == RELATIVE_EPS
+
+
+def test_verdict_jolts_report_0411_above_forecast_is_bad_for_gold():
+    # Live report 04.11: JOLTS 7.523M vs forecast 7.15M (+5.2%) — beyond the
+    # 5% band, so NOT "в рамках ожиданий": more openings -> 🔴 for gold.
+    v = verdict_for_event("JOLTS Job Openings", "7.523M", "7.15M", "7.23M")
+    assert v["emoji"] == "🔴"
+    assert v["text"] == "выше прогноза"
+    assert v["surprise"]["in_line"] is False
+
+
+def test_expectation_and_verdict_agree_on_same_relative_gap():
+    # The same +5.2% gap must not be "≈" in one line and a surprise in the other.
+    e = expectation_for_event("JOLTS Job Openings", "7.523M", "7.15M")
+    assert e["emoji"] == "🔴"
+    assert "≈" not in e["text"]
+    # +4% gap: flat in both.
+    assert expectation_for_event("JOLTS Job Openings", "7.436M", "7.15M")["emoji"] == "⚪"
+    assert verdict_for_event("JOLTS Job Openings", "7.436M", "7.15M", "7.0M")["emoji"] == "⚪"
+
+    # %-values (0.1 п.п.) and PMI (0.5 pts) keep their own rules.
+    assert verdict_for_event("CPI m/m", "0.39%", "0.3%", "0.2%")["emoji"] == "⚪"
+    assert verdict_for_event("ISM Manufacturing PMI", "54.9", "54.5", "54.0")["emoji"] == "⚪"
 
 
 # --- classify_event ---
@@ -398,7 +427,7 @@ def test_verdict_ism_pmi_within_half_point_is_in_line():
 
 
 def test_verdict_non_index_absolute_rule_unchanged():
-    # 260K vs 250K is +4% — still in line under the 10% relative rule.
+    # 260K vs 250K is +4% — still in line under the 5% relative rule.
     assert verdict_for_event("Non-Farm Payrolls", "260K", "250K", "200K")["emoji"] == "⚪"
     # %-values keep the 0.1 п.п. rule.
     assert verdict_for_event("CPI m/m", "0.35%", "0.3%", "0.2%")["emoji"] == "⚪"

@@ -34,6 +34,10 @@ MANUAL_EVENTS: list[dict] = [
 ]
 
 NO_VERDICT_LABEL = "без вердикта: влияние на золото заранее не определено"
+# The event's date is already behind (local), but hide_after hasn't come
+# yet — e.g. midterms on 03.11 while the count runs through 04.11. Such a
+# row is shown among the PAST events, not under "Ожидаются".
+PAST_STATUS_LABEL = "итоги подводятся"
 
 
 def manual_events_for_week(
@@ -42,7 +46,9 @@ def manual_events_for_week(
     events: list[dict] | None = None,
 ) -> list[dict]:
     """Display rows for the manual events whose date falls inside the shown
-    week and whose hide_after hasn't passed yet, sorted by date. A broken
+    week and whose hide_after hasn't passed yet, sorted by date. A row
+    whose date is already behind the local today carries past=True and
+    status_label="итоги подводятся" (shown among past events). A broken
     entry is skipped, never allowed to break the rest of the block."""
     source = MANUAL_EVENTS if events is None else events
     tz = timezone(timedelta(hours=offset_hours))
@@ -60,6 +66,7 @@ def manual_events_for_week(
             continue
         if now_local > hide_after:
             continue
+        past = day < now_local.date()
         rows.append({
             "manual": True,
             "title": title,
@@ -68,6 +75,8 @@ def manual_events_for_week(
             "date_key": day.isoformat(),
             "date_local": day.strftime("%d.%m"),
             "verdict_label": NO_VERDICT_LABEL,
+            "past": past,
+            "status_label": PAST_STATUS_LABEL if past else "",
         })
     rows.sort(key=lambda r: r["date_key"])
     return rows

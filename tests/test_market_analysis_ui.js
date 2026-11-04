@@ -673,7 +673,7 @@ test('a released "в рамках ожиданий" verdict is printed once, not
 const MIDTERMS = {
   manual: true, title: 'Выборы в Конгресс США (midterms)', stars: 3,
   note: 'Итоги придут ночью и утром 04.11 по Казахстану, время зависит от подсчёта. Возможна повышенная волатильность.',
-  date_key: '2026-11-03', date_local: '03.11',
+  date_key: '2026-11-03', date_local: '03.11', past: false,
   verdict_label: 'без вердикта: влияние на золото заранее не определено',
 };
 
@@ -911,7 +911,7 @@ test('levels: boundaries come from the range scenario', () => {
   assert.ok(text.includes('Две границы решают всё: 3944.23 снизу и 4023.55 сверху.'), text);
   assert.match(text, /закрытие выше\s+4023\.55/);
   assert.match(text, /закрытие ниже\s+3944\.23/);
-  assert.ok(text.includes('внутри зоны 3944.23–3975.83, сильная'), text);
+  assert.ok(text.includes('внутри зоны 3944.23–3975.83 · Сильная зона · Неделя · 2 касания'), text);
   assert.ok(text.includes('внутри сильной зоны'), text);
   // лидер — наибольший вес
   const lead = findAll(sb.root, (n) => hasClass(n, 'lead'));
@@ -969,4 +969,91 @@ test('header meta shows age, candle time and data source without emoji', () => {
   sb.setNextResponse(baseAnalysisPayload({ price_time_utc: '02.11 19:45 (GMT+5)', data_source: 'twelvedata' }));
   sb.J.menuAnalysis(true);
   assert.match(sb.meta.textContent, /^Анализ от \d\d:\d\d \(только что\) · по свече 02\.11 19:45 \(GMT\+5\) · Источник: Twelve Data/);
+});
+
+test('zone containing the price is shown only in the "цена здесь" row, not in the support/resistance lists', () => {
+  const sb = makeSandbox();
+  const hereZone = {
+    low: 4041.2, high: 4070.0, mid: 4055.6, timeframe: 'Daily', type: 'support',
+    touches: 3, tf_confirmations: 1, strength: 'средняя',
+  };
+  const res = {
+    low: 4084.1, high: 4098.87, mid: 4091.49, timeframe: 'Daily', type: 'resistance',
+    touches: 3, tf_confirmations: 1, strength: 'средняя',
+  };
+  const sup = {
+    low: 4008.0, high: 4023.55, mid: 4015.78, timeframe: '4H', type: 'support',
+    touches: 2, tf_confirmations: 1, strength: 'слабая',
+  };
+  const payload = baseAnalysisPayload({ price: 4060.0, atr: 73.3, zones: [hereZone, res, sup] });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  const lad = findAll(sb.root, (el) => hasClass(el, 'lad'))[0];
+  assert.ok(lad, text);
+  const ladText = flatten(lad);
+  assert.ok(ladText.includes('цена здесь · внутри зоны 4041.20–4070.00'), ladText);
+  // only in the "цена здесь" row — not repeated under «Ниже цены — поддержка»
+  assert.equal(ladText.split('4041.20–4070.00').length - 1, 1, ladText);
+  assert.ok(ladText.includes('4084.10–4098.87'), ladText);  // other zones still listed
+  assert.ok(ladText.includes('4008.00–4023.55'), ladText);
+});
+
+test('04.11 14:00: a manual event whose date passed (hide_after not yet) is among past events with "итоги подводятся"', () => {
+  const sb = makeSandbox();
+  const past = Object.assign({}, MIDTERMS, { past: true, status_label: 'итоги подводятся' });
+  sb.setNextResponse(baseAnalysisPayload({
+    calendar_impact: {
+      events: [
+        feedEvent('ISM Manufacturing PMI', '2026-11-02', '02.11', true),
+        feedEvent('ISM Services PMI', '2026-11-04', '04.11', false),
+      ],
+      manual_events: [past],
+    },
+  }));
+  sb.J.menuAnalysis(true);
+  const days = flatten(findAll(sb.root, (n) => hasClass(n, 'days'))[0]);
+  const iManual = days.indexOf('midterms');
+  const iLabel = days.indexOf('Ожидаются');
+  assert.ok(iManual >= 0 && iLabel > iManual, days);  // NOT under «Ожидаются»
+  assert.ok(days.includes('03.11 · уже вышло'), days);
+  const row = findManualRow(sb.root);
+  assert.ok(flatten(row).includes('итоги подводятся'), flatten(row));
+  // the headline "Ближайшее — …" points at the real upcoming event
+  assert.ok(flatten(sb.root).includes('Ближайшее — ISM Services PMI'), flatten(sb.root));
+});
+
+test('"цена здесь" row carries the inside zone labels: strength, TF, touches, N TF, flip, OB, FVG, liquidity, ⚠️уязвимая', () => {
+  const sb = makeSandbox();
+  const hereZone = {
+    low: 4041.2, high: 4070.0, mid: 4055.6, timeframe: 'Daily', type: 'support',
+    touches: 3, tf_confirmations: 2, retested: true, strength: 'сильная',
+  };
+  const other = {
+    low: 4084.1, high: 4098.87, mid: 4091.49, timeframe: '4H', type: 'resistance',
+    touches: 2, tf_confirmations: 1, strength: 'слабая',
+  };
+  sb.setNextResponse(baseAnalysisPayload({
+    price: 4060.0, atr: 73.3,
+    zones: [hereZone, other],
+    vulnerable_zones: [hereZone],
+    reversal_zones: [hereZone],
+    bullish_ob: '4045.00-4065.00',
+    bullish_fvg: '4050.00-4062.00',
+    buy_liquidity: '4055.00',
+  }));
+  sb.J.menuAnalysis(true);
+  const lad = findAll(sb.root, (el) => hasClass(el, 'lad'))[0];
+  const here = findAll(lad, (el) => hasClass(el, 'here'))[0];
+  assert.ok(here, flatten(lad));
+  const hereText = flatten(here);
+  for (const part of ['цена здесь · внутри зоны 4041.20–4070.00', 'Сильная зона', 'День', '3 касания',
+                      '2 ТФ', 'flip', 'OB', 'FVG', 'ликвидность', '⚠️уязвимая', '🔄']) {
+    assert.ok(hereText.includes(part), part + ' missing in ' + hereText);
+  }
+  // still not duplicated in the lists; the other zone keeps its own labels
+  const ladText = flatten(lad);
+  assert.equal(ladText.split('4041.20–4070.00').length - 1, 1, ladText);
+  assert.ok(ladText.includes('Слабая зона'), ladText);
 });
