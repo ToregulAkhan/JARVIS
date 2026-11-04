@@ -343,20 +343,35 @@
   // feed events keep their own order (released simultaneous releases
   // grouped); display-only manual events (app/manual_events.py) go into
   // the upcoming part by date, after every feed event of the same date.
+  // A manual event whose date is already past (дата прошла, hide_after ещё
+  // нет — «итоги подводятся») goes into the released part instead.
+  function manualIsPast(m) {
+    if (m.past === true) return true;
+    // Запасной вариант для ответа старого бэкенда/кэша без поля past.
+    return m.past === undefined && /^\d{4}-\d{2}-\d{2}$/.test(m.date_key || "") &&
+      m.date_key < kzDateKey(Date.now());
+  }
+
   function calendarDisplayItemsJs(events, manual) {
     var items = [];
-    var pending = (manual || []).slice().sort(function (a, b) {
+    var ordered = (manual || []).slice().sort(function (a, b) {
       return (a.date_key || "") < (b.date_key || "") ? -1 : (a.date_key || "") > (b.date_key || "") ? 1 : 0;
     });
+    var past = ordered.filter(manualIsPast);
+    var pending = ordered.filter(function (m) { return !manualIsPast(m); });
     var i = 0;
     while (i < events.length) {
       var ev = events[i];
       var j = i;
       if (ev.released) {
+        while (past.length && (past[0].date_key || "") < (ev.date_key || "")) {
+          items.push({ kind: "manual", ev: past.shift() });
+        }
         while (j + 1 < events.length && events[j + 1].released && events[j + 1].time_utc === ev.time_utc) {
           j++;
         }
       } else {
+        while (past.length) items.push({ kind: "manual", ev: past.shift() });
         while (pending.length && (pending[0].date_key || "") < (ev.date_key || "")) {
           items.push({ kind: "manual", ev: pending.shift() });
         }
@@ -364,6 +379,7 @@
       items.push({ kind: "group", group: events.slice(i, j + 1) });
       i = j + 1;
     }
+    past.forEach(function (m) { items.push({ kind: "manual", ev: m }); });
     pending.forEach(function (m) { items.push({ kind: "manual", ev: m }); });
     return items;
   }
@@ -372,7 +388,9 @@
   // only: no time, countdown, numbers, expectation, verdict or reaction.
   function manualEventLineJs(ev) {
     var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
-    var lines = [starPrefix + "⏳ ⚪ " + ev.title + " — " + ev.date_local];
+    var lines = [manualIsPast(ev)
+      ? starPrefix + "⚪ " + ev.title + " — " + ev.date_local + " · " + (ev.status_label || "итоги подводятся")
+      : starPrefix + "⏳ ⚪ " + ev.title + " — " + ev.date_local];
     if (ev.note) lines.push("   " + ev.note);
     lines.push("   ⚪ " + ev.verdict_label);
     return lines.join("\n");
@@ -510,6 +528,11 @@
   function buildManualEventRow(ev) {
     var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
     var sub = ev.date_local + (ev.note ? " · " + ev.note : "");
+    if (manualIsPast(ev)) {
+      // Дата прошла, итоги ещё подводятся: строка среди прошедших событий.
+      return evRow("—", starPrefix + ev.title, [sub, ev.verdict_label],
+        mkEl("span", "tag mute", ev.status_label || "итоги подводятся"));
+    }
     return evRow("—", starPrefix + ev.title, [sub], mkEl("span", "tag mute", ev.verdict_label));
   }
 
@@ -519,7 +542,8 @@
       var ev = events[i];
       if (!ev.released) return ev.title + " " + ev.date_local + " в " + ev.time_local;
     }
-    return manual.length ? (manual[0].title + " " + manual[0].date_local) : null;
+    var upcomingManual = manual.filter(function (m) { return !manualIsPast(m); });
+    return upcomingManual.length ? (upcomingManual[0].title + " " + upcomingManual[0].date_local) : null;
   }
 
   // Блок 5 «Какие новости впереди» — та же группировка одновременных
@@ -562,14 +586,14 @@
       };
 
       calendarDisplayItemsJs(events, manual).forEach(function (item) {
-        var upcoming = item.kind === "manual" || !item.group[0].released;
+        var upcoming = item.kind === "manual" ? !manualIsPast(item.ev) : !item.group[0].released;
         if (upcoming && !shownExpectedLabel) {
           days.appendChild(mkEl("div", "lad-h", "Ожидаются"));
           shownExpectedLabel = true;
           dayEl = null;
         }
         if (item.kind === "manual") {
-          ensureDay(item.ev.date_key, item.ev.date_local, false).appendChild(buildManualEventRow(item.ev));
+          ensureDay(item.ev.date_key, item.ev.date_local, !upcoming).appendChild(buildManualEventRow(item.ev));
           return;
         }
         var group = item.group;
@@ -897,7 +921,9 @@
 
   // Зона: диапазон; сила + таймфрейм/касания/N-ТФ/flip/теги/🔄 в пояснении;
   // дистанция от ближнего края справа. Зоны разворота — инлайн 🔄.
-  function buildZoneRow(z, currentPrice, isReversal, tags, atr, cls) {
+  // Метки зоны: сила, ТФ, касания, N ТФ, flip, OB/FVG/ликвидность,
+  // ⚠️уязвимая, 🔄 — общие для строки зоны и строки «цена здесь».
+  function zoneMetaParts(z, isReversal, tags) {
     var subParts = [capitalizeRu(z.strength) + " зона"];
     if (z.timeframe) subParts.push(tfLabelRu(z.timeframe));
     subParts.push(touchesRu(z.touches));
@@ -906,6 +932,11 @@
     if (z.retested) subParts.push("flip");
     if (tags && tags.length) subParts = subParts.concat(tags);
     if (isReversal) subParts.push("🔄");
+    return subParts;
+  }
+
+  function buildZoneRow(z, currentPrice, isReversal, tags, atr, cls) {
+    var subParts = zoneMetaParts(z, isReversal, tags);
     var inside = z.low <= currentPrice && currentPrice <= z.high;
     return lvRow(cls, fmtPrice(z.low) + "–" + fmtPrice(z.high), subParts.join(" · "),
       formatDistanceSegment(zoneDistance(z, currentPrice), currentPrice, atr, inside));
@@ -1022,15 +1053,25 @@
     var matched = matchObFvgLiquidity(nearby, a, atr);
     var extras = matched.extras.filter(function (e) { return Math.abs(zoneDistance(e, currentPrice)) <= maxListDist; });
 
-    var pool = nearby.map(function (z) { return { kind: "zone", item: z }; })
+    // Зона, внутри которой цена, показывается только в строке «цена здесь»
+    // ниже — в списках сопротивлений/поддержек её не дублируем.
+    var here = zoneAtPrice(a);
+    var hereKey = here ? zoneKey(here) : null;
+    var listed = hereKey ? nearby.filter(function (z) { return zoneKey(z) !== hereKey; }) : nearby;
+
+    var pool = listed.map(function (z) { return { kind: "zone", item: z }; })
       .concat(extras.map(function (e) { return { kind: "extra", item: e }; }));
+
+    function zoneTags(z) {
+      var tags = (matched.tagMap[zoneKey(z)] || []).slice();
+      // Инлайн-метка «⚠️уязвимая» вместо отдельной секции.
+      if (vulnerableKeys[zoneKey(z)]) tags.push("⚠️уязвимая");
+      return tags;
+    }
 
     function renderPoolRow(entry, cls) {
       if (entry.kind === "zone") {
-        var tags = (matched.tagMap[zoneKey(entry.item)] || []).slice();
-        // Инлайн-метка «⚠️уязвимая» вместо отдельной секции.
-        if (vulnerableKeys[zoneKey(entry.item)]) tags.push("⚠️уязвимая");
-        return buildZoneRow(entry.item, currentPrice, !!reversalKeys[zoneKey(entry.item)], tags, atr, cls);
+        return buildZoneRow(entry.item, currentPrice, !!reversalKeys[zoneKey(entry.item)], zoneTags(entry.item), atr, cls);
       }
       return buildExtraRow(entry.item, currentPrice, atr, cls);
     }
@@ -1051,9 +1092,9 @@
       lad.appendChild(richP("trg", ["закрытие выше ", { b: fmtPrice(bounds.hi) },
         hasBull ? " → бычий сценарий" : " → выход из диапазона вверх"]));
     }
-    var here = zoneAtPrice(a);
+    // Зона под ценой убрана из списков — её метки показываем здесь.
     var hereText = "цена здесь" + (here ? " · внутри зоны " + fmtPrice(here.low) + "–" + fmtPrice(here.high) +
-      (here.strength ? ", " + here.strength : "") : "");
+      " · " + zoneMetaParts(here, !!reversalKeys[hereKey], zoneTags(here)).join(" · ") : "");
     lad.appendChild(lvRow("here", fmtPrice(currentPrice), hereText, ""));
     if (bounds) {
       lad.appendChild(richP("trg", ["закрытие ниже ", { b: fmtPrice(bounds.lo) },

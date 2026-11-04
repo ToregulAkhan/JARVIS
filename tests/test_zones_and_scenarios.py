@@ -583,7 +583,8 @@ def test_chain_targets_uses_overlapping_weak_zone_via_its_far_edge():
     farther = _zone(3890.52, 3912.08, "Weekly", "support", touches=1, strength="слабая")
     zones = [trigger_zone, overlapping_weak, farther]
 
-    targets = _chain_targets(zones, trigger_zone, "below", current_price=4029.20, atr=71.89, count=2)
+    # ATR 40 -> min gap 20: both levels clear the 0.5xATR rule (27.6 / 43.3).
+    targets = _chain_targets(zones, trigger_zone, "below", current_price=4029.20, atr=40.0, count=2)
     assert targets[0] == (3955.40, False)  # overlapping_weak's FAR edge, not its (unusable) near edge
     assert targets[1] == (3912.08, False)  # farther zone's near edge, now legitimately beyond
     assert all(t[0] is not None for t in targets)
@@ -716,9 +717,95 @@ def test_chain_targets_falls_back_to_same_zone_far_edge_when_no_other_zone_quali
     zone2 = _zone(4060.59, 4074.97, "Daily", "resistance", touches=3, strength="средняя")
     zones = [trigger_zone, zone2]  # nothing beyond zone2
 
-    targets = _chain_targets(zones, trigger_zone, "above", current_price=4017.72, atr=47.94, count=2)
+    # ATR 20 -> min gap 10: zone2's far edge is 14.38 beyond target1 -> usable.
+    targets = _chain_targets(zones, trigger_zone, "above", current_price=4017.72, atr=20.0, count=2)
     assert targets[0] == (4060.59, False)
     assert targets[1] == (4074.97, False)  # fallback: zone2's own far edge, no other zone exists
+
+
+def test_chain_targets_same_zone_far_edge_too_close_falls_back_to_atr():
+    """Same layout with ATR 47.94: zone2's far edge is only 14.38 beyond
+    target1 (< 0.5xATR = 23.97) -> skipped -> target2 by ATR (trigger+2xATR)."""
+    trigger_zone = _zone(4021.03, 4035.41, "Daily", "resistance", touches=3, strength="средняя")
+    zone2 = _zone(4060.59, 4074.97, "Daily", "resistance", touches=3, strength="средняя")
+    targets = _chain_targets([trigger_zone, zone2], trigger_zone, "above", current_price=4017.72, atr=47.94, count=2)
+    assert targets == [(4060.59, False), (4131.29, True)]
+
+
+# ---------------------------------------------------------------------------
+# Live report 04.11 14:24: targets must be >= 0.5xATR(D1) beyond the
+# previous level (trigger for T1, T1 for T2); closer zones are skipped.
+# ATR(D1) = 73.30 -> min gap 36.65.
+# ---------------------------------------------------------------------------
+_ATR_0411 = 73.30
+_PRICE_0411 = 4060.0
+_ZONES_0411 = [
+    # resistance side: bullish trigger 4098.87
+    _zone(4084.10, 4098.87, "Daily", "resistance", touches=3, strength="средняя"),
+    _zone(4107.79, 4120.89, "4H", "resistance", touches=2, strength="средняя"),  # 8.9 / 22.0 past trigger -> skip
+    _zone(4150.52, 4164.30, "Daily", "resistance", touches=4, strength="сильная"),
+    _zone(4198.87, 4212.40, "Weekly", "resistance", touches=2, strength="средняя"),
+    # support side: bearish trigger 4029.98
+    _zone(4029.98, 4041.20, "Daily", "support", touches=3, strength="средняя"),
+    _zone(4008.00, 4023.55, "4H", "support", touches=2, strength="слабая"),  # 6.4 / 22.0 past trigger -> skip
+    _zone(3955.40, 3975.83, "Daily", "support", touches=3, strength="средняя"),
+    _zone(3880.10, 3896.21, "Weekly", "support", touches=2, strength="средняя"),
+]
+
+
+def test_chain_targets_0411_bearish_skips_zone_hugging_trigger():
+    trigger = _ZONES_0411[4]
+    targets = _chain_targets(_ZONES_0411, trigger, "below", _PRICE_0411, _ATR_0411, count=2)
+    assert targets == [(3975.83, False), (3896.21, False)]  # not 4023.55 (6.4 pts)
+
+
+def test_chain_targets_0411_bullish_skips_zone_hugging_trigger():
+    trigger = _ZONES_0411[0]
+    targets = _chain_targets(_ZONES_0411, trigger, "above", _PRICE_0411, _ATR_0411, count=2)
+    assert targets == [(4150.52, False), (4198.87, False)]  # not 4107.79 (8.9 pts)
+
+
+def test_build_scenarios_0411_report_targets():
+    structures = {"Weekly": "Bullish Trend", "Daily": "Range", "4H": "Bearish Pullback",
+                  "1H": "Range", "15M": "Bullish Trend"}
+    scenarios = _build_scenarios(_ZONES_0411, [], "bullish", structures, 2, 5, _PRICE_0411, atr=_ATR_0411)
+    bear = next(s for s in scenarios if s["bias"] == "bearish")
+    bull = next(s for s in scenarios if s["bias"] == "bullish")
+    assert (bear["target1"], bear["target2"]) == (3975.83, 3896.21)
+    assert (bull["target1"], bull["target2"]) == (4150.52, 4198.87)
+    assert not any([bear["target1_by_atr"], bear["target2_by_atr"], bull["target1_by_atr"], bull["target2_by_atr"]])
+    for sc in (bear, bull):
+        trig = 4029.98 if sc is bear else 4098.87
+        assert abs(sc["target1"] - trig) >= 0.5 * _ATR_0411
+        assert abs(sc["target2"] - sc["target1"]) >= 0.5 * _ATR_0411
+
+
+def test_build_scenarios_0411_alternative_scenario_uses_same_gap_rule():
+    """Reversal from the 4150.52 HTF resistance chains DOWN from its low
+    edge: the 4120.89/4107.79 zone and the trigger zone are too close
+    (< 36.65) -> skipped; T1 must clear 0.5xATR from 4150.52."""
+    structures = {"Weekly": "Bullish Trend", "Daily": "Bullish Trend", "4H": "Bullish Trend",
+                  "1H": "Range", "15M": "Bullish Trend"}
+    rz = _ZONES_0411[2]
+    scenarios = _build_scenarios(_ZONES_0411, [rz], "bullish", structures, 4, 5, _PRICE_0411, atr=_ATR_0411)
+    alt = next(s for s in scenarios if s["bias"] == "reversal")
+    assert alt["target1"] is not None and alt["target2"] is not None
+    assert rz["low"] - alt["target1"] >= 0.5 * _ATR_0411
+    assert alt["target1"] - alt["target2"] >= 0.5 * _ATR_0411
+
+
+def test_build_scenarios_no_zones_beyond_trigger_gives_atr_targets_with_label():
+    """Only the two trigger zones exist -> nothing to chain to -> ATR targets
+    (trigger ± 1/2 x ATR), flagged so the UI shows "(по ATR)"."""
+    zones = [_ZONES_0411[0], _ZONES_0411[4]]
+    scenarios = _build_scenarios(zones, [], "bullish", _BASE_STRUCTURES, 4, 5, _PRICE_0411, atr=_ATR_0411)
+    bull = next(s for s in scenarios if s["bias"] == "bullish")
+    bear = next(s for s in scenarios if s["bias"] == "bearish")
+    assert (bull["target1"], bull["target2"]) == (4172.17, 4245.47)
+    assert (bear["target1"], bear["target2"]) == (3956.68, 3883.38)
+    assert bull["target1_by_atr"] and bull["target2_by_atr"]
+    assert bear["target1_by_atr"] and bear["target2_by_atr"]
+    assert "(по ATR)" in _fmt_target(bull["target1"], bull["target1_by_atr"])
 
 
 def test_build_scenarios_bullish_targets_match_live_report_numbers():

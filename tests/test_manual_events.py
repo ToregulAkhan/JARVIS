@@ -238,3 +238,30 @@ def test_feed_events_not_lost_or_reordered(monkeypatch):
     text_with, text_without = _text(with_manual, now), _text(without, now)
     stripped = "\n".join(l for l in text_with.split("\n") if l not in _manual_lines(with_manual))
     assert stripped == text_without
+
+
+# (л) 04.11 14:00: the 03.11 date is behind, hide_after (04.11 23:59) not
+# yet — the row moves to the PAST part, labelled "итоги подводятся".
+def test_past_date_before_hide_after_shown_among_past_with_status(monkeypatch):
+    now = _kz(2026, 11, 4, 14, 0)
+    block = _block(monkeypatch, now)
+    m = block["manual_events"][0]
+    assert m["past"] is True and m["status_label"] == "итоги подводятся"
+
+    items = ma._calendar_display_items(block["events"], block["manual_events"])
+    kinds = [(k, it["title"] if k == "manual" else it[0]["title"]) for k, it in items]
+    idx = kinds.index(("manual", TITLE))
+    released = {e["title"] for e in block["events"] if e["released"]}
+    upcoming = [t for k, t in kinds if k == "group" and t not in released]
+    # after the released 02.11 event, before every upcoming feed event
+    assert ("group", "ISM Manufacturing PMI") in kinds[:idx]
+    assert all(kinds.index(("group", t)) > idx for t in upcoming)
+
+    lines = ma._format_calendar_impact_ru(block, now)
+    assert f"⭐⭐⭐ ⚪ {TITLE} — 03.11 · итоги подводятся" in lines
+    assert not any(line.startswith("⭐⭐⭐ ⏳") and TITLE in line for line in lines)
+
+
+def test_not_past_on_event_day(monkeypatch):
+    m = _block(monkeypatch, _kz(2026, 11, 3, 23, 0))["manual_events"][0]
+    assert m["past"] is False and m["status_label"] == ""
