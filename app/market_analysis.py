@@ -2855,7 +2855,16 @@ def build_calendar_impact_block(
             "released": released,
             "member_facts_line": _member_facts_line(row.get("members")) if released else None,
         }
-        if released:
+        if released and preview_only:
+            # Preview-only calendar: a released event is just "вышло" + a
+            # ForexFactory link — no fact, no verdict, no reaction.
+            entry.update(
+                actual="", actual_source=None, actual_source_title=None, member_facts_line=None,
+                verdict_emoji=None, verdict_text=None, mechanism=None, surprise=None, available=False,
+                polarity=classify_event(row["event"]), pre_hint=None, expectation_lines=[],
+                reaction=None, preview_lines=[],
+            )
+        elif released:
             verdict = verdict_for_event(
                 row["event"], row.get("actual"), row.get("forecast"), row.get("previous"), row["currency"],
             )
@@ -3110,7 +3119,7 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
             lines.extend(_format_manual_event_lines(item))
             continue
         for member in item:
-            if member.get("preview_lines") is not None and not member["released"]:
+            if member.get("preview_lines") is not None:
                 lines.extend(_format_preview_event_lines(member, now_utc))
             else:
                 lines.extend(_format_calendar_event_line(member, now_utc))
@@ -3131,10 +3140,16 @@ def _preview_event_head(ev: dict) -> str:
 
 
 UNKNOWN_HIGH_LABEL = "важное по ForexFactory"
+FOREXFACTORY_CALENDAR_URL = "https://www.forexfactory.com/calendar"
+RELEASED_TEXT = "✅ вышло, факт смотри на"
 
 
 def _format_preview_event_lines(ev: dict, now_utc: datetime) -> list[str]:
-    """Upcoming event in the preview-only calendar (Telegram HTML)."""
+    """Event in the preview-only calendar (Telegram HTML). Released: one
+    line with a ForexFactory link; upcoming: header + preview lines."""
+    if ev["released"]:
+        return [f'{html.escape(_preview_event_head(ev))} — {RELEASED_TEXT} '
+                f'<a href="{FOREXFACTORY_CALENDAR_URL}">ForexFactory</a>']
     delta = (datetime.fromisoformat(ev["time_utc"]) - now_utc).total_seconds()
     head = f"<b>{html.escape(_preview_event_head(ev))}</b>"
     if ev.get("unknown_high"):

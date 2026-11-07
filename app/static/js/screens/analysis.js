@@ -264,7 +264,18 @@
     return !ev.released && Array.isArray(ev.preview_lines);
   }
 
+  // Released event in the preview-only calendar: no fact/verdict/reaction,
+  // only a pointer to ForexFactory.
+  var FOREXFACTORY_CALENDAR_URL = "https://www.forexfactory.com/calendar";
+  var RELEASED_TEXT = "✅ вышло, факт смотри на";
+  function isPreviewReleased(ev) {
+    return !!ev.released && Array.isArray(ev.preview_lines);
+  }
+
   function calendarEventLineJs(ev, nowMs) {
+    if (isPreviewReleased(ev)) {
+      return previewEventHeadJs(ev) + " — " + RELEASED_TEXT + " ForexFactory";
+    }
     if (isPreviewUpcoming(ev)) {
       var secondsLeft = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
       return [previewEventHeadJs(ev) + (ev.unknown_high ? " · " + UNKNOWN_HIGH_LABEL : "") +
@@ -510,6 +521,22 @@
     var subs = [];
     var tag;
 
+    if (isPreviewReleased(ev)) {
+      var releasedMark = previewMarkJs(ev);
+      var row = mkEl("div", "ev");
+      row.appendChild(mkEl("span", "tm", ev.time_local || "—"));
+      var nm = mkEl("span", "nm", (releasedMark ? releasedMark + " " : "") + ev.title +
+        (ev.country ? " (" + ev.country + ")" : ""));
+      var note = mkEl("small", null, RELEASED_TEXT + " ");
+      var link = mkEl("a", null, "ForexFactory");
+      link.href = FOREXFACTORY_CALENDAR_URL;
+      link.target = "_blank";
+      link.rel = "noopener";
+      note.appendChild(link);
+      nm.appendChild(note);
+      row.appendChild(nm);
+      return row;
+    }
     if (isPreviewUpcoming(ev)) {
       var left = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
       var mark = previewMarkJs(ev);

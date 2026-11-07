@@ -4,6 +4,35 @@
   "mode": "preview",
   "events": [
    {
+    "title": "ISM Services PMI",
+    "event_title": "ISM Services PMI",
+    "country": "США",
+    "currency": "USD",
+    "stars": 2,
+    "unknown_high": false,
+    "time_utc": "2026-11-09T00:30:00+00:00",
+    "time_local": "05:30",
+    "date_local": "09.11",
+    "date_key": "2026-11-09",
+    "forecast": "50.8",
+    "previous": "50.0",
+    "actual": "",
+    "actual_source": null,
+    "actual_source_title": null,
+    "released": true,
+    "member_facts_line": null,
+    "verdict_emoji": null,
+    "verdict_text": null,
+    "mechanism": null,
+    "surprise": null,
+    "available": false,
+    "polarity": "higher_bad",
+    "pre_hint": null,
+    "expectation_lines": [],
+    "reaction": null,
+    "preview_lines": []
+   },
+   {
     "title": "Non-Farm Employment Change + Unemployment Rate",
     "event_title": "Non-Farm Employment Change",
     "country": "США",
@@ -324,6 +353,7 @@
   "week_end_local": "15.11"
  },
  "lines": [
+  "09.11 05:30 ⭐⭐ ISM Services PMI (США) — ✅ вышло, факт смотри на ForexFactory",
   "10.11 18:30 ⭐⭐⭐ Non-Farm Employment Change + Unemployment Rate (США) · через 1 дн 12ч",
   "   Прогноз 63K · Пред. 29K",
   "   Безработица: прогноз 4.3% · пред. 4.2%",

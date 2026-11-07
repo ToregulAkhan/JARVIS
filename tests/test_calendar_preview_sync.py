@@ -21,9 +21,9 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "calendar_preview_sync.
 NOW = datetime(2026, 11, 9, 1, 0, tzinfo=timezone.utc)  # Mon 06:00 GMT+5
 
 
-def _ff(title, when, forecast="", previous="", impact="High"):
+def _ff(title, when, forecast="", previous="", impact="High", actual=""):
     return {"title": title, "country": "USD", "date": when, "impact": impact,
-            "forecast": forecast, "previous": previous, "actual": ""}
+            "forecast": forecast, "previous": previous, "actual": actual}
 
 
 FEED = [
@@ -43,6 +43,8 @@ FEED = [
     _ff("Congressional Elections", "2026-11-10T10:16:00-05:00"),
     # Section 4: ⭐⭐⭐ within 48h with a news preview.
     _ff("Non-Farm Employment Change", "2026-11-10T08:30:00-05:00", "63K", "29K"),
+    # Section 5: already released (a fact in the feed must NOT be shown).
+    _ff("ISM Services PMI", "2026-11-08T19:30:00-05:00", "50.8", "50.0", actual="54.5"),
 ]
 HEADLINES = [("US Nonfarm Payrolls expected to pick up in October", "FXStreet Forex & Commodities News", 5)]
 

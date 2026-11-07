@@ -69,7 +69,11 @@ test('card renderer shows every Telegram line of every upcoming event', () => {
   const text = flatten(sb.root);
   for (const line of FIXTURE.lines) {
     const trimmed = line.trim();
-    if (/^\d\d\.\d\d \d\d:\d\d /.test(trimmed)) {
+    if (trimmed.includes(' — ✅ вышло')) {
+      const [head, released] = trimmed.split(' — ');
+      assert.ok(text.includes(head.replace(/^\d\d\.\d\d \d\d:\d\d /, '')), 'released title ' + head);
+      assert.ok(text.includes(released.replace(/ ForexFactory$/, '')), 'released text');
+    } else if (/^\d\d\.\d\d \d\d:\d\d /.test(trimmed)) {
       // Header: the card puts the time in its own column, the date in the day
       // title, and each " · " part (label, countdown) in its own element.
       const [head, ...rest] = trimmed.split(' · ');
@@ -84,4 +88,28 @@ test('card renderer shows every Telegram line of every upcoming event', () => {
   // No old-style verdict tags or crowd lines in preview mode.
   assert.ok(!text.includes('Толпа ждёт'));
   assert.equal(findAll(sb.root, (el) => /tag (red|green)/.test(el.className || '')).length, 0);
+});
+
+test('released event: no fact/verdict/reaction, a ForexFactory link opening in a new tab', () => {
+  const sb = sandbox(FIXTURE.now_ms);
+  sb.respond(payload(FIXTURE.calendar_impact));
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+  const links = findAll(sb.root, (el) => el.tag === 'a');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].href, 'https://www.forexfactory.com/calendar');
+  assert.equal(links[0].target, '_blank');
+  assert.equal(links[0].rel, 'noopener');
+  assert.equal(links[0].textContent, 'ForexFactory');
+  assert.ok(text.includes('ISM Services PMI'));
+  assert.ok(!text.includes('54.5') && !text.includes('Факт ') && !text.includes('Реакция золота'), text);
+});
+
+test('whole week released keeps "Все события недели уже вышли."', () => {
+  const sb = sandbox(FIXTURE.now_ms);
+  const released = FIXTURE.calendar_impact.events.filter((e) => e.released);
+  assert.ok(released.length >= 1);
+  sb.respond(payload(Object.assign({}, FIXTURE.calendar_impact, { events: released })));
+  sb.J.menuAnalysis(true);
+  assert.ok(flatten(sb.root).includes('Все события недели уже вышли.'));
 });
