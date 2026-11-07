@@ -70,11 +70,13 @@ test('card renderer shows every Telegram line of every upcoming event', () => {
   for (const line of FIXTURE.lines) {
     const trimmed = line.trim();
     if (/^\d\d\.\d\d \d\d:\d\d /.test(trimmed)) {
-      // Header: the card puts the time in its own column and the date in the day title.
-      const m = trimmed.match(/^\d\d\.\d\d (\d\d:\d\d) (.*?)(?: · (через .*))?$/);
+      // Header: the card puts the time in its own column, the date in the day
+      // title, and each " · " part (label, countdown) in its own element.
+      const [head, ...rest] = trimmed.split(' · ');
+      const m = head.match(/^\d\d\.\d\d (\d\d:\d\d) (.*)$/);
       assert.ok(text.includes(m[1]), 'time ' + m[1]);
       assert.ok(text.includes(m[2]), 'title ' + m[2] + '\n' + text);
-      if (m[3]) assert.ok(text.includes(m[3]), 'countdown ' + m[3]);
+      for (const part of rest) assert.ok(text.includes(part), 'header part ' + part);
     } else {
       assert.ok(text.includes(trimmed), 'missing on the card: ' + trimmed + '\n' + text);
     }

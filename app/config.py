@@ -227,6 +227,11 @@ class Settings:
     CALENDAR_ACTUALS_ENABLED: bool = (
         os.getenv("CALENDAR_ACTUALS_ENABLED", "false").lower() == "true"
     )
+    # Важные по ForexFactory (High) события США без правила влияния на золото
+    # показывать как «❔ не знаем», а не скрывать.
+    CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT: bool = (
+        os.getenv("CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT", "true").lower() == "true"
+    )
 
     # ---------------- Минимальная сила сигнала ----------------
 

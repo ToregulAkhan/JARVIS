@@ -2805,9 +2805,17 @@ def build_calendar_impact_block(
     offset_hours = offset_hours if offset_hours is not None else settings.USER_TIMEZONE_OFFSET_HOURS
     target_tz = timezone(timedelta(hours=offset_hours))
 
-    rows, feed_has_week_data = get_current_week_events(offset_hours=offset_hours, db=db, now_utc=now_utc)
-    rows = _merge_combo_rows(rows)
+    preview_only = not settings.CALENDAR_ACTUALS_ENABLED
+    rows, feed_has_week_data = get_current_week_events(
+        offset_hours=offset_hours, db=db, now_utc=now_utc,
+        include_unknown_high=preview_only and settings.CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT,
+    )
+    # FF-important events without a gold rule are never cut by the cap (shown as "не знаем").
+    unknown_high = [r for r in rows if r.get("unknown_high")]
+    rows = _merge_combo_rows([r for r in rows if not r.get("unknown_high")])
     rows = _select_top_events(rows, now_utc)
+    if unknown_high:
+        rows = sorted(rows + unknown_high, key=lambda r: r["time_utc"])
 
     events = []
     for row in rows:
@@ -2825,6 +2833,7 @@ def build_calendar_impact_block(
             "country": row["country"],
             "currency": row["currency"],
             "stars": row["stars"],
+            "unknown_high": bool(row.get("unknown_high")),
             "time_utc": row["time_utc"].isoformat(),
             "time_local": row["time"],
             "date_local": local_dt.strftime("%d.%m"),
@@ -3101,18 +3110,25 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
 def _preview_event_head(ev: dict) -> str:
     """"12.11 18:30 ⭐⭐⭐ Core CPI m/m + CPI m/m (США)" — plain text.
     Mirrored by previewEventHeadJs in analysis.js."""
-    star = _STAR_EMOJI.get(ev.get("stars"))
+    # ❗ instead of Jarvis stars: important by ForexFactory, no gold rule of ours.
+    mark = "❗" if ev.get("unknown_high") else _STAR_EMOJI.get(ev.get("stars"))
     parts = [f"{ev['date_local']} {ev['time_local']}"]
-    if star:
-        parts.append(star)
+    if mark:
+        parts.append(mark)
     parts.append(f"{ev['title']} ({ev['country']})")
     return " ".join(parts)
+
+
+UNKNOWN_HIGH_LABEL = "важное по ForexFactory"
 
 
 def _format_preview_event_lines(ev: dict, now_utc: datetime) -> list[str]:
     """Upcoming event in the preview-only calendar (Telegram HTML)."""
     delta = (datetime.fromisoformat(ev["time_utc"]) - now_utc).total_seconds()
-    head = f"<b>{html.escape(_preview_event_head(ev))}</b> · {_format_countdown_ru(max(0.0, delta))}"
+    head = f"<b>{html.escape(_preview_event_head(ev))}</b>"
+    if ev.get("unknown_high"):
+        head += f" · {UNKNOWN_HIGH_LABEL}"
+    head += f" · {_format_countdown_ru(max(0.0, delta))}"
     return [head] + [f"   {html.escape(line)}" for line in ev.get("preview_lines") or []]
 
 

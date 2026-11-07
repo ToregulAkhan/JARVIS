@@ -246,9 +246,16 @@
   // Preview-only calendar (CALENDAR_ACTUALS_ENABLED=false): mirrors
   // _preview_event_head / _format_preview_event_lines. The lines themselves
   // (ev.preview_lines) are built once on the server.
+  var UNKNOWN_HIGH_LABEL = "важное по ForexFactory";
+
+  // ❗ instead of stars: important by ForexFactory, no gold rule of ours.
+  function previewMarkJs(ev) {
+    return ev.unknown_high ? "❗" : (STAR_EMOJI[ev.stars] || "");
+  }
+
   function previewEventHeadJs(ev) {
     var parts = [ev.date_local + " " + ev.time_local];
-    if (STAR_EMOJI[ev.stars]) parts.push(STAR_EMOJI[ev.stars]);
+    if (previewMarkJs(ev)) parts.push(previewMarkJs(ev));
     parts.push(ev.title + " (" + ev.country + ")");
     return parts.join(" ");
   }
@@ -260,7 +267,8 @@
   function calendarEventLineJs(ev, nowMs) {
     if (isPreviewUpcoming(ev)) {
       var secondsLeft = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
-      return [previewEventHeadJs(ev) + " · " + formatCountdownRu(secondsLeft)]
+      return [previewEventHeadJs(ev) + (ev.unknown_high ? " · " + UNKNOWN_HIGH_LABEL : "") +
+        " · " + formatCountdownRu(secondsLeft)]
         .concat(ev.preview_lines.map(function (line) { return "   " + line; })).join("\n");
     }
     var emoji = ev.verdict_emoji || "⚪";
@@ -504,7 +512,10 @@
 
     if (isPreviewUpcoming(ev)) {
       var left = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
-      return evRow(ev.time_local, title, ev.preview_lines.slice(), mkEl("span", "tag when", formatCountdownRu(left)));
+      var mark = previewMarkJs(ev);
+      var previewTitle = (mark ? mark + " " : "") + ev.title + (ev.country ? " (" + ev.country + ")" : "");
+      var previewSubs = (ev.unknown_high ? [UNKNOWN_HIGH_LABEL] : []).concat(ev.preview_lines);
+      return evRow(ev.time_local, previewTitle, previewSubs, mkEl("span", "tag when", formatCountdownRu(left)));
     }
 
     if (ev.released) {

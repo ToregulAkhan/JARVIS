@@ -34,6 +34,13 @@ FEED = [
     _ff("ISM Manufacturing PMI", "2026-11-10T10:00:00-05:00", "49.2", "49.0"),
     _ff("Retail Sales m/m", "2026-11-13T08:30:00-05:00", "0.1%", "0.4%"),
     _ff("Unemployment Rate", "2026-11-13T08:30:00-05:00", "4.3%", "4.2%"),
+    # Section 3: no forecast, nothing at all, rate decision + tone members, FF-important without a rule.
+    _ff("Core PCE Price Index m/m", "2026-11-14T08:30:00-05:00", "", "0.2%"),
+    _ff("JOLTS Job Openings", "2026-11-10T10:00:00-05:00"),
+    _ff("Federal Funds Rate", "2026-11-11T14:00:00-05:00", "4.00%", "4.25%"),
+    _ff("FOMC Statement", "2026-11-11T14:00:00-05:00"),
+    _ff("FOMC Press Conference", "2026-11-11T14:30:00-05:00"),
+    _ff("Congressional Elections", "2026-11-10T10:16:00-05:00"),
 ]
 
 
