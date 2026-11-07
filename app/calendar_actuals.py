@@ -17,7 +17,9 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from app.calendar_impact import classify_event, is_gdp_price_index_variant, parse_value
+from app.calendar_impact import (
+    ADP_KEYWORDS, NFP_KEYWORDS, classify_event, is_adp_event, is_gdp_price_index_variant, parse_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -105,9 +107,10 @@ _EVENT_SEARCH_TERMS: list[tuple[str, tuple[str, ...]]] = [
     ("core pce", ("pce",)),
     ("pce price index", ("pce",)),
     ("ppi", ("ppi", "producer price")),
-    ("non-farm payrolls", ("nonfarm payroll", "non-farm payroll", "nfp", "payroll")),
-    ("non farm payrolls", ("nonfarm payroll", "non-farm payroll", "nfp", "payroll")),
-    ("adp employment", ("adp employment", "adp payroll", "adp jobs")),
+    # ADP before NFP: its FF title also contains "non-farm employment change".
+    *[(kw, ("adp",)) for kw in ADP_KEYWORDS],
+    *[(kw, ("nonfarm payroll", "non-farm payroll", "nonfarm employment", "non-farm employment", "nfp", "payroll"))
+      for kw in NFP_KEYWORDS],
     ("average hourly earnings", ("average hourly earnings", "hourly earnings")),
     ("unemployment rate", ("unemployment rate",)),
     ("initial jobless claims", ("initial jobless claim", "initial claim")),
@@ -198,6 +201,16 @@ _COMPARISON_RE = re.compile(
     re.IGNORECASE,
 )
 _ACTUAL_PAREN_RE = re.compile(r"actual\s*\(\s*([+-]?\d+(?:\.\d+)?)\s*(%|[KkMmBb])?\s*\)", re.IGNORECASE)
+# FXStreet prose: "Nonfarm Payrolls rose by 165K ..., above expectations (59K)".
+# Count changes (K/M/B) only — "rose by 0.1%" on a rate is a delta, not the print.
+_MOVE_BY_RE = re.compile(
+    r"\b(rose|rises?|increased|increases|grew|grows|added|adds|gained|gains|"
+    r"fell|falls|declined|declines|dropped|drops|decreased|decreases|lost|loses)\s+(?:by\s+)?"
+    r"([+-]?\d+(?:\.\d+)?)\s*([KkMmBb])\b",
+    re.IGNORECASE,
+)
+_DOWN_VERBS = ("fell", "fall", "declin", "drop", "decreas", "lost", "lose")
+_EXPECTATION_WORD_RE = re.compile(r"\b(expect\w*|forecast\w*|consensus|estimate[sd]?|est\.)", re.IGNORECASE)
 
 
 def _extract_comparison_actual(headline: str, forecast_raw: str | None, previous_raw: str | None) -> str | None:
@@ -215,6 +228,14 @@ def _extract_comparison_actual(headline: str, forecast_raw: str | None, previous
         parsed = parse_value(candidate)
         if parsed and _passes_sanity(parsed[0], parsed[1], forecast_raw, previous_raw):
             return candidate
+    if _EXPECTATION_WORD_RE.search(headline):
+        m = _MOVE_BY_RE.search(headline)
+        if m and not _is_revision_context(headline, m.start(2)):
+            sign = "-" if m.group(1).lower().startswith(_DOWN_VERBS) else ""
+            candidate = sign + m.group(2).lstrip("+-") + m.group(3).upper()
+            parsed = parse_value(candidate)
+            if parsed and _passes_sanity(parsed[0], parsed[1], forecast_raw, previous_raw):
+                return candidate
     return None
 
 
@@ -269,6 +290,7 @@ def filter_candidate_news(event_title: str, currency: str, news_items: list[dict
     # this, a plain "US GDP grows 3.4%" headline (about growth) would get
     # misapplied as the GDP Price Index event's own actual, and vice versa.
     wants_gdp_price_index = is_gdp_price_index_variant(event_title)
+    wants_adp = is_adp_event(event_title)
 
     candidates = []
     for item in news_items:
@@ -281,6 +303,9 @@ def filter_candidate_news(event_title: str, currency: str, news_items: list[dict
         if bool(_CORE_RE.search(lower)) != wants_core:
             continue
         if is_gdp_price_index_variant(title) != wants_gdp_price_index:
+            continue
+        # ADP private payrolls vs official NFP: both say "payrolls".
+        if is_adp_event(title) != wants_adp:
             continue
         if not _headline_matches_period(lower, period):
             continue

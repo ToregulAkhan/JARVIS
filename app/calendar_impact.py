@@ -16,6 +16,22 @@ from typing import Literal
 
 Polarity = Literal["higher_bad", "higher_good", "rate_decision", "tone_dependent", "unknown"]
 
+# Employment-report titles. ForexFactory calls NFP "Non-Farm Employment Change";
+# FXStreet writes "Nonfarm Payrolls". Bare "nonfarm" is NOT used: it would also
+# match "Nonfarm Productivity", a different release.
+NFP_KEYWORDS: tuple[str, ...] = (
+    "non-farm employment change", "non farm employment change", "nonfarm employment change",
+    "non-farm payrolls", "non farm payrolls", "nonfarm payrolls", "nfp",
+)
+# ADP's FF title also contains "non-farm employment change" -> check ADP first.
+ADP_KEYWORDS: tuple[str, ...] = ("adp non-farm", "adp nonfarm", "adp employment")
+_ADP_RE = re.compile(r"\badp\b", re.IGNORECASE)
+
+
+def is_adp_event(title: str | None) -> bool:
+    """ADP private payrolls — never the official NFP."""
+    return bool(_ADP_RE.search(title or ""))
+
 # First matching keyword wins — more specific titles must come before more
 # general ones (e.g. "core pce" before "pce", "non-farm" before "employment").
 _EVENT_RULES: list[tuple[str, Polarity]] = [
@@ -25,10 +41,8 @@ _EVENT_RULES: list[tuple[str, Polarity]] = [
     ("pce price index", "higher_bad"),
     ("ppi", "higher_bad"),
     ("average hourly earnings", "higher_bad"),
-    ("non-farm payrolls", "higher_bad"),
-    ("non farm payrolls", "higher_bad"),
-    ("nfp", "higher_bad"),
-    ("adp employment", "higher_bad"),
+    *[(kw, "higher_bad") for kw in ADP_KEYWORDS],
+    *[(kw, "higher_bad") for kw in NFP_KEYWORDS],
     ("initial jobless claims", "higher_good"),
     ("continuing jobless claims", "higher_good"),
     ("unemployment claims", "higher_good"),
@@ -94,7 +108,7 @@ _MECHANISM: dict[Polarity, tuple[str, str]] = {
 # get "рынок труда слабее/крепче" instead of a generic "данные" phrasing.
 _INFLATION_KEYWORDS: tuple[str, ...] = ("cpi", "pce", "ppi", "average hourly earnings")
 _GROWTH_KEYWORDS: tuple[str, ...] = (
-    "non-farm payrolls", "non farm payrolls", "nfp", "adp employment",
+    *NFP_KEYWORDS, *ADP_KEYWORDS,
     "gdp", "retail sales", "ism manufacturing", "ism services", "pmi",
 )
 _LABOR_WEAK_KEYWORDS: tuple[str, ...] = (
@@ -141,7 +155,7 @@ _STAR_3_KEYWORDS: tuple[str, ...] = (
     "federal funds rate", "fed funds rate", "interest rate decision",
     "fomc statement", "fomc press conference",
     "core cpi", "cpi",
-    "non-farm payrolls", "non farm payrolls", "nfp",
+    *NFP_KEYWORDS,
     "unemployment rate",
     "average hourly earnings",
     "core pce", "pce price index",
@@ -190,14 +204,14 @@ def is_gdp_price_index_variant(title: str) -> bool:
 _COMBO_KEYWORDS: dict[str, tuple[str, ...]] = {
     "fed_decision": ("federal funds rate", "fed funds rate", "fomc statement", "fomc press conference"),
     "cpi": ("cpi",),
-    "employment": ("non-farm payrolls", "non farm payrolls", "nfp", "unemployment rate", "average hourly earnings"),
+    "employment": (*NFP_KEYWORDS, "unemployment rate", "average hourly earnings"),
     "pce": ("pce",),
     "ppi": ("ppi",),
 }
 _COMBO_MAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "fed_decision": ("federal funds rate", "fed funds rate"),
     "cpi": ("core cpi",),
-    "employment": ("non-farm payrolls", "non farm payrolls", "nfp"),
+    "employment": NFP_KEYWORDS,
     "pce": ("core pce",),
     "ppi": ("core ppi",),
 }
@@ -209,6 +223,8 @@ _COMBO_LABELS: dict[str, str] = {
 def combo_key(title: str) -> str | None:
     """Which combo (if any) this event title belongs to. None means it's
     shown standalone (GDP, Retail Sales, ISM, JOLTS have no combo)."""
+    if is_adp_event(title):
+        return None  # ADP is a separate Wednesday release, not part of the jobs report
     title_lower = (title or "").lower()
     for key, keywords in _COMBO_KEYWORDS.items():
         if any(keyword in title_lower for keyword in keywords):
@@ -219,6 +235,8 @@ def combo_key(title: str) -> str | None:
 def combo_is_main(combo_id: str, title: str) -> bool:
     """Whether `title` is the "headline" member of its combo — the one
     whose actual/forecast/previous the merged row displays."""
+    if is_adp_event(title):
+        return False
     title_lower = (title or "").lower()
     return any(keyword in title_lower for keyword in _COMBO_MAIN_KEYWORDS.get(combo_id, ()))
 
@@ -239,6 +257,8 @@ def combo_label(combo_id: str, member_titles: list[str]) -> str:
 def event_star_level(title: str) -> int:
     """3 = ⭐⭐⭐ (always shown), 2 = ⭐⭐ (shown), 1 = ⭐ (not shown in the
     Market Analysis calendar block — see app.calendar_engine._collect_window_rows)."""
+    if is_adp_event(title):
+        return 1  # own tier (hidden), never inherits NFP's ⭐⭐⭐
     title_lower = (title or "").lower()
     if any(keyword in title_lower for keyword in _STAR_3_KEYWORDS):
         return 3
