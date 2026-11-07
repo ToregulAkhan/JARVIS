@@ -426,6 +426,15 @@ def pre_release_hint(polarity: Polarity, currency: str = "USD") -> str | None:
     return None
 
 
+# (hike, cut) mechanism by "is it the Fed".
+RATE_MECHANISM: dict[bool, tuple[str, str]] = {
+    True: ("ставка ФРС выше → доллар↑, доходности↑ → золото↓",
+           "ставка ФРС ниже → доллар↓, доходности↓ → золото↑"),
+    False: ("ставка иностранного ЦБ выше → его валюта крепче → доллар слабее → золото↑",
+            "ставка иностранного ЦБ ниже → его валюта слабее → доллар крепче → золото↓"),
+}
+
+
 def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | None,
                        previous_raw: str | None, currency: str = "USD") -> dict:
     """Full post-release verdict for one calendar event.
@@ -465,14 +474,7 @@ def verdict_for_event(title: str, actual_raw: str | None, forecast_raw: str | No
         fcst_val = forecast[0] if forecast else None
         hike_emoji = "🔴" if is_fed else "🟢"
         cut_emoji = "🟢" if is_fed else "🔴"
-        hike_mechanism = (
-            "ставка ФРС выше → доллар↑, доходности↑ → золото↓" if is_fed
-            else "ставка иностранного ЦБ выше → его валюта крепче → доллар слабее → золото↑"
-        )
-        cut_mechanism = (
-            "ставка ФРС ниже → доллар↓, доходности↓ → золото↑" if is_fed
-            else "ставка иностранного ЦБ ниже → его валюта слабее → доллар крепче → золото↓"
-        )
+        hike_mechanism, cut_mechanism = RATE_MECHANISM[is_fed]
         if prev_val is not None and actual_val > prev_val:
             return {"emoji": hike_emoji, "text": "повышение ставки", "mechanism": hike_mechanism,
                     "surprise": None, "available": True, "polarity": polarity}

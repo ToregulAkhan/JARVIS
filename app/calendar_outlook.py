@@ -17,9 +17,10 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from app.calendar_impact import (
-    NFP_KEYWORDS, classify_event, compute_surprise, expectation_for_event, is_adp_event,
+    NFP_KEYWORDS, RATE_MECHANISM, _mechanism_pair, classify_event, compute_surprise, expectation_for_event,
+    is_adp_event, mechanism_category,
 )
-from app.calendar_preview import preview_direction, shown_previews
+from app.calendar_preview import _EXPECTATION_WORDS, preview_direction, shown_previews
 
 WEIGHTS: dict[str, int] = {"forecast": 1, "last_surprise": 1, "related": 2, "news": 2}
 
@@ -186,3 +187,152 @@ def decide_direction(signals: list[dict], polarity: str) -> str:
     if any(s["kind"] == "forecast" for s in signals):
         return "flat"
     return "unknown"
+
+
+# ---------------------------------------------------------------------------
+# Wording — dictionaries by signal kind and mechanism category, never "сигнал/вес".
+# ---------------------------------------------------------------------------
+MAX_OUTLOOK_CHARS = 350
+MAX_REASONS = 3
+
+HEADS: dict[str, str] = {
+    "up": "🎯 Все ждут: золото вверх.",
+    "down": "🎯 Все ждут: золото вниз.",
+    "flat": "🎯 Все ждут: без сюрприза.",
+    "unknown": "🎯 Чего ждёт рынок — неизвестно: прогноза нет.",
+    "unknown_no_comparison": "🎯 Чего ждёт рынок — неизвестно: прогноз не с чем сравнить.",
+    "tone": "🎯 Всё решит тон ФРС: жёсткий → золото вниз, мягкий → золото вверх.",
+}
+FLAT_TEXT = "Прогноз почти равен прошлому значению — сильного движения от самих цифр не ждут."
+
+# S1: (forecast above previous, below). {f} forecast, {p} previous.
+_FORECAST_PHRASES: dict[str, tuple[str, str]] = {
+    "inflation": ("инфляция, по прогнозу, ускорится ({f} против {p})",
+                  "инфляция, по прогнозу, замедлится ({f} против {p})"),
+    "labor_strong": ("рынок труда, по прогнозу, окрепнет ({f} против {p})",
+                     "рынок труда, по прогнозу, ослабнет ({f} против {p})"),
+    "labor_weak": ("безработица, по прогнозу, вырастет ({f} против {p}) — рынок труда слабеет",
+                   "безработица, по прогнозу, снизится ({f} против {p}) — рынок труда крепнет"),
+    "growth": ("экономика, по прогнозу, ускорится ({f} против {p})",
+               "экономика, по прогнозу, замедлится ({f} против {p})"),
+    "generic": ("показатель, по прогнозу, вырастет ({f} против {p})",
+                "показатель, по прогнозу, снизится ({f} против {p})"),
+    "rate": ("ставку, по прогнозу, повысят ({f} против {p})",
+             "ставку, по прогнозу, снизят ({f} против {p})"),
+}
+# S2: (last fact above its forecast, below). {a} fact, {f} forecast.
+_LAST_SURPRISE_PHRASES: dict[str, tuple[str, str]] = {
+    "inflation": ("в прошлый раз инфляция вышла горячее прогноза ({a} при прогнозе {f})",
+                  "в прошлый раз инфляция вышла холоднее прогноза ({a} при прогнозе {f})"),
+    "labor_strong": ("в прошлый раз рынок труда оказался сильнее прогноза ({a} при прогнозе {f})",
+                     "в прошлый раз рынок труда оказался слабее прогноза ({a} при прогнозе {f})"),
+    "labor_weak": ("в прошлый раз безработица оказалась выше прогноза ({a} при прогнозе {f}) — рынок труда слабее",
+                   "в прошлый раз безработица оказалась ниже прогноза ({a} при прогнозе {f}) — рынок труда крепче"),
+    "growth": ("в прошлый раз экономика оказалась сильнее прогноза ({a} при прогнозе {f})",
+               "в прошлый раз экономика оказалась слабее прогноза ({a} при прогнозе {f})"),
+    "generic": ("в прошлый раз показатель вышел выше прогноза ({a} при прогнозе {f})",
+                "в прошлый раз показатель вышел ниже прогноза ({a} при прогнозе {f})"),
+}
+# S3: who came out, by related FF title; then the comparative by its category.
+RELATED_SUBJECTS: dict[str, str] = {
+    "PPI m/m": "цены производителей (PPI) в прошлый раз вышли",
+    "Core CPI m/m": "базовая инфляция (Core CPI) в прошлый раз вышла",
+    "ADP Non-Farm Employment Change": "занятость по ADP в прошлый раз вышла",
+    "ISM Services PMI": "индекс ISM в услугах в прошлый раз вышел",
+    "ISM Manufacturing PMI": "индекс ISM в промышленности в прошлый раз вышел",
+}
+_COMPARATIVES: dict[str, tuple[str, str]] = {
+    "inflation": ("горячее", "холоднее"),
+    "labor_strong": ("сильнее", "слабее"),
+    "growth": ("сильнее", "слабее"),
+    "labor_weak": ("выше", "ниже"),
+    "generic": ("выше", "ниже"),
+}
+# S4 for Fed meetings and rate decisions: (hawkish, dovish).
+_FED_NEWS_PHRASES = ("в новостях ждут жёсткой ФРС", "в новостях ждут мягкой ФРС")
+
+
+def _category(title: str, polarity: str) -> str:
+    return "rate" if polarity == "rate_decision" else mechanism_category(title, polarity)
+
+
+def _reason(signal: dict, title: str, polarity: str) -> str:
+    kind, up = signal["kind"], signal.get("data_up")
+    pick = 0 if up else 1
+    if kind == "forecast":
+        return _FORECAST_PHRASES[_category(title, polarity)][pick].format(f=signal["forecast"], p=signal["previous"])
+    if kind == "last_surprise":
+        return _LAST_SURPRISE_PHRASES[_category(title, polarity)][pick].format(a=signal["fact"], f=signal["forecast"])
+    if kind == "related":
+        related = signal["related_title"]
+        comparative = _COMPARATIVES[_category(related, classify_event(related))][pick]
+        return f"{RELATED_SUBJECTS[related]} {comparative} прогноза ({signal['fact']} при прогнозе {signal['forecast']})"
+    if polarity in ("tone_dependent", "rate_decision"):
+        return _FED_NEWS_PHRASES[pick]
+    return f"в новостях ждут {_EXPECTATION_WORDS[_category(title, polarity)][pick]}"
+
+
+def _chain(title: str, polarity: str, currency: str, gold: str) -> str | None:
+    """The mechanism for this gold direction, without its first step (the
+    reasons already say it): "ФРС жёстче → доллар↑ → золото↓"."""
+    if polarity == "rate_decision":
+        hike, cut = RATE_MECHANISM[(currency or "USD").upper() == "USD"]
+        text = hike if hike.endswith("золото↓") == (gold == "down") else cut
+    elif polarity in ("higher_bad", "higher_good"):
+        above, below = _mechanism_pair(title, polarity)
+        text = above if above.endswith("золото↓") == (gold == "down") else below
+    else:
+        return None
+    return text.split(" → ", 1)[1]
+
+
+def _capitalize(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _compose(reasons: list[str], minority: str | None, chain: str | None) -> str:
+    text = _capitalize(", ".join(reasons)) + "."
+    if minority:
+        text += f" Но {minority} — это говорит об обратном."
+    if chain:
+        text += f" Значит, {chain}."
+    return text
+
+
+def market_outlook(title: str, currency: str, forecast: str | None, previous: str | None,
+                   event_time_utc: datetime, *, history_for: HistoryFor | None = None,
+                   news_items: list[dict] | None = None, now_utc: datetime | None = None) -> dict | None:
+    """{"direction", "head", "text"} for the «🎯» line of an upcoming event,
+    or None for an event without a gold rule (it already says «❔»)."""
+    polarity = classify_event(title)
+    if polarity == "unknown":
+        return None
+    signals = collect_signals(title, currency, forecast, previous, event_time_utc,
+                              history_for=history_for, news_items=news_items, now_utc=now_utc)
+    direction = decide_direction(signals, polarity)
+    if direction in ("tone", "unknown"):
+        head = HEADS[direction]
+        if direction == "unknown" and (forecast or "").strip():
+            head = HEADS["unknown_no_comparison"]
+        return {"direction": direction, "head": head, "text": ""}
+    if direction == "flat":
+        return {"direction": direction, "head": HEADS["flat"], "text": FLAT_TEXT}
+
+    def order(s: dict) -> tuple[int, int]:
+        return (-s["weight"], TIE_PRIORITY.index(s["kind"]))
+
+    majority = sorted((s for s in signals if s["gold"] == direction), key=order)[:MAX_REASONS]
+    minority = sorted((s for s in signals if s["gold"] and s["gold"] != direction), key=order)
+    reasons = [_reason(s, title, polarity) for s in majority]
+    against = _reason(minority[0], title, polarity) if minority else None
+    chain = _chain(title, polarity, currency, direction)
+    head = HEADS[direction]
+    text = _compose(reasons, against, chain)
+    # Keep the line short: drop the counter-argument, then the lightest reasons.
+    if len(f"{head} {text}") > MAX_OUTLOOK_CHARS and against:
+        against = None
+        text = _compose(reasons, against, chain)
+    while len(f"{head} {text}") > MAX_OUTLOOK_CHARS and len(reasons) > 1:
+        reasons.pop()
+        text = _compose(reasons, against, chain)
+    return {"direction": direction, "head": head, "text": text}

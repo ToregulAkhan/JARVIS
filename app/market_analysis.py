@@ -66,7 +66,8 @@ from app.market_overview import (
     _truncate,
 )
 from app.technical_analysis import calculate_rsi
-from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events
+from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events, release_history
+from app.calendar_outlook import market_outlook
 from app.calendar_actuals import source_feed_label
 from app.calendar_impact import (
     classify_event, combo_member_short_name, expectation_lines, pre_release_hint, verdict_for_event,
@@ -2823,6 +2824,12 @@ def build_calendar_impact_block(
         recent_news_items(db, now_utc, lookback_hours=int(PREVIEW_LOOKBACK.total_seconds() // 3600), limit=1000)
         if preview_only and db is not None else []
     )
+    histories: dict[tuple[str, str], list[dict]] = {}
+
+    def history(currency: str, title: str) -> list[dict]:
+        if (currency, title) not in histories:
+            histories[(currency, title)] = release_history(db, currency, title, offset_hours)
+        return histories[(currency, title)]
 
     events = []
     for row in rows:
@@ -2862,7 +2869,7 @@ def build_calendar_impact_block(
                 actual="", actual_source=None, actual_source_title=None, member_facts_line=None,
                 verdict_emoji=None, verdict_text=None, mechanism=None, surprise=None, available=False,
                 polarity=classify_event(row["event"]), pre_hint=None, expectation_lines=[],
-                reaction=None, preview_lines=[],
+                reaction=None, preview_lines=[], outlook=None,
             )
         elif released:
             verdict = verdict_for_event(
@@ -2902,10 +2909,17 @@ def build_calendar_impact_block(
                 entry["preview_lines"] = event_preview_lines(
                     row["event"], row["currency"], row.get("forecast"), row.get("previous"), row.get("members"),
                 )
-                if row["stars"] == 3 and row["time_utc"] - now_utc <= PREVIEW_MAX_AHEAD:
+                near_news = row["stars"] == 3 and row["time_utc"] - now_utc <= PREVIEW_MAX_AHEAD
+                if near_news:
                     entry["preview_lines"] += news_preview_lines(
                         row["event"], row["currency"], row["time_utc"], preview_news, now_utc,
                     )
+                # «🎯 Все ждут» — feed + archive + collected headlines only.
+                entry["outlook"] = market_outlook(
+                    row["event"], row["currency"], row.get("forecast"), row.get("previous"), row["time_utc"],
+                    history_for=lambda title, cur=row["currency"]: history(cur, title),
+                    news_items=preview_news if near_news else None, now_utc=now_utc,
+                )
         events.append(entry)
 
     # A bare "⚪ зависит от тона" row with no fact adds nothing on its own —
@@ -3155,7 +3169,12 @@ def _format_preview_event_lines(ev: dict, now_utc: datetime) -> list[str]:
     if ev.get("unknown_high"):
         head += f" · {UNKNOWN_HIGH_LABEL}"
     head += f" · {_format_countdown_ru(max(0.0, delta))}"
-    return [head] + [f"   {html.escape(line)}" for line in ev.get("preview_lines") or []]
+    lines = [head]
+    outlook = ev.get("outlook")
+    if outlook:  # «🎯 Все ждут» right under the header
+        lines.append(f"   <b>{html.escape(outlook['head'])}</b>"
+                     + (f" {html.escape(outlook['text'])}" if outlook["text"] else ""))
+    return lines + [f"   {html.escape(line)}" for line in ev.get("preview_lines") or []]
 
 
 def _calendar_display_items(events: list[dict], manual: list[dict]) -> list[tuple[str, object]]:

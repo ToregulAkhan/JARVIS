@@ -81,6 +81,9 @@ test('card renderer shows every Telegram line of every upcoming event', () => {
       assert.ok(text.includes(m[1]), 'time ' + m[1]);
       assert.ok(text.includes(m[2]), 'title ' + m[2] + '\n' + text);
       for (const part of rest) assert.ok(text.includes(part), 'header part ' + part);
+    } else if (trimmed.startsWith('🎯')) {
+      // Checked as one element by the «🎯 Все ждут» test below.
+      continue;
     } else {
       assert.ok(text.includes(trimmed), 'missing on the card: ' + trimmed + '\n' + text);
     }
@@ -88,6 +91,23 @@ test('card renderer shows every Telegram line of every upcoming event', () => {
   // No old-style verdict tags or crowd lines in preview mode.
   assert.ok(!text.includes('Толпа ждёт'));
   assert.equal(findAll(sb.root, (el) => /tag (red|green)/.test(el.className || '')).length, 0);
+});
+
+test('«🎯 Все ждут»: the card shows the Telegram line as its first sub-line, head in bold', () => {
+  const sb = sandbox(FIXTURE.now_ms);
+  sb.respond(payload(FIXTURE.calendar_impact));
+  sb.J.menuAnalysis(true);
+  const telegram = FIXTURE.lines.map((l) => l.trim()).filter((l) => l.startsWith('🎯'));
+  const upcoming = FIXTURE.calendar_impact.events.filter((e) => !e.released && e.outlook);
+  assert.ok(telegram.length >= 4 && telegram.length === upcoming.length);
+  const cards = findAll(sb.root, (el) => el.className === 'outlook');
+  assert.deepEqual(cards.map((el) => el.children.map((c) => c.textContent).join('')), telegram);
+  for (const el of cards) assert.equal(el.children[0].tag, 'b');
+  // Directly under the title: the first <small> of its row.
+  const names = findAll(sb.root, (el) => el.className === 'nm' && el.children.some((c) => c.className === 'outlook'));
+  for (const nm of names) assert.equal(nm.children[0].className, 'outlook');
+  // Released events never get one.
+  assert.ok(FIXTURE.calendar_impact.events.filter((e) => e.released).every((e) => e.outlook === null));
 });
 
 test('released event: no fact/verdict/reaction, a ForexFactory link opening in a new tab', () => {

@@ -260,6 +260,18 @@
     return parts.join(" ");
   }
 
+  // «🎯 Все ждут» — built on the server (ev.outlook {head, text}), only shown here.
+  function outlookTextJs(outlook) {
+    return outlook.head + (outlook.text ? " " + outlook.text : "");
+  }
+
+  function outlookElement(outlook) {
+    var el = mkEl("small", "outlook");
+    el.appendChild(mkEl("b", null, outlook.head));
+    if (outlook.text) el.appendChild(document.createTextNode(" " + outlook.text));
+    return el;
+  }
+
   function isPreviewUpcoming(ev) {
     return !ev.released && Array.isArray(ev.preview_lines);
   }
@@ -280,6 +292,7 @@
       var secondsLeft = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
       return [previewEventHeadJs(ev) + (ev.unknown_high ? " · " + UNKNOWN_HIGH_LABEL : "") +
         " · " + formatCountdownRu(secondsLeft)]
+        .concat(ev.outlook ? ["   " + outlookTextJs(ev.outlook)] : [])
         .concat(ev.preview_lines.map(function (line) { return "   " + line; })).join("\n");
     }
     var emoji = ev.verdict_emoji || "⚪";
@@ -506,7 +519,9 @@
     var row = mkEl("div", "ev");
     row.appendChild(mkEl("span", "tm", tm || "—"));
     var nm = mkEl("span", "nm", title);
-    subs.forEach(function (s) { if (s) nm.appendChild(mkEl("small", null, s)); });
+    subs.forEach(function (s) {
+      if (s) nm.appendChild(typeof s === "string" ? mkEl("small", null, s) : s);
+    });
     row.appendChild(nm);
     if (tag) row.appendChild(tag);
     return row;
@@ -541,7 +556,9 @@
       var left = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
       var mark = previewMarkJs(ev);
       var previewTitle = (mark ? mark + " " : "") + ev.title + (ev.country ? " (" + ev.country + ")" : "");
-      var previewSubs = (ev.unknown_high ? [UNKNOWN_HIGH_LABEL] : []).concat(ev.preview_lines);
+      var previewSubs = (ev.unknown_high ? [UNKNOWN_HIGH_LABEL] : [])
+        .concat(ev.outlook ? [outlookElement(ev.outlook)] : [])
+        .concat(ev.preview_lines);
       return evRow(ev.time_local, previewTitle, previewSubs, mkEl("span", "tag when", formatCountdownRu(left)));
     }
 
