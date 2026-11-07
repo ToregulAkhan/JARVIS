@@ -8,6 +8,10 @@ guesses: without a polarity rule there is no 🔴/🟢 line.
 """
 from __future__ import annotations
 
+import re
+from datetime import datetime, timedelta
+
+from app.calendar_actuals import filter_candidate_news, short_source_name
 from app.calendar_impact import (
     _mechanism_pair, classify_event, combo_member_short_name, expectation_for_event, mechanism_category,
 )
@@ -93,6 +97,60 @@ def _rate_scenario_line(currency: str, forecast: str, previous: str) -> str:
                 "⚪ Совпадёт → смотри заявление и пресс-конференцию")
     return (f"{hawk[0]} Выше {previous} (пред.) (жёстче) → {hawk[1]} · "
             f"{dove[0]} Ниже {previous} (пред.) (мягче) → {dove[1]}")
+
+
+# ---------------------------------------------------------------------------
+# Previews from already collected news headlines (no AI)
+# ---------------------------------------------------------------------------
+PREVIEW_MAX_AHEAD = timedelta(hours=48)    # only for events due within 48h
+PREVIEW_LOOKBACK = timedelta(hours=72)     # headlines up to 72h before the release
+PREVIEW_MAX_SHOWN = 2
+
+_PREVIEW_WORDS_RE = re.compile(
+    r"\b(expected|preview|forecast to|seen|consensus|set to|awaited|on tap|ahead of)\b", re.IGNORECASE)
+_UP_RE = re.compile(r"\b(pick(s|ed|ing)? up|accelerat\w*|ris(e|es|ing)|higher|hotter|strong\w*)\b", re.IGNORECASE)
+_DOWN_RE = re.compile(r"\b(slow\w*|cool\w*|eas(e|es|ing)|declin\w*|lower|soft\w*|weak\w*)\b", re.IGNORECASE)
+# When a headline is about a market ("Gold rises ahead of US CPI"), its
+# direction words describe that market, not the data.
+_MARKET_WORDS_RE = re.compile(
+    r"\b(gold|xau\w*|silver|dollar|usd|eur/usd|gbp/usd|usd/jpy|yields?|treasur\w*|stocks?|equities|"
+    r"s&p|nasdaq|dow|oil|bitcoin)\b", re.IGNORECASE)
+
+
+def preview_direction(headline: str) -> str | None:
+    """"up" / "down" from the word list, None if unclear (none, both, or the
+    words describe a market rather than the release)."""
+    if _MARKET_WORDS_RE.search(headline):
+        return None
+    up, down = bool(_UP_RE.search(headline)), bool(_DOWN_RE.search(headline))
+    if up == down:
+        return None
+    return "up" if up else "down"
+
+
+def news_preview_lines(event_title: str, currency: str, event_time_utc: datetime,
+                       news_items: list[dict], now_utc: datetime) -> list[str]:
+    """📰 lines for one event, or [] (no line at all) when nothing qualifies.
+    Never changes the 🔴/🟢 scenarios and adds no verdict of its own."""
+    window = [
+        n for n in news_items
+        if n.get("published_at") is not None
+        and event_time_utc - PREVIEW_LOOKBACK <= n["published_at"] < event_time_utc
+        and n["published_at"] <= now_utc
+        and _PREVIEW_WORDS_RE.search(n.get("title") or "")
+    ]
+    matched = filter_candidate_news(event_title, currency, window,
+                                    period_mode="exclude_other", reject_other_countries=True)
+    shown = sorted(matched, key=lambda n: n["published_at"], reverse=True)[:PREVIEW_MAX_SHOWN]
+    if not shown:
+        return []
+    sources = [short_source_name(n.get("source")) or (n.get("source") or "источник") for n in shown]
+    directions = [preview_direction(n["title"]) for n in shown]
+    if set(directions) == {"up", "down"}:
+        up_src, down_src = sources[directions.index("up")], sources[directions.index("down")]
+        return [f"📰 Из новостей: мнения расходятся — {up_src} ждёт роста, {down_src} снижения. "
+                "Направление не подтверждено"]
+    return [f"📰 Из новостей: «{n['title']}» — {src}" for n, src in zip(shown, sources)]
 
 
 def event_preview_lines(title: str, currency: str, forecast: str | None, previous: str | None,

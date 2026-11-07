@@ -71,7 +71,8 @@ from app.calendar_actuals import source_feed_label
 from app.calendar_impact import (
     classify_event, combo_member_short_name, expectation_lines, pre_release_hint, verdict_for_event,
 )
-from app.calendar_preview import event_preview_lines
+from app.calendar_actuals import recent_news_items
+from app.calendar_preview import PREVIEW_LOOKBACK, PREVIEW_MAX_AHEAD, event_preview_lines, news_preview_lines
 from app.calendar_crowd_sentiment import format_crowd_line_ru
 from app.manual_events import manual_events_for_week
 from app.news_market_context import CALENDAR_REACTION_LABELS, calendar_reaction_type, measure_reaction
@@ -2817,6 +2818,12 @@ def build_calendar_impact_block(
     if unknown_high:
         rows = sorted(rows + unknown_high, key=lambda r: r["time_utc"])
 
+    # Already collected headlines for 📰 previews (no new fetch, no AI).
+    preview_news = (
+        recent_news_items(db, now_utc, lookback_hours=int(PREVIEW_LOOKBACK.total_seconds() // 3600), limit=1000)
+        if preview_only and db is not None else []
+    )
+
     events = []
     for row in rows:
         released = row["time_utc"] <= now_utc
@@ -2886,6 +2893,10 @@ def build_calendar_impact_block(
                 entry["preview_lines"] = event_preview_lines(
                     row["event"], row["currency"], row.get("forecast"), row.get("previous"), row.get("members"),
                 )
+                if row["stars"] == 3 and row["time_utc"] - now_utc <= PREVIEW_MAX_AHEAD:
+                    entry["preview_lines"] += news_preview_lines(
+                        row["event"], row["currency"], row["time_utc"], preview_news, now_utc,
+                    )
         events.append(entry)
 
     # A bare "⚪ зависит от тона" row with no fact adds nothing on its own —
