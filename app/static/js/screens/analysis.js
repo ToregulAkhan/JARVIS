@@ -243,7 +243,26 @@
   // group reaction/combined-verdict trailer (see calendarGroupTrailerLinesJs),
   // which must print once, after every member of a simultaneous-release
   // group, not under the first one. Mirrors _format_calendar_event_line.
+  // Preview-only calendar (CALENDAR_ACTUALS_ENABLED=false): mirrors
+  // _preview_event_head / _format_preview_event_lines. The lines themselves
+  // (ev.preview_lines) are built once on the server.
+  function previewEventHeadJs(ev) {
+    var parts = [ev.date_local + " " + ev.time_local];
+    if (STAR_EMOJI[ev.stars]) parts.push(STAR_EMOJI[ev.stars]);
+    parts.push(ev.title + " (" + ev.country + ")");
+    return parts.join(" ");
+  }
+
+  function isPreviewUpcoming(ev) {
+    return !ev.released && Array.isArray(ev.preview_lines);
+  }
+
   function calendarEventLineJs(ev, nowMs) {
+    if (isPreviewUpcoming(ev)) {
+      var secondsLeft = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
+      return [previewEventHeadJs(ev) + " · " + formatCountdownRu(secondsLeft)]
+        .concat(ev.preview_lines.map(function (line) { return "   " + line; })).join("\n");
+    }
     var emoji = ev.verdict_emoji || "⚪";
     var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
     var status = ev.released ? "✅" : "⏳";
@@ -482,6 +501,11 @@
     var title = starPrefix + ev.title + (ev.country ? " (" + ev.country + ")" : "");
     var subs = [];
     var tag;
+
+    if (isPreviewUpcoming(ev)) {
+      var left = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
+      return evRow(ev.time_local, title, ev.preview_lines.slice(), mkEl("span", "tag when", formatCountdownRu(left)));
+    }
 
     if (ev.released) {
       var parts = ["вышло " + ev.date_local + " " + ev.time_local];
@@ -1300,5 +1324,6 @@
   /* --- экспорты для других модулей --- */
   Object.assign(J, {
     menuAnalysis: menuAnalysis,
+    calendarImpactText: calendarImpactTextJs,  // text render; Telegram sync test
   });
 })(window.JARVIS);

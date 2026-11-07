@@ -31,6 +31,7 @@ analysis, and must not be treated as a trading signal.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -67,7 +68,10 @@ from app.market_overview import (
 from app.technical_analysis import calculate_rsi
 from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events
 from app.calendar_actuals import source_feed_label
-from app.calendar_impact import classify_event, expectation_lines, pre_release_hint, verdict_for_event
+from app.calendar_impact import (
+    classify_event, combo_member_short_name, expectation_lines, pre_release_hint, verdict_for_event,
+)
+from app.calendar_preview import event_preview_lines
 from app.calendar_crowd_sentiment import format_crowd_line_ru
 from app.manual_events import manual_events_for_week
 from app.news_market_context import CALENDAR_REACTION_LABELS, calendar_reaction_type, measure_reaction
@@ -2720,21 +2724,6 @@ def _merge_combo_rows(rows: list[dict]) -> list[dict]:
     return result
 
 
-# Short display names for combo members' facts line (first match wins).
-_COMBO_MEMBER_SHORT_NAMES: tuple[tuple[str, str], ...] = (
-    ("unemployment rate", "Безработица"),
-    ("average hourly earnings", "Зарплаты"),
-    ("core cpi", "Core CPI"), ("cpi", "CPI"),
-    ("core pce", "Core PCE"), ("pce", "PCE"),
-    ("core ppi", "Core PPI"), ("ppi", "PPI"),
-)
-
-
-def _combo_member_short_name(title: str) -> str:
-    lower = (title or "").lower()
-    return next((name for key, name in _COMBO_MEMBER_SHORT_NAMES if key in lower), title)
-
-
 def _member_facts_line(members: list[dict] | None) -> str | None:
     """"Безработица 4.1% (прогноз 4.2%) · Зарплаты 0.3% (прогноз 0.3%)" —
     facts of a combo's non-main members (members[0] is the main one);
@@ -2743,7 +2732,7 @@ def _member_facts_line(members: list[dict] | None) -> str | None:
     for m in (members or [])[1:]:
         if not m.get("actual"):
             continue
-        part = f"{_combo_member_short_name(m['event'])} {m['actual']}"
+        part = f"{combo_member_short_name(m['event'])} {m['actual']}"
         if m.get("forecast"):
             part += f" (прогноз {m['forecast']})"
         parts.append(part)
@@ -2883,6 +2872,11 @@ def build_calendar_impact_block(
                 ),
                 reaction=None,
             )
+            if not settings.CALENDAR_ACTUALS_ENABLED:
+                # Preview-only calendar: the same lines in Telegram and on the web.
+                entry["preview_lines"] = event_preview_lines(
+                    row["event"], row["currency"], row.get("forecast"), row.get("previous"), row.get("members"),
+                )
         events.append(entry)
 
     # A bare "⚪ зависит от тона" row with no fact adds nothing on its own —
@@ -2909,6 +2903,7 @@ def build_calendar_impact_block(
     manual_rows = manual_events_for_week(now_utc, offset_hours, monday_local, sunday_local)
 
     return {
+        "mode": "facts" if settings.CALENDAR_ACTUALS_ENABLED else "preview",
         "events": events, "manual_events": manual_rows, "generated_at_utc": now_utc.isoformat(),
         "feed_stale": feed_status["stale"], "feed_as_of_local": feed_as_of_local,
         "feed_has_week_data": feed_has_week_data,
@@ -3095,9 +3090,30 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
             lines.extend(_format_manual_event_lines(item))
             continue
         for member in item:
-            lines.extend(_format_calendar_event_line(member, now_utc))
+            if member.get("preview_lines") is not None and not member["released"]:
+                lines.extend(_format_preview_event_lines(member, now_utc))
+            else:
+                lines.extend(_format_calendar_event_line(member, now_utc))
         lines.extend(_format_calendar_group_trailer_lines(item))
     return lines
+
+
+def _preview_event_head(ev: dict) -> str:
+    """"12.11 18:30 ⭐⭐⭐ Core CPI m/m + CPI m/m (США)" — plain text.
+    Mirrored by previewEventHeadJs in analysis.js."""
+    star = _STAR_EMOJI.get(ev.get("stars"))
+    parts = [f"{ev['date_local']} {ev['time_local']}"]
+    if star:
+        parts.append(star)
+    parts.append(f"{ev['title']} ({ev['country']})")
+    return " ".join(parts)
+
+
+def _format_preview_event_lines(ev: dict, now_utc: datetime) -> list[str]:
+    """Upcoming event in the preview-only calendar (Telegram HTML)."""
+    delta = (datetime.fromisoformat(ev["time_utc"]) - now_utc).total_seconds()
+    head = f"<b>{html.escape(_preview_event_head(ev))}</b> · {_format_countdown_ru(max(0.0, delta))}"
+    return [head] + [f"   {html.escape(line)}" for line in ev.get("preview_lines") or []]
 
 
 def _calendar_display_items(events: list[dict], manual: list[dict]) -> list[tuple[str, object]]:

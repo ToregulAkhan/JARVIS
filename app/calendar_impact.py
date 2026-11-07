@@ -132,21 +132,38 @@ _MECHANISM_LABOR_STRONG_BAD: tuple[str, str] = (_LABOR_STRONG_TEXT, _LABOR_WEAK_
 _MECHANISM_LABOR_WEAK_GOOD: tuple[str, str] = (_LABOR_WEAK_TEXT, _LABOR_STRONG_TEXT)
 
 
-def _mechanism_pair(title: str, polarity: Polarity) -> tuple[str, str]:
-    """(hot, cold) mechanism text for a higher_bad/higher_good event,
-    picking the category-specific wording when the title matches one."""
+MechanismCategory = Literal["inflation", "labor_strong", "labor_weak", "growth", "generic"]
+
+
+def mechanism_category(title: str, polarity: Polarity) -> MechanismCategory:
+    """Which mechanism family a higher_bad/higher_good event belongs to."""
     title_lower = (title or "").lower()
     if polarity == "higher_bad":
         if any(kw in title_lower for kw in _INFLATION_KEYWORDS):
-            return _MECHANISM_INFLATION
+            return "inflation"
         if any(kw in title_lower for kw in _LABOR_STRONG_KEYWORDS):
-            return _MECHANISM_LABOR_STRONG_BAD
+            return "labor_strong"
         if any(kw in title_lower for kw in _GROWTH_KEYWORDS):
-            return _MECHANISM_GROWTH
+            return "growth"
     elif polarity == "higher_good":
         if any(kw in title_lower for kw in _LABOR_WEAK_KEYWORDS):
-            return _MECHANISM_LABOR_WEAK_GOOD
-    return _MECHANISM[polarity]
+            return "labor_weak"
+    return "generic"
+
+
+_MECHANISM_BY_CATEGORY: dict[str, tuple[str, str]] = {
+    "inflation": _MECHANISM_INFLATION,
+    "labor_strong": _MECHANISM_LABOR_STRONG_BAD,
+    "growth": _MECHANISM_GROWTH,
+    "labor_weak": _MECHANISM_LABOR_WEAK_GOOD,
+}
+
+
+def _mechanism_pair(title: str, polarity: Polarity) -> tuple[str, str]:
+    """(above forecast, below forecast) mechanism text for a
+    higher_bad/higher_good event, category-specific when the title matches one."""
+    category = mechanism_category(title, polarity)
+    return _MECHANISM_BY_CATEGORY.get(category) or _MECHANISM[polarity]
 
 
 # ---------------------------------------------------------------------------
@@ -533,7 +550,8 @@ def expectation_for_event(title: str, forecast_raw: str | None, previous_raw: st
     f_txt, p_txt = str(forecast_raw).strip(), str(previous_raw).strip()
 
     if _expectation_is_flat(diff, previous_val, unit, title):
-        return {"emoji": "⚪", "text": f"прогноз {f_txt} ≈ пред. {p_txt} → ⚪ без явного смещения"}
+        return {"emoji": "⚪", "text": f"прогноз {f_txt} ≈ пред. {p_txt} → ⚪ без явного смещения",
+                "direction": "flat"}
 
     up = diff > 0
     if polarity == "rate_decision":
@@ -547,7 +565,23 @@ def expectation_for_event(title: str, forecast_raw: str | None, previous_raw: st
             word = "рост" if up else "снижение"
         emoji = "🔴" if up == (polarity == "higher_bad") else "🟢"
     effect = "давление на золото" if emoji == "🔴" else "поддержка золоту"
-    return {"emoji": emoji, "text": f"прогноз {f_txt} против пред. {p_txt}, {word} → {effect} {emoji}"}
+    return {"emoji": emoji, "text": f"прогноз {f_txt} против пред. {p_txt}, {word} → {effect} {emoji}",
+            "direction": "up" if up else "down"}
+
+
+# Short display names for combo members (first match wins).
+_COMBO_MEMBER_SHORT_NAMES: tuple[tuple[str, str], ...] = (
+    ("unemployment rate", "Безработица"),
+    ("average hourly earnings", "Зарплаты"),
+    ("core cpi", "Core CPI"), ("cpi", "CPI"),
+    ("core pce", "Core PCE"), ("pce", "PCE"),
+    ("core ppi", "Core PPI"), ("ppi", "PPI"),
+)
+
+
+def combo_member_short_name(title: str) -> str:
+    lower = (title or "").lower()
+    return next((name for key, name in _COMBO_MEMBER_SHORT_NAMES if key in lower), title)
 
 
 def expectation_lines(members: list[dict], currency: str = "USD") -> list[str]:
