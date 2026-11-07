@@ -121,12 +121,46 @@ def historical_closes(asset: str, start: datetime, end: datetime):
     return values.sort_index()
 
 
+# Gold (CME) closes Fri ~21:00/22:00 UTC, reopens Sun ~22:00/23:00 UTC, with a
+# daily break around the same hours. Window bounds are taken wide to cover DST.
+_CLOSE_HOUR_UTC = 20
+_CLOSE_SLACK = timedelta(hours=2)
+OUTCOME_EXPIRY = timedelta(days=7)
+
+
+def _closed_market_start(target):
+    """Start of the closed-market window containing `target` (UTC), or None
+    if the market is normally open at `target`."""
+    import pandas as pd
+    day = target.normalize()
+    close_today = day + pd.Timedelta(hours=_CLOSE_HOUR_UTC)
+    weekday = target.weekday()  # Mon=0 .. Sun=6
+    if weekday == 5 or weekday == 6 or (weekday == 4 and target >= close_today):
+        friday = day - pd.Timedelta(days=(weekday - 4))
+        return friday + pd.Timedelta(hours=_CLOSE_HOUR_UTC)
+    if target >= close_today:  # daily break, Mon-Thu
+        return close_today
+    return None
+
+
 def price_at_or_before(closes, target):
+    """Close of the last completed hourly bar within 1h before `target`.
+
+    If `target` falls into a closed market (weekend Fri evening..Sun, or the
+    daily break), the last close before it is used instead — but only if
+    that close is from the session that just ended (not older than the
+    market close minus 2h). Never a bar after `target`, so no look-ahead.
+    A mid-session data hole stays unfilled (None).
+    """
     import pandas as pd
     if closes is None or closes.empty:
         return None, None
     target = pd.Timestamp(target, tz="UTC") if target.tzinfo is None else pd.Timestamp(target).tz_convert("UTC")
     candidates = closes.loc[(closes.index <= target) & (closes.index > target - pd.Timedelta(hours=1))].dropna()
+    if candidates.empty:
+        closed_since = _closed_market_start(target)
+        if closed_since is not None:
+            candidates = closes.loc[(closes.index <= target) & (closes.index >= closed_since - _CLOSE_SLACK)].dropna()
     if candidates.empty:
         return None, None
     value = float(candidates.iloc[-1])
@@ -142,8 +176,15 @@ def update_outcome_prices(db: Session) -> int:
         if signal is None:
             continue
         now = _utc_now()
+        if now - signal.created_at > OUTCOME_EXPIRY:
+            # Data never arrived in a week: stop re-downloading every 30 minutes.
+            outcome.evaluation_status = "expired"
+            outcome.checked_at = now
+            updated += 1
+            continue
         try:
-            closes = historical_closes(normalize_ticker(signal.asset), signal.created_at - timedelta(hours=2),
+            # Start 3 days earlier so a weekend signal still sees Friday's close.
+            closes = historical_closes(normalize_ticker(signal.asset), signal.created_at - timedelta(days=3),
                                        min(now, signal.created_at + timedelta(hours=26)))
             observations = {}
             for field, hours in (("price_at_signal", 0), ("price_after_1h", 1),
