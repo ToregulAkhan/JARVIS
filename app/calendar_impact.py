@@ -105,12 +105,14 @@ _MECHANISM: dict[Polarity, tuple[str, str]] = {
 # precise than the generic higher_bad/higher_good pair above: inflation
 # releases get "инфляция горячее/холоднее", growth/activity releases get
 # "экономика сильнее/слабее", and the labor-market (higher_good) releases
-# get "рынок труда слабее/крепче" instead of a generic "данные" phrasing.
+# get "рынок труда слабее/сильнее" instead of a generic "данные" phrasing.
 _INFLATION_KEYWORDS: tuple[str, ...] = ("cpi", "pce", "ppi", "average hourly earnings")
+# Jobs/openings: higher = stronger labor market (higher_bad).
+_LABOR_STRONG_KEYWORDS: tuple[str, ...] = (*NFP_KEYWORDS, *ADP_KEYWORDS, "jolts")
 _GROWTH_KEYWORDS: tuple[str, ...] = (
-    *NFP_KEYWORDS, *ADP_KEYWORDS,
     "gdp", "retail sales", "ism manufacturing", "ism services", "pmi",
 )
+# Unemployment/claims: higher = weaker labor market (higher_good).
 _LABOR_WEAK_KEYWORDS: tuple[str, ...] = (
     "jobless claims", "unemployment claims", "unemployment rate",
 )
@@ -123,10 +125,11 @@ _MECHANISM_GROWTH: tuple[str, str] = (
     "экономика сильнее ожиданий → ФРС может быть жёстче → доллар↑ → золото↓",
     "экономика слабее ожиданий → ожидания смягчения ФРС растут → золото↑",
 )
-_MECHANISM_LABOR_WEAK_GOOD: tuple[str, str] = (
-    "рынок труда слабее ожиданий → ожидания смягчения ФРС растут → золото↑",
-    "рынок труда крепче ожиданий → ФРС может быть жёстче → доллар↑ → золото↓",
-)
+_LABOR_STRONG_TEXT = "рынок труда сильнее ожиданий → ФРС жёстче → доллар↑ → золото↓"
+_LABOR_WEAK_TEXT = "рынок труда слабее ожиданий → ожидания смягчения ФРС растут → золото↑"
+# (above forecast, below forecast)
+_MECHANISM_LABOR_STRONG_BAD: tuple[str, str] = (_LABOR_STRONG_TEXT, _LABOR_WEAK_TEXT)
+_MECHANISM_LABOR_WEAK_GOOD: tuple[str, str] = (_LABOR_WEAK_TEXT, _LABOR_STRONG_TEXT)
 
 
 def _mechanism_pair(title: str, polarity: Polarity) -> tuple[str, str]:
@@ -136,6 +139,8 @@ def _mechanism_pair(title: str, polarity: Polarity) -> tuple[str, str]:
     if polarity == "higher_bad":
         if any(kw in title_lower for kw in _INFLATION_KEYWORDS):
             return _MECHANISM_INFLATION
+        if any(kw in title_lower for kw in _LABOR_STRONG_KEYWORDS):
+            return _MECHANISM_LABOR_STRONG_BAD
         if any(kw in title_lower for kw in _GROWTH_KEYWORDS):
             return _MECHANISM_GROWTH
     elif polarity == "higher_good":

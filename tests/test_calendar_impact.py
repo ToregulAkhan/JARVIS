@@ -280,13 +280,13 @@ def test_mechanism_inflation_category_cold(title):
     assert "инфляция холоднее" in v["mechanism"]
 
 
-@pytest.mark.parametrize("title", ["Non-Farm Payrolls", "Advance GDP q/q", "ISM Manufacturing PMI", "Retail Sales m/m"])
+@pytest.mark.parametrize("title", ["Advance GDP q/q", "ISM Manufacturing PMI", "Retail Sales m/m"])
 def test_mechanism_growth_category_hot(title):
     v = verdict_for_event(title, "5%", "3%", "3%")
     assert "экономика сильнее" in v["mechanism"]
 
 
-@pytest.mark.parametrize("title", ["Non-Farm Payrolls", "Advance GDP q/q", "ISM Manufacturing PMI", "Retail Sales m/m"])
+@pytest.mark.parametrize("title", ["Advance GDP q/q", "ISM Manufacturing PMI", "Retail Sales m/m"])
 def test_mechanism_growth_category_cold(title):
     v = verdict_for_event(title, "1%", "3%", "3%")
     assert "экономика слабее" in v["mechanism"]
@@ -304,7 +304,7 @@ def test_mechanism_labor_category_weak_is_good_for_gold(title):
 @pytest.mark.parametrize("title", ["Initial Jobless Claims", "Unemployment Rate"])
 def test_mechanism_labor_category_strong_is_bad_for_gold(title):
     v = verdict_for_event(title, "1%", "3%", "3%")
-    assert "рынок труда крепче" in v["mechanism"]
+    assert "рынок труда сильнее" in v["mechanism"]
     assert v["emoji"] == "🔴"
 
 
