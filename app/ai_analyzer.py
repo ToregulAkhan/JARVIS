@@ -21,7 +21,7 @@ import json
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
@@ -71,6 +71,8 @@ _DEFAULT_CLASSIFY_MODELS = [
 ]
 
 _DAILY_QUOTA_MARKERS = ("free-models-per-day", "daily quota", "per-day")
+# UTC time of the last daily-quota error from OpenRouter; cleared on success.
+_daily_quota_exhausted_at: datetime | None = None
 
 # Per-request timeout (seconds) used for the one retry after an "Empty model
 # response". Thinking models (DeepSeek V4 Pro) can burn the whole max_tokens
@@ -155,10 +157,13 @@ def ai_unavailable_message() -> str | None:
     """
     Return a user-facing explanation when AI is unavailable.
 
-    Checks if OpenRouter's daily free-model quota is exhausted.
-    Returns a specific message if so, otherwise None.
+    Returns the quota message only if _call_completion actually hit
+    OpenRouter's daily free-model quota today (UTC), otherwise None.
     """
     if not settings.OPENROUTER_API_KEY:
+        return None
+    hit_at = _daily_quota_exhausted_at
+    if hit_at is None or hit_at.date() != datetime.now(timezone.utc).date():
         return None
     return (
         "⚠️ <i>OpenRouter daily free-model quota is exhausted right now. "
@@ -178,6 +183,7 @@ def _call_completion(
     temperature: float = 0.2,
 ) -> str | None:
     """Single point of contact with the OpenRouter completion endpoint."""
+    global _daily_quota_exhausted_at
     if not settings.OPENROUTER_API_KEY:
         logger.error("OPENROUTER_API_KEY is missing")
         return None
@@ -223,6 +229,7 @@ def _call_completion(
 
                 text = content.strip().replace("```json", "").replace("```", "").strip()
                 logger.info(f"AI request succeeded using model {model_name} for {label}")
+                _daily_quota_exhausted_at = None
                 return text
 
             except Exception as e:
@@ -243,6 +250,7 @@ def _call_completion(
 
                 # Fast-fail for OpenRouter daily free-model quota exhaustion (no retries)
                 if _is_daily_quota_error(e):
+                    _daily_quota_exhausted_at = datetime.now(timezone.utc)
                     logger.warning(
                         f"Model {model_name} hit daily free-model quota, "
                         f"skipping retries and falling back for {label}"
