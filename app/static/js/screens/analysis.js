@@ -204,10 +204,12 @@
     return null;
   }
 
-  // Mirrors app.news_market_context.REACTION_LABELS.
-  var REACTION_LABELS_RU = {
-    consistent: "совпало", amplified: "усилилось", dampened: "ослабло (уже в цене)",
-    inverse: "обратная реакция", unknown: "нет ожидаемого направления", neutral: "нейтральное ожидание"
+  // Mirrors app.news_market_context.CALENDAR_REACTION_LABELS (sync is tested).
+  var CALENDAR_REACTION_LABELS_RU = {
+    matched: "совпало", matched_weak: "совпало, слабо",
+    against: "против ожидания", against_weak: "против ожидания, слабо",
+    faded: "откатилось", flat: "нейтрально",
+    neutral: "нейтральное ожидание", unknown: "нет ожидаемого направления"
   };
 
   // Genitive case — mirrors _plural_events_ru: always used after "для"
@@ -309,7 +311,7 @@
       // neutral-expected News item, not a calendar event with no verdict).
       var label = (anchor.reaction.reaction_type === "neutral" && anchorEmoji === "⚪")
         ? "без вердикта"
-        : (REACTION_LABELS_RU[anchor.reaction.reaction_type] || "нет данных");
+        : (CALENDAR_REACTION_LABELS_RU[anchor.reaction.reaction_type] || "нет данных");
       var reactionLine = "   📊 Реакция золота: " + changes + " · " + label;
       if (anchor.reaction.shared_news_count > 1) {
         reactionLine += " · общая реакция для " + pluralEventsRu(anchor.reaction.shared_news_count);

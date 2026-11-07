@@ -70,7 +70,7 @@ from app.calendar_actuals import source_feed_label
 from app.calendar_impact import classify_event, expectation_lines, pre_release_hint, verdict_for_event
 from app.calendar_crowd_sentiment import format_crowd_line_ru
 from app.manual_events import manual_events_for_week
-from app.news_market_context import REACTION_LABELS, measure_reaction
+from app.news_market_context import CALENDAR_REACTION_LABELS, calendar_reaction_type, measure_reaction
 from app.cot_service import format_cot_line_ru, latest_cot_summary
 
 logger = logging.getLogger(__name__)
@@ -2643,19 +2643,20 @@ def _reaction_for_event(
     item = {"published_at": event_time_utc, "expected_direction": expected_direction}
     m15_frame = _ensure_utc_index(m15_frame)
     h1_frame = _ensure_utc_index(h1_frame)
+    reaction = None
     if m15_frame is not None and not m15_frame.empty:
         reaction = measure_reaction(
             item, m15_frame, now_utc, bar_width_hours=0.25, windows=(0.25, 1, 4), detect_rolls=False,
         )
-        if reaction["status"] == "ok":
-            return reaction
-    if h1_frame is not None and not h1_frame.empty:
+    if (reaction is None or reaction["status"] != "ok") and h1_frame is not None and not h1_frame.empty:
         reaction = measure_reaction(
             item, h1_frame, now_utc, bar_width_hours=1.0, windows=(1, 4), detect_rolls=False,
         )
-        if reaction["status"] == "ok":
-            return reaction
-    return None
+    if reaction is None or reaction["status"] != "ok":
+        return None
+    # Calendar label over ALL windows (not the News report's last-window rule).
+    reaction["reaction_type"] = calendar_reaction_type(reaction["windows"], expected_direction)
+    return reaction
 
 
 _CALENDAR_EVENTS_MAX = 10
@@ -2919,12 +2920,9 @@ def _format_calendar_reaction_line(reaction: dict | None, verdict_emoji: str | N
     """`verdict_emoji` is the event's own verdict (🔴/🟢/⚪), not a property
     of the reaction itself: a ⚪ verdict feeds "NEUTRAL" as the expected
     direction into the reaction measurement (see _VERDICT_EMOJI_TO_DIRECTION),
-    which the shared REACTION_LABELS calls "нейтральное ожидание" — correct
-    for a genuinely-neutral-expected NEWS item, but misleading here, since
-    there was never an expectation to react to in the first place. Override
-    that one label to "без вердикта" for calendar events specifically,
-    without touching REACTION_LABELS (still used by the News report for
-    real neutral-expected items)."""
+    which CALENDAR_REACTION_LABELS calls "нейтральное ожидание" — misleading
+    here, since there was never an expectation to react to in the first
+    place. Override that one label to "без вердикта"."""
     if not reaction or reaction.get("status") != "ok":
         return None
     changes = " / ".join(
@@ -2933,7 +2931,7 @@ def _format_calendar_reaction_line(reaction: dict | None, verdict_emoji: str | N
     if reaction.get("reaction_type") == "neutral" and verdict_emoji == "⚪":
         label = "без вердикта"
     else:
-        label = REACTION_LABELS.get(reaction.get("reaction_type"), "нет данных")
+        label = CALENDAR_REACTION_LABELS.get(reaction.get("reaction_type"), "нет данных")
     line = f"📊 Реакция золота: {changes} · {label}"
     shared = reaction.get("shared_news_count", 1)
     if shared > 1:
