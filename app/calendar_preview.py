@@ -108,7 +108,8 @@ PREVIEW_MAX_SHOWN = 2
 
 _PREVIEW_WORDS_RE = re.compile(
     r"\b(expected|preview|forecast to|seen|consensus|set to|awaited|on tap|ahead of)\b", re.IGNORECASE)
-_UP_RE = re.compile(r"\b(pick(s|ed|ing)? up|accelerat\w*|ris(e|es|ing)|higher|hotter|strong\w*)\b", re.IGNORECASE)
+_UP_RE = re.compile(r"\b(pick(s|ed|ing)? up|accelerat\w*|ris(e|es|ing)|higher|hotter|strong\w*|sticky)\b",
+                    re.IGNORECASE)
 _DOWN_RE = re.compile(r"\b(slow\w*|cool\w*|eas(e|es|ing)|declin\w*|lower|soft\w*|weak\w*)\b", re.IGNORECASE)
 # When a headline is about a market ("Gold rises ahead of US CPI"), its
 # direction words describe that market, not the data.
@@ -128,10 +129,9 @@ def preview_direction(headline: str) -> str | None:
     return "up" if up else "down"
 
 
-def news_preview_lines(event_title: str, currency: str, event_time_utc: datetime,
-                       news_items: list[dict], now_utc: datetime) -> list[str]:
-    """📰 lines for one event, or [] (no line at all) when nothing qualifies.
-    Never changes the 🔴/🟢 scenarios and adds no verdict of its own."""
+def shown_previews(event_title: str, currency: str, event_time_utc: datetime,
+                   news_items: list[dict], now_utc: datetime) -> list[dict]:
+    """The (at most PREVIEW_MAX_SHOWN) preview headlines for one event, newest first."""
     window = [
         n for n in news_items
         if n.get("published_at") is not None
@@ -141,7 +141,14 @@ def news_preview_lines(event_title: str, currency: str, event_time_utc: datetime
     ]
     matched = filter_candidate_news(event_title, currency, window,
                                     period_mode="exclude_other", reject_other_countries=True)
-    shown = sorted(matched, key=lambda n: n["published_at"], reverse=True)[:PREVIEW_MAX_SHOWN]
+    return sorted(matched, key=lambda n: n["published_at"], reverse=True)[:PREVIEW_MAX_SHOWN]
+
+
+def news_preview_lines(event_title: str, currency: str, event_time_utc: datetime,
+                       news_items: list[dict], now_utc: datetime) -> list[str]:
+    """📰 lines for one event, or [] (no line at all) when nothing qualifies.
+    Never changes the 🔴/🟢 scenarios and adds no verdict of its own."""
+    shown = shown_previews(event_title, currency, event_time_utc, news_items, now_utc)
     if not shown:
         return []
     sources = [short_source_name(n.get("source")) or (n.get("source") or "источник") for n in shown]

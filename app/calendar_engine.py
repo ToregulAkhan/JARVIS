@@ -693,6 +693,38 @@ def get_current_week_events(
     return rows, feed_has_week_data
 
 
+def release_history(db, currency: str, title: str, offset_hours: int = 5) -> list[dict]:
+    """Every known release of one event, oldest first: {"time_utc",
+    "forecast", "previous"} from the EconomicEvent archive plus the cached
+    ForexFactory feed (no new request). Never an "actual" — a release's fact
+    is only ever the NEXT release's "previous"."""
+    target_tz = timezone(timedelta(hours=offset_hours))
+    by_time: dict[datetime, dict] = {}
+    if db is not None:
+        from app.models import EconomicEvent
+        archived = (db.query(EconomicEvent)
+                    .filter(EconomicEvent.currency == currency, EconomicEvent.title == title).all())
+        for row in archived:
+            if row.event_date is None:
+                continue
+            # EconomicEvent.event_date is naive local time (see archive_calendar_events).
+            time_utc = row.event_date.replace(tzinfo=target_tz).astimezone(timezone.utc)
+            by_time[time_utc] = {"time_utc": time_utc, "forecast": row.forecast or "", "previous": row.previous or ""}
+    for item in _fetch_calendar_raw(CALENDAR_URL):
+        if item.get("country") != currency or item.get("title") != title:
+            continue
+        row = _row_from_item(item, target_tz)
+        if row is None:
+            continue
+        known = by_time.get(row["time_utc"], {})
+        by_time[row["time_utc"]] = {
+            "time_utc": row["time_utc"],
+            "forecast": row["forecast"] or known.get("forecast", ""),
+            "previous": row["previous"] or known.get("previous", ""),
+        }
+    return sorted(by_time.values(), key=lambda r: r["time_utc"])
+
+
 def get_week_events(
     min_importance: str = "high",
     allowed_currencies: set[str] | None = DEFAULT_ALLOWED_CURRENCIES,
