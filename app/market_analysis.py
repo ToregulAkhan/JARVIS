@@ -2698,13 +2698,16 @@ def _merge_combo_rows(rows: list[dict]) -> list[dict]:
             continue
         members = sorted(members, key=lambda r: r["time_utc"])
         main = next((m for m in members if combo_is_main(combo_id, m["event"])), members[0])
+        # Main member first in the title (NFP, Core CPI, ...), the rest by time.
+        members = [main] + [m for m in members if m is not main]
         merged_row = dict(main)
         merged_row["display_title"] = combo_label(combo_id, [m["event"] for m in members])
         merged_row["stars"] = max(m["stars"] for m in members)
         # Every member's own numbers — the merged row only displays the
         # main member's, but the pre-release expectation is per indicator.
         merged_row["members"] = [
-            {"event": m["event"], "forecast": m.get("forecast") or "", "previous": m.get("previous") or ""}
+            {"event": m["event"], "forecast": m.get("forecast") or "", "previous": m.get("previous") or "",
+             "actual": m.get("actual") or ""}
             for m in members
         ]
         merged.append(merged_row)
@@ -2715,6 +2718,36 @@ def _merge_combo_rows(rows: list[dict]) -> list[dict]:
     result = standalone + merged
     result.sort(key=lambda r: r["time_utc"])
     return result
+
+
+# Short display names for combo members' facts line (first match wins).
+_COMBO_MEMBER_SHORT_NAMES: tuple[tuple[str, str], ...] = (
+    ("unemployment rate", "Безработица"),
+    ("average hourly earnings", "Зарплаты"),
+    ("core cpi", "Core CPI"), ("cpi", "CPI"),
+    ("core pce", "Core PCE"), ("pce", "PCE"),
+    ("core ppi", "Core PPI"), ("ppi", "PPI"),
+)
+
+
+def _combo_member_short_name(title: str) -> str:
+    lower = (title or "").lower()
+    return next((name for key, name in _COMBO_MEMBER_SHORT_NAMES if key in lower), title)
+
+
+def _member_facts_line(members: list[dict] | None) -> str | None:
+    """"Безработица 4.1% (прогноз 4.2%) · Зарплаты 0.3% (прогноз 0.3%)" —
+    facts of a combo's non-main members (members[0] is the main one);
+    members without a fact are skipped. None if nothing to show."""
+    parts = []
+    for m in (members or [])[1:]:
+        if not m.get("actual"):
+            continue
+        part = f"{_combo_member_short_name(m['event'])} {m['actual']}"
+        if m.get("forecast"):
+            part += f" (прогноз {m['forecast']})"
+        parts.append(part)
+    return " · ".join(parts) or None
 
 
 def _group_simultaneous_events(events: list[dict]) -> None:
@@ -2815,6 +2848,7 @@ def build_calendar_impact_block(
             "actual_source": row.get("actual_source"),
             "actual_source_title": row.get("actual_source_title"),
             "released": released,
+            "member_facts_line": _member_facts_line(row.get("members")) if released else None,
         }
         if released:
             verdict = verdict_for_event(
@@ -2988,6 +3022,8 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
             parts.append(surprise_text)
         if parts:
             lines.append("   " + " · ".join(parts))
+        if ev.get("member_facts_line"):
+            lines.append("   " + ev["member_facts_line"])
         if not ev["available"]:
             lines.append(f"   ⚪ {ev['verdict_text']}")
         else:

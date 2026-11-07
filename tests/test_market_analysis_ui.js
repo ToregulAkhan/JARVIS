@@ -607,6 +607,30 @@ test('an upcoming event renders the "Ожидание по прогнозу" lin
   assert.ok(iExp >= 0 && iHint > iExp && iCrowd > iHint, text);
 });
 
+test('a released combo row shows the other members facts right under its own facts', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'Non-Farm Employment Change + Unemployment Rate + Average Hourly Earnings m/m',
+        country: 'США', currency: 'USD', stars: 3,
+        time_utc: '2026-11-06T13:30:00+00:00', time_local: '18:30', date_local: '06.11',
+        forecast: '63K', previous: '29K', actual: '165K', released: true, available: true,
+        verdict_emoji: '🔴', verdict_text: 'выше прогноза', mechanism: null,
+        member_facts_line: 'Безработица 4.1% (прогноз 4.2%) · Зарплаты 0.3% (прогноз 0.3%)',
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  const iOwn = text.indexOf('Факт 165K');
+  const iMembers = text.indexOf('Безработица 4.1% (прогноз 4.2%) · Зарплаты 0.3% (прогноз 0.3%)');
+  const iVerdict = text.indexOf('плохо для золота');
+  assert.ok(iOwn >= 0 && iMembers > iOwn && iVerdict > iMembers, text);
+});
+
 test('a two-star upcoming event renders every expectation line it carries', () => {
   const sb = makeSandbox();
   const payload = baseAnalysisPayload({

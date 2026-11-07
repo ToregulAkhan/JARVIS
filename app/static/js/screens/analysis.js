@@ -268,6 +268,7 @@
       if (ev.forecast) parts.push("Прогноз " + ev.forecast);
       if (ev.previous) parts.push("Пред. " + ev.previous);
       if (parts.length) lines.push("   " + parts.join(" · "));
+      if (ev.member_facts_line) lines.push("   " + ev.member_facts_line);
       if (!ev.available) {
         lines.push("   ⚪ " + ev.verdict_text);
       } else {
@@ -493,6 +494,7 @@
       if (ev.forecast) parts.push("Прогноз " + ev.forecast);
       if (ev.previous) parts.push("Пред. " + ev.previous);
       subs.push(parts.join(" · "));
+      if (ev.member_facts_line) subs.push(ev.member_facts_line);
 
       var emoji = ev.verdict_emoji || "⚪";
       if (!ev.available) {
