@@ -251,6 +251,10 @@ def measure_reaction(item, frame, now, *, gld_frame=None, bar_width_hours=1.0,
     published, now = utc(item["published_at"]), utc(now)
     if published > now:
         return result
+    # No candles before the event at all = the frame simply doesn't reach back
+    # that far; that is missing data, not a closed market.
+    if published < frame.index[0]:
+        return result
     bar_width = pd.Timedelta(hours=bar_width_hours)
     ends = frame.index + bar_width
     covering = frame.loc[(frame.index <= published) & (ends > published)]
