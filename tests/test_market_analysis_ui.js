@@ -631,6 +631,24 @@ test('a released combo row shows the other members facts right under its own fac
   assert.ok(iOwn >= 0 && iMembers > iOwn && iVerdict > iMembers, text);
 });
 
+test('a manually entered fact is marked "(вручную)"', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'ISM Services PMI', country: 'США', currency: 'USD', stars: 2,
+        time_utc: '2026-11-04T15:00:00+00:00', time_local: '20:00', date_local: '04.11',
+        forecast: '50.8', previous: '50.0', actual: '54.5', released: true, available: true,
+        actual_source: 'manual', actual_source_title: 'ISM Report On Business, Oct 2026',
+        verdict_emoji: '🔴', verdict_text: 'выше прогноза', mechanism: null,
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  assert.ok(flatten(sb.root).includes('Факт 54.5 (вручную)'), flatten(sb.root));
+});
+
 test('a two-star upcoming event renders every expectation line it carries', () => {
   const sb = makeSandbox();
   const payload = baseAnalysisPayload({

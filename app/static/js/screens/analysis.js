@@ -262,6 +262,8 @@
         if (ev.actual_source === "news_regex" || ev.actual_source === "news_ai") {
           var feed = sourceFeedLabelJs(ev.actual_source_title);
           fact += feed ? (" (по " + feed + ")") : " (по новостям)";
+        } else if (ev.actual_source === "manual") {
+          fact += " (вручную)";
         }
         parts.push(fact);
       }
@@ -488,6 +490,8 @@
         if (ev.actual_source === "news_regex" || ev.actual_source === "news_ai") {
           var feed = sourceFeedLabelJs(ev.actual_source_title);
           fact += feed ? (" (по " + feed + ")") : " (по новостям)";
+        } else if (ev.actual_source === "manual") {
+          fact += " (вручную)";
         }
         parts.push(fact);
       }

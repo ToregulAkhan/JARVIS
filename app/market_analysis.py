@@ -3012,6 +3012,8 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
             if ev.get("actual_source") in ("news_regex", "news_ai"):
                 feed = source_feed_label(ev.get("actual_source_title"))
                 fact += f" (по {feed})" if feed else " (по новостям)"
+            elif ev.get("actual_source") == "manual":
+                fact += " (вручную)"
             parts.append(fact)
         if ev["forecast"]:
             parts.append(f"Прогноз {ev['forecast']}")
