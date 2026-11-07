@@ -106,6 +106,14 @@ def _bars_for_period(period: str, interval: str) -> int:
     return max(1, min(days * 1440 // minutes, _TWELVEDATA_MAX_OUTPUTSIZE))
 
 
+_TWELVEDATA_MIN_OUTPUTSIZE = 300  # the old fixed count; fewer bars would change Weekly/Daily zones
+
+
+def _twelvedata_count(period: str, interval: str) -> int:
+    """Bars to request: cover `period`, but never fewer than before (300)."""
+    return min(_TWELVEDATA_MAX_OUTPUTSIZE, max(_TWELVEDATA_MIN_OUTPUTSIZE, _bars_for_period(period, interval)))
+
+
 def _span_label(df: pd.DataFrame) -> str:
     """
     Human-readable label for the ACTUAL time span covered by `df`
@@ -184,7 +192,7 @@ def _fetch_ohlc(
     source_result: str | None = None
 
     if source in ("auto", "twelvedata") and is_twelvedata_available():
-        df = get_twelvedata_ohlc(symbol=asset, timeframe=interval, count=_bars_for_period(period, interval))
+        df = get_twelvedata_ohlc(symbol=asset, timeframe=interval, count=_twelvedata_count(period, interval))
         if df is not None and not df.empty:
             logger.info(f"Using Twelve Data for {asset}/{interval}")
             df_result, source_result = _normalize_ohlc(df), "twelvedata"

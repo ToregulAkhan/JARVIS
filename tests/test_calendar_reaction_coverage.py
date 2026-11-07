@@ -90,7 +90,12 @@ def test_bars_for_period(period, interval, expected):
     assert mo._bars_for_period(period, interval) == expected
 
 
-@pytest.mark.parametrize("period,interval,expected", [("60d", "15m", 5000), ("2y", "1w", 104)])
+@pytest.mark.parametrize("period,interval,expected", [
+    ("60d", "15m", 5000),
+    ("2y", "1w", 300),    # 104 by period, but never fewer bars than the old fixed 300
+    ("6mo", "1d", 300),
+    ("60d", "4h", 360),
+])
 def test_fetch_ohlc_requests_count_from_period(monkeypatch, period, interval, expected):
     mo._ohlc_cache.clear()
     td = Mock(return_value=_frame(pd.Timestamp("2026-11-01"), 10, "h").tz_localize(None))
@@ -98,6 +103,19 @@ def test_fetch_ohlc_requests_count_from_period(monkeypatch, period, interval, ex
     monkeypatch.setattr(mo, "is_twelvedata_available", lambda: True)
     mo._download_ohlc("XAUUSD", period=period, interval=interval, source="twelvedata")
     assert td.call_args.kwargs["count"] == expected
+    mo._ohlc_cache.clear()
+
+
+def test_every_market_analysis_timeframe_requests_at_least_300_bars(monkeypatch):
+    from app.market_analysis import _TF_SPECS
+    mo._ohlc_cache.clear()
+    td = Mock(return_value=_frame(pd.Timestamp("2026-11-01"), 10, "h").tz_localize(None))
+    monkeypatch.setattr(mo, "get_twelvedata_ohlc", td)
+    monkeypatch.setattr(mo, "is_twelvedata_available", lambda: True)
+    for name, (period, interval) in _TF_SPECS.items():
+        mo._download_ohlc("XAUUSD", period=period, interval=interval, source="twelvedata")
+        count = td.call_args.kwargs["count"]
+        assert 300 <= count <= 5000, (name, count)
     mo._ohlc_cache.clear()
 
 
