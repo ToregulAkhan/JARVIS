@@ -34,7 +34,9 @@ _calendar_cache_ts: float = 0.0
 # value — and even then, never more often than this, so a stuck feed can't
 # make us hammer ForexFactory every request.
 _WINDOW_FORCE_REFRESH_MIN_INTERVAL = 5 * 60
-_window_force_refresh_ts: float = 0.0
+# None = never refreshed yet. Not 0.0: time.monotonic() counts from OS boot,
+# so 0.0 blocked the first refresh for 5 minutes after switching the PC on.
+_window_force_refresh_ts: float | None = None
 
 # On-disk fallback for when ForexFactory is unreachable (429/network) AND
 # the in-memory cache is also empty (e.g. right after a restart) — the
@@ -633,6 +635,8 @@ def _has_pending_actual(rows: list[dict], now_utc: datetime) -> bool:
 
 
 def _window_refresh_allowed() -> bool:
+    if _window_force_refresh_ts is None:
+        return True
     return (time.monotonic() - _window_force_refresh_ts) >= _WINDOW_FORCE_REFRESH_MIN_INTERVAL
 
 
