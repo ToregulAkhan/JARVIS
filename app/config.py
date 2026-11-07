@@ -214,8 +214,12 @@ class Settings:
     # Было 1500 — развёрнутый разбор физически не влезал и JSON обрезался.
     PERIOD_REPORT_MAX_TOKENS: int = int(os.getenv("PERIOD_REPORT_MAX_TOKENS", "8000"))
 
-    # ---------------- Интервал (для опционального планировщика) ----------------
-
+    # ---------------- Фоновый сбор RSS (без AI-обработки) ----------------
+    # Каждые FETCH_INTERVAL_MINUTES worker собирает RSS и дозаполняет факты
+    # календаря, пока нужные заголовки ещё в ленте.
+    RSS_BACKGROUND_FETCH_ENABLED: bool = (
+        os.getenv("RSS_BACKGROUND_FETCH_ENABLED", "true").lower() == "true"
+    )
     FETCH_INTERVAL_MINUTES: int = int(os.getenv("FETCH_INTERVAL_MINUTES", "5"))
 
     # ---------------- Минимальная сила сигнала ----------------

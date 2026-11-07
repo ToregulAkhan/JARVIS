@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from app.calendar_impact import (
@@ -387,6 +389,91 @@ def ai_extract_actual(
     matched = next((c for c in candidates if c.get("title") == source_title), None)
     tagged_title = _tag_source_title(source_title or "", matched.get("source") if matched else None)
     return {"actual": actual, "source": "news_ai", "source_title": tagged_title}
+
+
+# ---------------------------------------------------------------------------
+# Shared regex -> AI pipeline (Market Analysis run + background RSS job).
+# ---------------------------------------------------------------------------
+AI_RETRY_INTERVAL_SECONDS = 30 * 60
+NEWS_LOOKBACK_HOURS = 30
+_ai_attempts: dict[str, float] = {}  # event key -> monotonic time of last AI call
+_ai_attempts_lock = threading.Lock()
+
+
+def event_key(currency: str, title: str, time_utc: datetime | str) -> str:
+    ts = time_utc.isoformat() if isinstance(time_utc, datetime) else str(time_utc)
+    return f"{currency}|{title}|{ts}"
+
+
+def _claim_ai_slot(key: str) -> bool:
+    """At most one AI extraction per event per AI_RETRY_INTERVAL_SECONDS."""
+    now = time.monotonic()
+    with _ai_attempts_lock:
+        last = _ai_attempts.get(key)
+        if last is not None and now - last < AI_RETRY_INTERVAL_SECONDS:
+            return False
+        _ai_attempts[key] = now
+        return True
+
+
+def find_actual(
+    event_title: str, currency: str, forecast_raw: str | None, previous_raw: str | None,
+    news_items: list[dict], *, key: str, allow_ai: bool = True,
+) -> tuple[dict | None, bool]:
+    """Regex first; AI only if regex found nothing, there are candidates and
+    the per-event throttle allows it. Returns (result, ai_was_called)."""
+    result = extract_actual_from_news(event_title, currency, forecast_raw, previous_raw, news_items)
+    if result is not None or not allow_ai:
+        return result, False
+    candidates = filter_candidate_news(event_title, currency, news_items)
+    if not candidates or not _claim_ai_slot(key):
+        return None, False
+    return ai_extract_actual(event_title, currency, forecast_raw, previous_raw, candidates), True
+
+
+def recent_news_items(db, now: datetime, lookback_hours: int = NEWS_LOOKBACK_HOURS) -> list[dict]:
+    from app.models import News
+
+    cutoff = (now - timedelta(hours=lookback_hours)).replace(tzinfo=None)
+    rows = (
+        db.query(News)
+        .filter(News.archived_at.is_(None), News.published_at >= cutoff)
+        .order_by(News.published_at.desc())
+        .limit(300)
+        .all()
+    )
+    return [{"title": n.title, "source": n.source} for n in rows]
+
+
+def fill_pending_week_actuals(db, now_utc: datetime | None = None) -> int:
+    """Background pass: for this week's important events that already
+    released but still have no actual, extract it from stored RSS headlines
+    and persist into EconomicEvent. Returns how many were filled."""
+    from app.calendar_engine import get_current_week_events
+
+    now_utc = now_utc or datetime.now(timezone.utc)
+    rows, _ = get_current_week_events(db=db, now_utc=now_utc)
+    pending = [r for r in rows if r["time_utc"] <= now_utc and not r.get("actual")]
+    if not pending:
+        return 0
+    news_items = recent_news_items(db, now_utc)
+    if not news_items:
+        return 0
+    filled = 0
+    for row in pending:
+        result, _ = find_actual(
+            row["event"], row["currency"], row.get("forecast"), row.get("previous"), news_items,
+            key=event_key(row["currency"], row["event"], row["time_utc"]),
+        )
+        if result is None:
+            continue
+        persist_actual(
+            db, row["currency"], row["event"], row["time_utc"], row.get("importance") or "High",
+            row.get("forecast"), row.get("previous"), row.get("country") or "",
+            result["actual"], result["source"], result["source_title"],
+        )
+        filled += 1
+    return filled
 
 
 def persist_actual(

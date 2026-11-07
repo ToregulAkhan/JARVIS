@@ -11,7 +11,10 @@ from app.cleanup import run_cleanup_loop
 from app.bot.bot import start_bot_in_background, stop_bot
 from app.broker_sync import disconnect_mt5, sync_trades_from_broker
 from app.cot_service import sync_cot_job
-from app.background_jobs import _validate_startup_config, _send_scheduled_morning_briefing, _update_outcome_prices_job
+from app.background_jobs import (
+    _fetch_rss_and_fill_actuals_job, _send_scheduled_morning_briefing, _update_outcome_prices_job,
+    _validate_startup_config,
+)
 from app.worker_lock import single_worker
 
 logger = logging.getLogger(__name__)
@@ -19,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def background_lifespan():
-    scheduler = outcome_scheduler = calendar_scheduler = mt5_scheduler = cot_scheduler = None
+    scheduler = outcome_scheduler = calendar_scheduler = mt5_scheduler = cot_scheduler = rss_scheduler = None
     cleanup_stop_event = cleanup_thread = None
     try:
         try:
@@ -238,6 +241,21 @@ async def background_lifespan():
             )
 
         # ========================================================
+        # RSS BACKGROUND FETCH (+ calendar actuals, no AI news processing)
+        # ========================================================
+
+        if settings.RSS_BACKGROUND_FETCH_ENABLED:
+            rss_scheduler = BackgroundScheduler()
+            rss_scheduler.add_job(
+                _fetch_rss_and_fill_actuals_job, "interval",
+                minutes=settings.FETCH_INTERVAL_MINUTES, id="rss-fetch",
+                next_run_time=datetime.now(timezone.utc), replace_existing=True,
+                max_instances=1, coalesce=True,
+            )
+            rss_scheduler.start()
+            logger.info("RSS background fetch: каждые %s минут", settings.FETCH_INTERVAL_MINUTES)
+
+        # ========================================================
         # MT5 LIVE TRADE SYNC
         # ========================================================
 
@@ -312,6 +330,8 @@ async def background_lifespan():
 
         if cot_scheduler is not None:
             cot_scheduler.shutdown(wait=True)
+        if rss_scheduler is not None:
+            rss_scheduler.shutdown(wait=True)
         disconnect_mt5()
         stop_bot()
 
