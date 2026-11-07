@@ -107,10 +107,16 @@ def _bars_for_period(period: str, interval: str) -> int:
 
 
 _TWELVEDATA_MIN_OUTPUTSIZE = 300  # the old fixed count; fewer bars would change Weekly/Daily zones
+# Market Analysis zones/structure are built from these: keep main's fixed 300
+# exactly so zones don't change. Only intraday frames (event reactions) scale.
+_FIXED_COUNT_INTERVALS = {"4h", "1d", "1w"}
 
 
 def _twelvedata_count(period: str, interval: str) -> int:
-    """Bars to request: cover `period`, but never fewer than before (300)."""
+    """Bars to request: exactly 300 for zone timeframes (4h/1d/1w); otherwise
+    cover `period`, but never fewer than 300 and never more than 5000."""
+    if interval in _FIXED_COUNT_INTERVALS:
+        return _TWELVEDATA_MIN_OUTPUTSIZE
     return min(_TWELVEDATA_MAX_OUTPUTSIZE, max(_TWELVEDATA_MIN_OUTPUTSIZE, _bars_for_period(period, interval)))
 
 

@@ -94,7 +94,8 @@ def test_bars_for_period(period, interval, expected):
     ("60d", "15m", 5000),
     ("2y", "1w", 300),    # 104 by period, but never fewer bars than the old fixed 300
     ("6mo", "1d", 300),
-    ("60d", "4h", 360),
+    ("60d", "4h", 300),   # zone timeframe: exactly main's fixed 300
+    ("60d", "1h", 60 * 24),
 ])
 def test_fetch_ohlc_requests_count_from_period(monkeypatch, period, interval, expected):
     mo._ohlc_cache.clear()
@@ -117,6 +118,45 @@ def test_every_market_analysis_timeframe_requests_at_least_300_bars(monkeypatch)
         count = td.call_args.kwargs["count"]
         assert 300 <= count <= 5000, (name, count)
     mo._ohlc_cache.clear()
+
+
+def test_zone_timeframes_request_exactly_300_bars():
+    from app.market_analysis import _TF_SPECS
+    for name in ("4H", "Daily", "Weekly"):
+        assert mo._twelvedata_count(*_TF_SPECS[name]) == 300, name
+
+
+def test_build_zones_identical_to_main_on_fixed_candles(monkeypatch):
+    """main requested a fixed 300 bars for every timeframe. On a fixed series,
+    the zones built from what this branch fetches must equal zones built from
+    the last 300 bars (main's input)."""
+    import app.market_analysis as ma
+
+    freq = {"1w": "7D", "1d": "1D", "4h": "4h", "1h": "1h", "15m": "15min"}
+    rng = np.random.default_rng(42)
+    data = {}
+    for tf, f in freq.items():
+        n = 6000
+        close = 2000 + np.cumsum(rng.normal(0, 8, n))
+        idx = pd.date_range(end=pd.Timestamp("2026-11-06 21:00"), periods=n, freq=f)
+        data[tf] = pd.DataFrame({"Open": close + rng.normal(0, 4, n), "High": close + 10, "Low": close - 10,
+                                 "Close": close, "Volume": 1000.0}, index=idx)
+
+    monkeypatch.setattr(mo, "get_twelvedata_ohlc", lambda symbol, timeframe, count=300: data[timeframe].tail(count).copy())
+    monkeypatch.setattr(mo, "is_twelvedata_available", lambda: True)
+    mo._ohlc_cache.clear()
+    frames = {k: v[0] for k, v in ma._fetch_all_timeframes("XAUUSD").items()}
+    mo._ohlc_cache.clear()
+
+    main_frames = {name: mo._normalize_ohlc(data[interval].tail(300).copy())
+                   for name, (_, interval) in ma._TF_SPECS.items()}
+    price = float(main_frames["Daily"]["Close"].iloc[-1])
+    zone_tfs = ("Weekly", "Daily", "4H")
+    for tf in zone_tfs:
+        pd.testing.assert_frame_equal(frames[tf], main_frames[tf])
+    branch = ma._build_zones({k: frames[k] for k in zone_tfs}, price, None, None, None, None, "Bullish")
+    main = ma._build_zones({k: main_frames[k] for k in zone_tfs}, price, None, None, None, None, "Bullish")
+    assert branch == main
 
 
 def test_ohlc_cache_key_includes_period(monkeypatch):
