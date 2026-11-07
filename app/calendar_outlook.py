@@ -165,3 +165,24 @@ def collect_signals(title: str, currency: str, forecast: str | None, previous: s
         if news:
             signals.append(news)
     return signals
+
+
+# A zero sum goes to the heaviest signal; among equals, news first.
+TIE_PRIORITY: tuple[str, ...] = ("news", "related", "forecast", "last_surprise")
+
+
+def decide_direction(signals: list[dict], polarity: str) -> str:
+    """"up" / "down" (gold) whenever any signal points somewhere; "flat" when
+    the only thing known is forecast ≈ previous; "tone" for a tone event
+    without a preview; "unknown" when nothing is known."""
+    directional = [s for s in signals if s.get("gold")]
+    if directional:
+        total = sum(s["weight"] * (1 if s["gold"] == "up" else -1) for s in directional)
+        if total:
+            return "up" if total > 0 else "down"
+        return min(directional, key=lambda s: TIE_PRIORITY.index(s["kind"]))["gold"]
+    if polarity == "tone_dependent":
+        return "tone"
+    if any(s["kind"] == "forecast" for s in signals):
+        return "flat"
+    return "unknown"
