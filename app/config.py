@@ -221,6 +221,12 @@ class Settings:
         os.getenv("RSS_BACKGROUND_FETCH_ENABLED", "true").lower() == "true"
     )
     FETCH_INTERVAL_MINUTES: int = int(os.getenv("FETCH_INTERVAL_MINUTES", "5"))
+    # Календарь — только прогноз до выхода. false: факты (regex/AI) не ищутся,
+    # вердикт по факту и реакция цены на вышедшие события не считаются,
+    # AI на календарь не тратится. true — прежнее поведение.
+    CALENDAR_ACTUALS_ENABLED: bool = (
+        os.getenv("CALENDAR_ACTUALS_ENABLED", "false").lower() == "true"
+    )
 
     # ---------------- Минимальная сила сигнала ----------------
 

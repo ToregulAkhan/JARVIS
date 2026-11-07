@@ -2864,7 +2864,7 @@ def build_calendar_impact_block(
                 pre_hint=None,
                 expectation_lines=[],
             )
-            if verdict["available"]:
+            if verdict["available"] and settings.CALENDAR_ACTUALS_ENABLED:
                 direction = _VERDICT_EMOJI_TO_DIRECTION.get(verdict["emoji"], "NEUTRAL")
                 entry["reaction"] = _reaction_for_event(row["time_utc"], direction, m15_frame, h1_frame, now_utc)
             else:

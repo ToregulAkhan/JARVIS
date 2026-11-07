@@ -1227,12 +1227,16 @@ async def build_market_analysis_async(db: Session) -> dict:
         # One shared refresh (rate-limited to once every 5 min) before the
         # two steps below, both of which read the News table: filling in
         # missing calendar actuals, and gathering crowd-sentiment materials.
-        await _maybe_refresh_rss(db)
-        _, _, cot_block = await asyncio.gather(
-            _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
-            _build_crowd_sentiment_for_upcoming_events(db, calendar_block, now),
-            run_blocking(latest_cot_summary, db),
-        )
+        if settings.CALENDAR_ACTUALS_ENABLED:
+            await _maybe_refresh_rss(db)
+            _, _, cot_block = await asyncio.gather(
+                _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
+                _build_crowd_sentiment_for_upcoming_events(db, calendar_block, now),
+                run_blocking(latest_cot_summary, db),
+            )
+        else:
+            # Preview-only calendar: no fact search and no AI on the calendar.
+            cot_block = await run_blocking(latest_cot_summary, db)
         analysis["calendar_impact"] = calendar_block
         analysis["cot_summary"] = cot_block
 
