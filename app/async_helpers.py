@@ -1218,23 +1218,36 @@ async def build_market_analysis_async(db: Session) -> dict:
         return await asyncio.shield(asyncio.wrap_future(flight))
 
     try:
+        started = time.monotonic()
         analysis = await run_blocking(build_market_analysis)
         charts = analysis.get("_charts_data") or {}
         m15_frame, h1_frame = charts.get("m15_df"), charts.get("h1_df")
         now = datetime.now(timezone.utc)
 
+        calendar_started = time.monotonic()
         calendar_block = await run_blocking(build_calendar_impact_block, db, m15_frame, h1_frame, now)
         # One shared refresh (rate-limited to once every 5 min) before the
         # two steps below, both of which read the News table: filling in
         # missing calendar actuals, and gathering crowd-sentiment materials.
         await _maybe_refresh_rss(db)
-        _, _, cot_block = await asyncio.gather(
+
+        async def timed_cot():
+            cot_started = time.monotonic()
+            block = await run_blocking(latest_cot_summary, db)
+            return block, time.monotonic() - cot_started
+
+        _, _, (cot_block, cot_seconds) = await asyncio.gather(
             _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
             _build_crowd_sentiment_for_upcoming_events(db, calendar_block, now),
-            run_blocking(latest_cot_summary, db),
+            timed_cot(),
         )
         analysis["calendar_impact"] = calendar_block
         analysis["cot_summary"] = cot_block
+        # Charts + the total are added by the caller (market_analysis.finish_timings).
+        timings = analysis.setdefault("timings", {})
+        timings["calendar"] = time.monotonic() - calendar_started
+        timings["cot"] = cot_seconds
+        analysis["_started_monotonic"] = started
 
         risk_note = false_breakout_risk_note(calendar_block, now)
         if risk_note:

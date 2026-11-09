@@ -1099,3 +1099,23 @@ test('"цена здесь" row carries the inside zone labels: strength, TF, to
   assert.equal(ladText.split('4041.20–4070.00').length - 1, 1, ladText);
   assert.ok(ladText.includes('Слабая зона'), ladText);
 });
+
+test('«Подробности» end with the server-built timings line, incl. the AI-limit note', () => {
+  const sb = makeSandbox();
+  const line = 'Анализ собран за 43.1 с: котировки 4.0 с (1w 0.0 · 1d 0.0 · 4h 1.0 · 1h 2.0 · 15m 4.0), ' +
+    'AI-резюме 40.0 с, AI-сценарии 12.0 с. AI-разбор не успел, показан базовый текст';
+  sb.setNextResponse(baseAnalysisPayload({ timings: { total: 43.1, ai_timed_out: true }, timings_text: line }));
+  sb.J.menuAnalysis(true);
+  const details = findAll(sb.root, (el) => el.tag === 'details');
+  assert.equal(details.length, 1);
+  const last = details[0].children[details[0].children.length - 1];
+  assert.equal(last.textContent, line);
+  assert.ok(hasClass(last, 'timings'));
+});
+
+test('no timings line when the server sent none', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({}));
+  sb.J.menuAnalysis(true);
+  assert.ok(!flatten(sb.root).includes('Анализ собран за'));
+});

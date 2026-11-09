@@ -166,7 +166,9 @@ async def test_full_analysis_identical_with_and_without_manual(monkeypatch):
     monkeypatch.setattr(cot, "latest_cot_summary", lambda db: None)
 
     def _calc_view(result):
-        return {k: v for k, v in result.items() if k not in ("_charts_data", "calendar_impact")}
+        # Timings are wall-clock measurements, not calculations.
+        skip = ("_charts_data", "calendar_impact", "timings", "timings_text", "_started_monotonic")
+        return {k: v for k, v in result.items() if k not in skip}
 
     with_manual = await ah.build_market_analysis_async(None)
     monkeypatch.setattr(me, "MANUAL_EVENTS", [])

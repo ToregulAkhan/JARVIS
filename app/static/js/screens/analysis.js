@@ -1208,6 +1208,8 @@
     }
 
     det.appendChild(grid);
+    // «Анализ собран за X с: …» — the server builds the line (timings_text).
+    if (a.timings_text) det.appendChild(mkEl("p", "dim timings", a.timings_text));
     return det;
   }
 

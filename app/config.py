@@ -115,6 +115,9 @@ class Settings:
     )
     OPENROUTER_MAX_RETRIES: int = int(os.getenv("OPENROUTER_MAX_RETRIES", "3"))
     OPENROUTER_TIMEOUT_SECONDS: int = int(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "30"))
+    # Market Analysis: one wall-clock budget for each AI step (summary,
+    # scenarios), all attempts and models together; then the fallback text.
+    MARKET_ANALYSIS_AI_DEADLINE_SECONDS: float = float(os.getenv("MARKET_ANALYSIS_AI_DEADLINE_SECONDS", "40"))
 
     # Модель для транскрипции голосовых сообщений (STT). Дефолт — Whisper
     # Large V3 (проверено: есть в /api/v1/models?output_modalities=transcription).

@@ -4,6 +4,7 @@ Market analysis and history handlers — overview, analysis, history, calendar.
 import asyncio
 import html
 import logging
+import time
 from io import BytesIO
 
 from telegram import InputMediaPhoto, Update
@@ -28,6 +29,7 @@ from app.market_overview import (
     build_market_overview, format_market_overview, generate_overview_chart,
 )
 from app.market_analysis import (
+    finish_timings,
     format_market_analysis,
     generate_market_analysis_chart,
     _TG_SPLIT_MARKER,
@@ -103,7 +105,9 @@ async def show_market_analysis_handler(
         if extra_text:
             await update.message.reply_text(extra_text, parse_mode="HTML")
 
+        charts_started = time.monotonic()
         chart_4h, chart_d1 = await run_blocking(generate_market_analysis_chart, analysis)
+        finish_timings(analysis, charts=time.monotonic() - charts_started)  # one INFO line
         caption = (
             f"📈 <b>Анализ рынка — {analysis['emoji']} {analysis['name']} ({analysis['asset']})</b>\n"
             f"Price: <b>{analysis['price']:.2f}</b>\n"

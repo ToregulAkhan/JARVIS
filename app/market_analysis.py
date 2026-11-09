@@ -34,6 +34,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from zoneinfo import ZoneInfo
@@ -65,6 +68,7 @@ from app.market_overview import (
     _truncate,
 )
 from app.technical_analysis import calculate_rsi
+from app.twelvedata_data import take_quota_wait
 from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events
 from app.calendar_actuals import source_feed_label
 from app.calendar_impact import classify_event, expectation_lines, pre_release_hint, verdict_for_event
@@ -349,28 +353,56 @@ _TF_SPECS: dict[str, tuple[str, str]] = {
 }
 
 
-def _fetch_all_timeframes(asset: str) -> dict[str, tuple[pd.DataFrame, str]]:
+# Twelve Data requests in flight at once for one report (one per timeframe);
+# the shared 8/min quota is still enforced per request in app.twelvedata_data.
+_TF_FETCH_WORKERS = 5
+
+
+def _fetch_one_timeframe(asset: str, name: str, period: str, interval: str) -> tuple[pd.DataFrame, str, float, float]:
+    """(df, source, seconds, of which waiting for the Twelve Data quota)."""
+    started = time.monotonic()
+    take_quota_wait()
+    try:
+        df, src = _download_ohlc(asset, period=period, interval=interval, source="auto")
+    except Exception as exc:
+        logger.warning("market_analysis: %s tf fetch failed: %s", name, exc)
+        df, src = pd.DataFrame(), "unknown"
+    return df, src, time.monotonic() - started, take_quota_wait()
+
+
+def _fetch_all_timeframes(asset: str, timings: dict | None = None) -> dict[str, tuple[pd.DataFrame, str]]:
     """
     Fetch every timeframe needed for Market Analysis, guaranteeing a SINGLE
     data source across the whole report. Spot XAU/USD (Twelve Data) and
     GC=F futures (yfinance) can differ by $10-40 — mixing them within one
     analysis would make levels/zones inconsistent with each other.
 
-    Strategy: try Twelve Data for all timeframes first. If ANY of them came
+    Strategy: try Twelve Data for all timeframes first (in parallel, cached
+    per timeframe by app.market_overview._download_ohlc). If ANY of them came
     back empty or had to fall back to yfinance internally, redo ALL
-    timeframes forced through yfinance instead.
+    timeframes forced through yfinance instead (sequentially).
+
+    `timings`, if given, gets {"quotes": {interval: s}, "quota_wait": s}.
     """
     results: dict[str, tuple[pd.DataFrame, str]] = {}
     all_from_td = True
-    for name, (period, interval) in _TF_SPECS.items():
-        try:
-            df, src = _download_ohlc(asset, period=period, interval=interval, source="auto")
-        except Exception as exc:
-            logger.warning("market_analysis: %s tf fetch failed: %s", name, exc)
-            df, src = pd.DataFrame(), "unknown"
+    quote_times: dict[str, float] = {}
+    quota_wait = 0.0
+    with ThreadPoolExecutor(max_workers=_TF_FETCH_WORKERS, thread_name_prefix="tf-fetch") as pool:
+        futures = {
+            name: pool.submit(_fetch_one_timeframe, asset, name, period, interval)
+            for name, (period, interval) in _TF_SPECS.items()
+        }
+    for name, (_, interval) in _TF_SPECS.items():
+        df, src, seconds, waited = futures[name].result()
+        quote_times[interval] = seconds
+        quota_wait += waited
         if df.empty or src != "twelvedata":
             all_from_td = False
         results[name] = (df, src)
+    if timings is not None:
+        timings["quotes"] = quote_times
+        timings["quota_wait"] = quota_wait
 
     if not all_from_td:
         for name, (period, interval) in _TF_SPECS.items():
@@ -849,7 +881,7 @@ _SAME_TOUCH_CANDLE_GAP = 7
 # Maps a zone's timeframe label to the candle-floor frequency used to
 # bucket swing times into real-world "events" (see _dedup_zone_events).
 _TF_TO_INTERVAL = {"Weekly": "1w", "Daily": "1d", "4H": "4h", "1H": "1h", "15M": "15m"}
-_TF_FLOOR_FREQ = {"Weekly": "7D", "Daily": "1D", "4H": "4H", "1H": "1H", "15M": "15min"}
+_TF_FLOOR_FREQ = {"Weekly": "7D", "Daily": "1D", "4H": "4h", "1H": "1h", "15M": "15min"}
 
 
 def _to_utc_ts(t) -> pd.Timestamp | None:
@@ -2093,14 +2125,29 @@ def _strip_duplicate_position_tag(text: str) -> str:
     return _POSITION_PAREN_RE.sub(_maybe_strip, text)
 
 
-def _ai_summarize(data: dict, fallback: str) -> str:
+# Whether the AI step running in THIS thread hit its wall-clock limit (read
+# by _run_ai_steps; the step functions keep their (data, fallback) signature).
+_AI_STEP_STATE = threading.local()
+
+
+def _ai_step_completion(prompt: str, label: str) -> str | None:
+    """One Market Analysis AI call under MARKET_ANALYSIS_AI_DEADLINE_SECONDS
+    (all attempts and models together); None -> the caller's fallback."""
     from app.ai_analyzer import _call_completion
 
+    outcome: dict = {}
+    text = _call_completion(prompt, prompt, label=label,
+                            deadline_seconds=settings.MARKET_ANALYSIS_AI_DEADLINE_SECONDS, outcome=outcome)
+    _AI_STEP_STATE.timed_out = bool(outcome.get("timed_out"))
+    return text
+
+
+def _ai_summarize(data: dict, fallback: str) -> str:
     if not settings.OPENROUTER_API_KEY:
         return fallback
 
     prompt = _build_ai_prompt(data)
-    text = _call_completion(prompt, prompt, label="market_analysis_ai")
+    text = _ai_step_completion(prompt, "market_analysis_ai")
     if not text:
         return fallback
 
@@ -2576,13 +2623,11 @@ def _drop_flawed_sentences(text: str, fallback: str, data: dict) -> str:
 
 
 def _ai_describe_scenarios(payload: dict, current_price: float, fallback: str) -> str:
-    from app.ai_analyzer import _call_completion
-
     if not settings.OPENROUTER_API_KEY:
         return fallback
 
     prompt = _build_scenarios_prompt(payload)
-    text = _call_completion(prompt, prompt, label="market_analysis_scenarios_ai")
+    text = _ai_step_completion(prompt, "market_analysis_scenarios_ai")
     if not text:
         return fallback
 
@@ -3211,11 +3256,87 @@ def build_market_analysis() -> dict:
     return single_flight("market_analysis:XAUUSD", _build_market_analysis_impl)
 
 
+# A little slack over the AI limit for thread hand-off before the
+# fallback text is used anyway.
+_AI_JOIN_SLACK_SECONDS = 2.0
+
+
+def _run_ai_steps(steps: dict[str, tuple]) -> dict[str, tuple[str, float, bool]]:
+    """Run independent AI steps {name: (fn, *args, fallback)} in parallel.
+    Returns {name: (text, seconds, timed_out)}; waits no longer than the AI
+    limit (+ slack) — a step still running then gets its fallback."""
+    def timed(fn, args):
+        _AI_STEP_STATE.timed_out = False
+        started = time.monotonic()
+        text = fn(*args)
+        return text, time.monotonic() - started, bool(getattr(_AI_STEP_STATE, "timed_out", False))
+
+    limit = settings.MARKET_ANALYSIS_AI_DEADLINE_SECONDS + _AI_JOIN_SLACK_SECONDS
+    pool = ThreadPoolExecutor(max_workers=max(1, len(steps)), thread_name_prefix="ai-step")
+    futures = {name: pool.submit(timed, fn, args) for name, (fn, *args) in steps.items()}
+    wait_futures(list(futures.values()), timeout=limit)
+    pool.shutdown(wait=False)
+    results = {}
+    for name, future in futures.items():
+        fallback = steps[name][-1]
+        if future.done() and future.exception() is None:
+            results[name] = future.result()
+        elif future.done():
+            logger.warning("market_analysis: AI step %s failed: %s - fallback text", name, future.exception())
+            results[name] = (fallback, 0.0, False)
+        else:
+            logger.warning("market_analysis: AI step %s still running after %.0fs - fallback text", name, limit)
+            results[name] = (fallback, limit, True)
+    return results
+
+
+_TIMINGS_LABELS = (
+    ("quotes", "котировки"), ("quota_wait", "ожидание квоты"), ("ai_summary", "AI-резюме"),
+    ("ai_scenarios", "AI-сценарии"), ("calendar", "календарь"), ("cot", "COT"), ("charts", "графики"),
+)
+AI_TIMED_OUT_NOTE = "AI-разбор не успел, показан базовый текст"
+
+
+def timings_text(timings: dict) -> str:
+    """"Анализ собран за 12.3 с: котировки 4.1 с (1w 0.0 · 1d 0.0 · …), …" —
+    the same line for the log and the web «Подробности»."""
+    parts = []
+    for key, label in _TIMINGS_LABELS:
+        if key not in timings:
+            continue
+        if key == "quotes":
+            per_tf = timings["quotes"] or {}
+            total = max(per_tf.values(), default=0.0)
+            detail = " · ".join(f"{tf} {sec:.1f}" for tf, sec in per_tf.items())
+            parts.append(f"{label} {total:.1f} с ({detail})" if detail else f"{label} {total:.1f} с")
+        else:
+            parts.append(f"{label} {timings[key]:.1f} с")
+    line = f"Анализ собран за {timings.get('total', 0.0):.1f} с: " + ", ".join(parts)
+    if timings.get("ai_timed_out"):
+        line += f". {AI_TIMED_OUT_NOTE}"
+    return line
+
+
+def finish_timings(analysis: dict, **steps: float) -> None:
+    """Add the last steps (charts) + the total to analysis["timings"], set
+    the display line and log it once (INFO). The start is the moment
+    build_market_analysis_async began (its private "_started_monotonic")."""
+    timings = analysis.setdefault("timings", {})
+    timings.update(steps)
+    started = analysis.pop("_started_monotonic", None)
+    if started is not None:
+        timings["total"] = time.monotonic() - started
+    analysis["timings_text"] = timings_text(timings)
+    logger.info("market_analysis timings: %s", analysis["timings_text"])
+
+
 def _build_market_analysis_impl() -> dict:
     asset = "XAUUSD"
     cfg = get_asset(asset)
+    started = time.monotonic()
+    timings: dict = {}
 
-    raw = _fetch_all_timeframes(asset)
+    raw = _fetch_all_timeframes(asset, timings)
     weekly, weekly_source = raw["Weekly"]
     daily, daily_source = raw["Daily"]
     h4, h4_source = raw["4H"]
@@ -3381,16 +3502,23 @@ def _build_market_analysis_impl() -> dict:
         "Недостаточно данных для развёрнутого технического заключения — "
         "ориентируйтесь на структуру и confluence-зоны выше."
     )
-    ai_summary = _ai_summarize(ai_payload, fallback_summary)
-
     scenarios_payload = _scenarios_ai_payload(
         scenarios, zones_data["zones"], zones_data["vulnerable_zones"], zones_data["reversal_zones"], current_price,
     )
     fallback_scenarios_summary = _main_scenario_summary_ru(scenarios)
-    scenarios_ai_summary = (
-        _ai_describe_scenarios(scenarios_payload, current_price, fallback_scenarios_summary)
-        if scenarios else fallback_scenarios_summary
-    )
+    # The summary and the scenarios line are independent -> in parallel.
+    ai_steps: dict[str, tuple] = {"ai_summary": (_ai_summarize, ai_payload, fallback_summary)}
+    if scenarios:
+        ai_steps["ai_scenarios"] = (
+            _ai_describe_scenarios, scenarios_payload, current_price, fallback_scenarios_summary,
+        )
+    ai_results = _run_ai_steps(ai_steps)
+    ai_summary = ai_results["ai_summary"][0]
+    scenarios_ai_summary = ai_results["ai_scenarios"][0] if scenarios else fallback_scenarios_summary
+    for step, (_, seconds, _) in ai_results.items():
+        timings[step] = seconds
+    timings["ai_timed_out"] = any(timed_out for _, _, timed_out in ai_results.values())
+    timings["total"] = time.monotonic() - started
 
     return {
         "asset": asset,
@@ -3425,6 +3553,10 @@ def _build_market_analysis_impl() -> dict:
         "atr": zones_data["atr"],
         "scenarios": scenarios,
         "scenarios_ai_summary": scenarios_ai_summary,
+        # Per-step seconds; app/async_helpers.py and app/api/service.py add
+        # calendar/COT/charts and the total (finish_timings).
+        "timings": timings,
+        "timings_text": timings_text(timings),
         # --- internal only: raw OHLC for chart rendering, reused by
         # generate_market_analysis_chart() so it never re-downloads data.
         # MUST be stripped before the dict is serialized to JSON (see
