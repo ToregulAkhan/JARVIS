@@ -609,18 +609,21 @@ def _collect_rows_in_range(
     return rows
 
 
-def _apply_star_usd_filter(rows: list[dict]) -> list[dict]:
-    from app.calendar_impact import event_star_level
+def _apply_star_usd_filter(rows: list[dict], include_unknown_high: bool = False) -> list[dict]:
+    """USD ⭐⭐⭐/⭐⭐ rows. With `include_unknown_high`, also ForexFactory
+    "High" USD events we have no gold rule for (stars=0, unknown_high=True),
+    so they are shown as "не знаем" instead of silently hidden."""
+    from app.calendar_impact import classify_event, event_star_level
 
     result: list[dict] = []
     for row in rows:
         if row["currency"] != "USD":
             continue
         stars = event_star_level(row["event"])
-        if stars < 2:
-            continue
-        row = {**row, "stars": stars}
-        result.append(row)
+        if stars >= 2:
+            result.append({**row, "stars": stars})
+        elif include_unknown_high and row.get("importance") == "High" and classify_event(row["event"]) == "unknown":
+            result.append({**row, "stars": 0, "unknown_high": True})
     return result
 
 
@@ -646,7 +649,7 @@ def _mark_window_refresh() -> None:
 
 
 def get_current_week_events(
-    offset_hours: int = 5, db=None, now_utc: datetime | None = None,
+    offset_hours: int = 5, db=None, now_utc: datetime | None = None, include_unknown_high: bool = False,
 ) -> tuple[list[dict], bool]:
     """Our own ⭐⭐⭐/⭐⭐ "important" USD events (see
     app.calendar_impact.event_star_level) for the CURRENT Kazakhstan
@@ -672,13 +675,13 @@ def get_current_week_events(
 
     data = _fetch_calendar_raw(CALENDAR_URL)
     raw_rows = _collect_rows_in_range(data, from_utc, to_utc, target_tz)
-    rows = _apply_star_usd_filter(raw_rows)
+    rows = _apply_star_usd_filter(raw_rows, include_unknown_high)
 
     if _has_pending_actual(rows, now_utc) and _window_refresh_allowed():
         _mark_window_refresh()
         fresh_data = _fetch_calendar_raw(CALENDAR_URL, force=True)
         raw_rows = _collect_rows_in_range(fresh_data, from_utc, to_utc, target_tz)
-        rows = _apply_star_usd_filter(raw_rows)
+        rows = _apply_star_usd_filter(raw_rows, include_unknown_high)
 
     feed_has_week_data = bool(raw_rows)
 
@@ -688,6 +691,43 @@ def get_current_week_events(
         rows = _enrich_events_from_archive_in_range(rows, db, day_start, day_end)
 
     return rows, feed_has_week_data
+
+
+def release_history(db, currency: str, title: str, offset_hours: int = 5,
+                    week_rows: list[dict] | None = None) -> list[dict]:
+    """Every known release of one event, oldest first: {"time_utc",
+    "forecast", "previous"} from the EconomicEvent archive plus this week's
+    feed rows — `week_rows` (already loaded by the caller, e.g. from
+    get_current_week_events) or else the cached ForexFactory feed. Never an
+    "actual" — a release's fact is only ever the NEXT release's "previous"."""
+    target_tz = timezone(timedelta(hours=offset_hours))
+    by_time: dict[datetime, dict] = {}
+    if db is not None:
+        from app.models import EconomicEvent
+        archived = (db.query(EconomicEvent)
+                    .filter(EconomicEvent.currency == currency, EconomicEvent.title == title).all())
+        for row in archived:
+            if row.event_date is None:
+                continue
+            # EconomicEvent.event_date is naive local time (see archive_calendar_events).
+            time_utc = row.event_date.replace(tzinfo=target_tz).astimezone(timezone.utc)
+            by_time[time_utc] = {"time_utc": time_utc, "forecast": row.forecast or "", "previous": row.previous or ""}
+    if week_rows is not None:
+        feed_rows = [r for r in week_rows if r.get("currency") == currency and r.get("event") == title]
+    else:
+        feed_rows = [
+            row for item in _fetch_calendar_raw(CALENDAR_URL)
+            if item.get("country") == currency and item.get("title") == title
+            and (row := _row_from_item(item, target_tz)) is not None
+        ]
+    for row in feed_rows:
+        known = by_time.get(row["time_utc"], {})
+        by_time[row["time_utc"]] = {
+            "time_utc": row["time_utc"],
+            "forecast": row["forecast"] or known.get("forecast", ""),
+            "previous": row["previous"] or known.get("previous", ""),
+        }
+    return sorted(by_time.values(), key=lambda r: r["time_utc"])
 
 
 def get_week_events(

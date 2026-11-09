@@ -97,6 +97,8 @@ def _fetch_rss_and_fill_actuals_job() -> None:
                 logger.info("RSS background fetch: %s new items", len(added or []))
             except Exception:
                 logger.exception("RSS background fetch failed")
+            if not settings.CALENDAR_ACTUALS_ENABLED:
+                return  # preview-only calendar: RSS is collected, facts are not searched
             try:
                 filled = calendar_actuals.fill_pending_week_actuals(db)
                 if filled:

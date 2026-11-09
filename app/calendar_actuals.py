@@ -162,6 +162,26 @@ def _headline_matches_period(headline_lower: str, period: str | None) -> bool:
     return any(syn in headline_lower for syn in _PERIOD_SYNONYMS.get(period, (period,)))
 
 
+def _headline_has_other_period(headline_lower: str, period: str | None) -> bool:
+    """True if the headline names a DIFFERENT period (an m/m event vs "YoY",
+    "annual"...). Whole words only: "annual" must not hit "annualized"."""
+    if period is None:
+        return False
+    return any(
+        re.search(rf"(?<![a-z]){re.escape(syn)}(?![a-z])", headline_lower)
+        for other, synonyms in _PERIOD_SYNONYMS.items() if other != period
+        for syn in synonyms
+    )
+
+
+def _headline_mentions_other_country(headline_lower: str, currency: str) -> bool:
+    return any(
+        token in headline_lower
+        for other, tokens in _CURRENCY_COUNTRY_TOKENS.items() if other != currency
+        for token in tokens
+    )
+
+
 # ---------------------------------------------------------------------------
 # Revision guard (defensive #3): never pick up a number that is actually a
 # restated PRIOR figure ("revised from 3.0% to 3.4%", "prior reading 0.2%").
@@ -279,9 +299,16 @@ def _extract_rate_actual(headline: str, forecast_raw: str | None, previous_raw: 
 # Public API
 # ---------------------------------------------------------------------------
 
-def filter_candidate_news(event_title: str, currency: str, news_items: list[dict]) -> list[dict]:
+def filter_candidate_news(
+    event_title: str, currency: str, news_items: list[dict], *,
+    period_mode: str = "require", reject_other_countries: bool = False,
+) -> list[dict]:
     """News items passing the country + event-keyword + core + period
-    guards — the ONLY pool the AI fallback is ever allowed to see."""
+    guards — the ONLY pool the AI fallback is ever allowed to see.
+
+    Previews (app.calendar_preview) rarely spell out "m/m", so they use
+    period_mode="exclude_other" (drop only headlines naming a different
+    period) and reject_other_countries=True (drop "Canada ..." etc.)."""
     search_terms = _event_search_terms(event_title)
     if search_terms is None:
         return []
@@ -300,6 +327,8 @@ def filter_candidate_news(event_title: str, currency: str, news_items: list[dict
         lower = title.lower()
         if not _headline_matches_country(lower, currency):
             continue
+        if reject_other_countries and _headline_mentions_other_country(lower, currency):
+            continue
         if not any(term in lower for term in search_terms):
             continue
         if bool(_CORE_RE.search(lower)) != wants_core:
@@ -309,7 +338,10 @@ def filter_candidate_news(event_title: str, currency: str, news_items: list[dict
         # ADP private payrolls vs official NFP: both say "payrolls".
         if is_adp_event(title) != wants_adp:
             continue
-        if not _headline_matches_period(lower, period):
+        if period_mode == "exclude_other":
+            if _headline_has_other_period(lower, period):
+                continue
+        elif not _headline_matches_period(lower, period):
             continue
         candidates.append(item)
     return candidates
@@ -431,7 +463,8 @@ def find_actual(
     return ai_extract_actual(event_title, currency, forecast_raw, previous_raw, candidates), True
 
 
-def recent_news_items(db, now: datetime, lookback_hours: int = NEWS_LOOKBACK_HOURS) -> list[dict]:
+def recent_news_items(db, now: datetime, lookback_hours: int = NEWS_LOOKBACK_HOURS,
+                      limit: int = 300) -> list[dict]:
     from app.models import News
 
     cutoff = (now - timedelta(hours=lookback_hours)).replace(tzinfo=None)
@@ -439,10 +472,12 @@ def recent_news_items(db, now: datetime, lookback_hours: int = NEWS_LOOKBACK_HOU
         db.query(News)
         .filter(News.archived_at.is_(None), News.published_at >= cutoff)
         .order_by(News.published_at.desc())
-        .limit(300)
+        .limit(limit)
         .all()
     )
-    return [{"title": n.title, "source": n.source} for n in rows]
+    return [{"title": n.title, "source": n.source,
+             "published_at": n.published_at.replace(tzinfo=timezone.utc) if n.published_at else None}
+            for n in rows]
 
 
 def fill_pending_week_actuals(db, now_utc: datetime | None = None) -> int:

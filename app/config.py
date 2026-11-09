@@ -224,6 +224,17 @@ class Settings:
         os.getenv("RSS_BACKGROUND_FETCH_ENABLED", "true").lower() == "true"
     )
     FETCH_INTERVAL_MINUTES: int = int(os.getenv("FETCH_INTERVAL_MINUTES", "5"))
+    # true (по умолчанию): факты календаря из новостей, вердикт по факту,
+    # реакция золота, «Толпа ждёт»; «🎯 Все ждут» и превью из новостей — тоже.
+    # false: календарь — только прогноз до выхода, без поиска фактов и без AI.
+    CALENDAR_ACTUALS_ENABLED: bool = (
+        os.getenv("CALENDAR_ACTUALS_ENABLED", "true").lower() == "true"
+    )
+    # Только при CALENDAR_ACTUALS_ENABLED=false: важные по ForexFactory (High)
+    # события США без правила влияния на золото показывать как «❔ не знаем».
+    CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT: bool = (
+        os.getenv("CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT", "true").lower() == "true"
+    )
 
     # ---------------- Минимальная сила сигнала ----------------
 

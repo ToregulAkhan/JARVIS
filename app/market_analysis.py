@@ -31,6 +31,7 @@ analysis, and must not be treated as a trading signal.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -69,9 +70,14 @@ from app.market_overview import (
 )
 from app.technical_analysis import calculate_rsi
 from app.twelvedata_data import take_quota_wait
-from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events
+from app.calendar_engine import calendar_feed_status, current_week_bounds, get_current_week_events, release_history
+from app.calendar_outlook import market_outlook
 from app.calendar_actuals import source_feed_label
-from app.calendar_impact import classify_event, expectation_lines, pre_release_hint, verdict_for_event
+from app.calendar_impact import (
+    classify_event, combo_member_short_name, expectation_lines, pre_release_hint, verdict_for_event,
+)
+from app.calendar_actuals import recent_news_items
+from app.calendar_preview import PREVIEW_LOOKBACK, PREVIEW_MAX_AHEAD, event_preview_lines, news_preview_lines
 from app.calendar_crowd_sentiment import format_crowd_line_ru
 from app.manual_events import manual_events_for_week
 from app.news_market_context import CALENDAR_REACTION_LABELS, calendar_reaction_type, measure_reaction
@@ -2765,21 +2771,6 @@ def _merge_combo_rows(rows: list[dict]) -> list[dict]:
     return result
 
 
-# Short display names for combo members' facts line (first match wins).
-_COMBO_MEMBER_SHORT_NAMES: tuple[tuple[str, str], ...] = (
-    ("unemployment rate", "Безработица"),
-    ("average hourly earnings", "Зарплаты"),
-    ("core cpi", "Core CPI"), ("cpi", "CPI"),
-    ("core pce", "Core PCE"), ("pce", "PCE"),
-    ("core ppi", "Core PPI"), ("ppi", "PPI"),
-)
-
-
-def _combo_member_short_name(title: str) -> str:
-    lower = (title or "").lower()
-    return next((name for key, name in _COMBO_MEMBER_SHORT_NAMES if key in lower), title)
-
-
 def _member_facts_line(members: list[dict] | None) -> str | None:
     """"Безработица 4.1% (прогноз 4.2%) · Зарплаты 0.3% (прогноз 0.3%)" —
     facts of a combo's non-main members (members[0] is the main one);
@@ -2788,7 +2779,7 @@ def _member_facts_line(members: list[dict] | None) -> str | None:
     for m in (members or [])[1:]:
         if not m.get("actual"):
             continue
-        part = f"{_combo_member_short_name(m['event'])} {m['actual']}"
+        part = f"{combo_member_short_name(m['event'])} {m['actual']}"
         if m.get("forecast"):
             part += f" (прогноз {m['forecast']})"
         parts.append(part)
@@ -2861,9 +2852,30 @@ def build_calendar_impact_block(
     offset_hours = offset_hours if offset_hours is not None else settings.USER_TIMEZONE_OFFSET_HOURS
     target_tz = timezone(timedelta(hours=offset_hours))
 
-    rows, feed_has_week_data = get_current_week_events(offset_hours=offset_hours, db=db, now_utc=now_utc)
-    rows = _merge_combo_rows(rows)
+    preview_only = not settings.CALENDAR_ACTUALS_ENABLED
+    rows, feed_has_week_data = get_current_week_events(
+        offset_hours=offset_hours, db=db, now_utc=now_utc,
+        include_unknown_high=preview_only and settings.CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT,
+    )
+    week_rows = list(rows)  # this week's feed rows before the combo merge (for release_history)
+    # FF-important events without a gold rule are never cut by the cap (shown as "не знаем").
+    unknown_high = [r for r in rows if r.get("unknown_high")]
+    rows = _merge_combo_rows([r for r in rows if not r.get("unknown_high")])
     rows = _select_top_events(rows, now_utc)
+    if unknown_high:
+        rows = sorted(rows + unknown_high, key=lambda r: r["time_utc"])
+
+    # Already collected headlines for 📰 previews (no new fetch, no AI).
+    preview_news = (
+        recent_news_items(db, now_utc, lookback_hours=int(PREVIEW_LOOKBACK.total_seconds() // 3600), limit=1000)
+        if db is not None else []
+    )
+    histories: dict[tuple[str, str], list[dict]] = {}
+
+    def history(currency: str, title: str) -> list[dict]:
+        if (currency, title) not in histories:
+            histories[(currency, title)] = release_history(db, currency, title, offset_hours, week_rows)
+        return histories[(currency, title)]
 
     events = []
     for row in rows:
@@ -2881,6 +2893,7 @@ def build_calendar_impact_block(
             "country": row["country"],
             "currency": row["currency"],
             "stars": row["stars"],
+            "unknown_high": bool(row.get("unknown_high")),
             "time_utc": row["time_utc"].isoformat(),
             "time_local": row["time"],
             "date_local": local_dt.strftime("%d.%m"),
@@ -2895,7 +2908,16 @@ def build_calendar_impact_block(
             "released": released,
             "member_facts_line": _member_facts_line(row.get("members")) if released else None,
         }
-        if released:
+        if released and preview_only:
+            # Preview-only calendar: a released event is just "вышло" + a
+            # ForexFactory link — no fact, no verdict, no reaction.
+            entry.update(
+                actual="", actual_source=None, actual_source_title=None, member_facts_line=None,
+                verdict_emoji=None, verdict_text=None, mechanism=None, surprise=None, available=False,
+                polarity=classify_event(row["event"]), pre_hint=None, expectation_lines=[],
+                reaction=None, preview_lines=[], outlook=None,
+            )
+        elif released:
             verdict = verdict_for_event(
                 row["event"], row.get("actual"), row.get("forecast"), row.get("previous"), row["currency"],
             )
@@ -2909,7 +2931,7 @@ def build_calendar_impact_block(
                 pre_hint=None,
                 expectation_lines=[],
             )
-            if verdict["available"]:
+            if verdict["available"] and settings.CALENDAR_ACTUALS_ENABLED:
                 direction = _VERDICT_EMOJI_TO_DIRECTION.get(verdict["emoji"], "NEUTRAL")
                 entry["reaction"] = _reaction_for_event(row["time_utc"], direction, m15_frame, h1_frame, now_utc)
             else:
@@ -2928,6 +2950,26 @@ def build_calendar_impact_block(
                 ),
                 reaction=None,
             )
+            # 📰 previews and «🎯 Все ждут» in both modes — feed + archive +
+            # already collected headlines only, no AI.
+            near_news = row["stars"] == 3 and row["time_utc"] - now_utc <= PREVIEW_MAX_AHEAD
+            news_lines = (
+                news_preview_lines(row["event"], row["currency"], row["time_utc"], preview_news, now_utc)
+                if near_news else []
+            )
+            entry["outlook"] = market_outlook(
+                row["event"], row["currency"], row.get("forecast"), row.get("previous"), row["time_utc"],
+                history_for=lambda title, cur=row["currency"]: history(cur, title),
+                news_items=preview_news if near_news else None, now_utc=now_utc,
+            )
+            if settings.CALENDAR_ACTUALS_ENABLED:
+                # Current calendar view: shown under its own pre-release lines.
+                entry["news_preview_lines"] = news_lines
+            else:
+                # Preview-only calendar: the same lines in Telegram and on the web.
+                entry["preview_lines"] = event_preview_lines(
+                    row["event"], row["currency"], row.get("forecast"), row.get("previous"), row.get("members"),
+                ) + news_lines
         events.append(entry)
 
     # A bare "⚪ зависит от тона" row with no fact adds nothing on its own —
@@ -2954,6 +2996,7 @@ def build_calendar_impact_block(
     manual_rows = manual_events_for_week(now_utc, offset_hours, monday_local, sunday_local)
 
     return {
+        "mode": "facts" if settings.CALENDAR_ACTUALS_ENABLED else "preview",
         "events": events, "manual_events": manual_rows, "generated_at_utc": now_utc.isoformat(),
         "feed_stale": feed_status["stale"], "feed_as_of_local": feed_as_of_local,
         "feed_has_week_data": feed_has_week_data,
@@ -3050,6 +3093,7 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
         header += f" — {ev['date_local']} {ev['time_local']} · {_format_countdown_ru(delta)}"
 
     lines = [header]
+    lines.extend(_outlook_lines(ev))
     if ev["released"]:
         parts = []
         if ev["actual"]:
@@ -3094,7 +3138,17 @@ def _format_calendar_event_line(ev: dict, now_utc: datetime) -> list[str]:
         crowd_line = format_crowd_line_ru(ev.get("crowd_sentiment"))
         if crowd_line:
             lines.append("   " + crowd_line)
+        lines.extend(f"   {html.escape(line)}" for line in ev.get("news_preview_lines") or [])
     return lines
+
+
+def _outlook_lines(ev: dict) -> list[str]:
+    """«🎯 Все ждут» (Telegram HTML), right under an upcoming event's header."""
+    outlook = ev.get("outlook")
+    if not outlook:
+        return []
+    return [f"   <b>{html.escape(outlook['head'])}</b>"
+            + (f" {html.escape(outlook['text'])}" if outlook["text"] else "")]
 
 
 def _format_calendar_group_trailer_lines(group: list[dict]) -> list[str]:
@@ -3140,9 +3194,43 @@ def _format_calendar_impact_ru(block: dict | None, now_utc: datetime | None = No
             lines.extend(_format_manual_event_lines(item))
             continue
         for member in item:
-            lines.extend(_format_calendar_event_line(member, now_utc))
+            if member.get("preview_lines") is not None:
+                lines.extend(_format_preview_event_lines(member, now_utc))
+            else:
+                lines.extend(_format_calendar_event_line(member, now_utc))
         lines.extend(_format_calendar_group_trailer_lines(item))
     return lines
+
+
+def _preview_event_head(ev: dict) -> str:
+    """"12.11 18:30 ⭐⭐⭐ Core CPI m/m + CPI m/m (США)" — plain text.
+    Mirrored by previewEventHeadJs in analysis.js."""
+    # ❗ instead of Jarvis stars: important by ForexFactory, no gold rule of ours.
+    mark = "❗" if ev.get("unknown_high") else _STAR_EMOJI.get(ev.get("stars"))
+    parts = [f"{ev['date_local']} {ev['time_local']}"]
+    if mark:
+        parts.append(mark)
+    parts.append(f"{ev['title']} ({ev['country']})")
+    return " ".join(parts)
+
+
+UNKNOWN_HIGH_LABEL = "важное по ForexFactory"
+FOREXFACTORY_CALENDAR_URL = "https://www.forexfactory.com/calendar"
+RELEASED_TEXT = "✅ вышло, факт смотри на"
+
+
+def _format_preview_event_lines(ev: dict, now_utc: datetime) -> list[str]:
+    """Event in the preview-only calendar (Telegram HTML). Released: one
+    line with a ForexFactory link; upcoming: header + preview lines."""
+    if ev["released"]:
+        return [f'{html.escape(_preview_event_head(ev))} — {RELEASED_TEXT} '
+                f'<a href="{FOREXFACTORY_CALENDAR_URL}">ForexFactory</a>']
+    delta = (datetime.fromisoformat(ev["time_utc"]) - now_utc).total_seconds()
+    head = f"<b>{html.escape(_preview_event_head(ev))}</b>"
+    if ev.get("unknown_high"):
+        head += f" · {UNKNOWN_HIGH_LABEL}"
+    head += f" · {_format_countdown_ru(max(0.0, delta))}"
+    return [head] + _outlook_lines(ev) + [f"   {html.escape(line)}" for line in ev.get("preview_lines") or []]
 
 
 def _calendar_display_items(events: list[dict], manual: list[dict]) -> list[tuple[str, object]]:
