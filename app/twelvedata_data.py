@@ -231,6 +231,23 @@ TWELVEDATA_SYMBOL_MAP = {
 # Rate limiting: track last request time per symbol (1 req/sec per symbol)
 # — purely local pacing, doesn't need to be cross-process.
 _last_request_time = {}
+_pacing_lock = threading.Lock()
+# Quota check + record as one step within this process (see get_twelvedata_ohlc).
+_quota_lock = threading.Lock()
+
+# Seconds this thread spent waiting for the 8/min quota (for the
+# Market Analysis timings line) — read and reset by take_quota_wait().
+_quota_wait = threading.local()
+
+
+def _add_quota_wait(seconds: float) -> None:
+    _quota_wait.seconds = getattr(_quota_wait, "seconds", 0.0) + seconds
+
+
+def take_quota_wait() -> float:
+    seconds = getattr(_quota_wait, "seconds", 0.0)
+    _quota_wait.seconds = 0.0
+    return seconds
 
 
 def _quota_block_reason() -> str | None:
@@ -332,7 +349,13 @@ def get_twelvedata_ohlc(
     # landing on an already-busy minute shouldn't doom the whole report
     # to yfinance — wait up to 10s for the next minute to start, then
     # check once more, before giving up.
-    reason = _quota_block_reason()
+    # Check + record happen under one lock, so parallel timeframe fetches
+    # (app/market_analysis._fetch_all_timeframes) can't all pass the check
+    # before any of them is counted.
+    with _quota_lock:
+        reason = _quota_block_reason()
+        if reason is None:
+            _record_request(caller)
     if reason == "minute":
         wait_s = min(_seconds_until_next_minute(), 10.0)
         if wait_s > 0.05:
@@ -341,7 +364,11 @@ def get_twelvedata_ohlc(
                 f"caller={caller} {symbol}/{timeframe}"
             )
             time.sleep(wait_s)
-        reason = _quota_block_reason()
+            _add_quota_wait(wait_s)
+        with _quota_lock:
+            reason = _quota_block_reason()
+            if reason is None:
+                _record_request(caller)
     if reason is not None:
         logger.info(
             f"Twelve Data: quota exhausted ({reason}), skipping {symbol}/{timeframe} caller={caller}"
@@ -349,14 +376,14 @@ def get_twelvedata_ohlc(
         return None
 
     # Per-symbol pacing: ensure 1+ second between requests for the same
-    # symbol (short, bounded sleep — not a quota wait).
-    now = time.time()
-    if symbol in _last_request_time:
-        elapsed = now - _last_request_time[symbol]
-        if elapsed < 1.0:
-            time.sleep(1.0 - elapsed)
-    _last_request_time[symbol] = time.time()
-    _record_request(caller)
+    # symbol (short, bounded sleep — not a quota wait). Each thread reserves
+    # its own start slot, so parallel requests are staggered, not bunched.
+    with _pacing_lock:
+        start_at = max(time.time(), _last_request_time.get(symbol, 0.0) + 1.0)
+        _last_request_time[symbol] = start_at
+    delay = start_at - time.time()
+    if delay > 0:
+        time.sleep(delay)
     logger.info(f"Twelve Data request: {symbol}/{timeframe} caller={caller}")
 
     url = "https://api.twelvedata.com/time_series"
@@ -377,10 +404,13 @@ def get_twelvedata_ohlc(
         response.raise_for_status()
     except requests.Timeout:
         logger.info(f"Twelve Data timed out for {symbol}/{timeframe}, retrying once with timeout=20 caller={caller}")
-        if not _quota_available():
+        with _quota_lock:
+            can_retry = _quota_available()
+            if can_retry:
+                _record_request(caller)
+        if not can_retry:
             logger.info(f"Twelve Data: quota exhausted, skipping retry for {symbol}/{timeframe} caller={caller}")
             return None
-        _record_request(caller)
         try:
             response = requests.get(url, params=params, timeout=20)
             response.raise_for_status()

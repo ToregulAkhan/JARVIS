@@ -118,19 +118,69 @@ def historical_closes(asset: str, start: datetime, end: datetime):
         values = values.squeeze(axis=1)
     # Yahoo labels the start of each bar; its close is only known one hour later.
     values.index = pd.to_datetime(values.index, utc=True) + pd.Timedelta(hours=1)
-    return values.sort_index()
+    values = values.sort_index()
+    if "Open" in frame:
+        opens = frame["Open"]
+        if isinstance(opens, pd.DataFrame):
+            opens = opens.squeeze(axis=1)
+        opens.index = pd.to_datetime(opens.index, utc=True)  # bar START: the open is known then
+        values.attrs["opens"] = opens.sort_index()
+    return values
 
 
-def price_at_or_before(closes, target):
+# Gold (CME) closes Fri ~21:00/22:00 UTC, reopens Sun ~22:00/23:00 UTC, with a
+# daily break around the same hours. Window bounds are taken wide to cover DST.
+_CLOSE_HOUR_UTC = 20
+_MAX_CLOSED_GAP = timedelta(days=3)  # longest weekend/holiday closure we bridge
+OUTCOME_EXPIRY = timedelta(days=7)
+
+
+def _closed_market_start(target):
+    """Start of the closed-market window containing `target` (UTC), or None
+    if the market is normally open at `target`."""
+    import pandas as pd
+    day = target.normalize()
+    close_today = day + pd.Timedelta(hours=_CLOSE_HOUR_UTC)
+    weekday = target.weekday()  # Mon=0 .. Sun=6
+    if weekday == 5 or weekday == 6 or (weekday == 4 and target >= close_today):
+        friday = day - pd.Timedelta(days=(weekday - 4))
+        return friday + pd.Timedelta(hours=_CLOSE_HOUR_UTC)
+    if target >= close_today:  # daily break, Mon-Thu
+        return close_today
+    return None
+
+
+def _valid(value: float, ts) -> tuple[float | None, str | None]:
+    return (value, ts.isoformat()) if math.isfinite(value) and value > 0 else (None, None)
+
+
+def price_at_or_before(closes, target, opens=None):
+    """Price for an outcome horizon at `target`.
+
+    Market open: close of the last completed hourly bar within 1h before
+    `target` (unchanged).
+
+    Market closed at `target` (weekend Fri evening..Sun, or the daily break):
+    the OPEN of the first bar after trading resumes (within 3 days), with
+    that bar's start as the timestamp. So a Friday-evening signal's 24h price
+    is the Sunday/Monday reopen, not Friday's close, and a weekend signal's
+    price_at_signal is the reopen too. Needs `opens` (bar-start indexed);
+    until the market reopens the horizon stays None (retried later).
+    A mid-session data hole stays unfilled (None).
+    """
     import pandas as pd
     if closes is None or closes.empty:
         return None, None
     target = pd.Timestamp(target, tz="UTC") if target.tzinfo is None else pd.Timestamp(target).tz_convert("UTC")
     candidates = closes.loc[(closes.index <= target) & (closes.index > target - pd.Timedelta(hours=1))].dropna()
-    if candidates.empty:
+    if not candidates.empty:
+        return _valid(float(candidates.iloc[-1]), candidates.index[-1])
+    if opens is None or opens.empty or _closed_market_start(target) is None:
         return None, None
-    value = float(candidates.iloc[-1])
-    return (value, candidates.index[-1].isoformat()) if math.isfinite(value) and value > 0 else (None, None)
+    after = opens.loc[(opens.index >= target) & (opens.index <= target + _MAX_CLOSED_GAP)].dropna()
+    if after.empty:
+        return None, None
+    return _valid(float(after.iloc[0]), after.index[0])
 
 
 def update_outcome_prices(db: Session) -> int:
@@ -142,16 +192,24 @@ def update_outcome_prices(db: Session) -> int:
         if signal is None:
             continue
         now = _utc_now()
+        if now - signal.created_at > OUTCOME_EXPIRY:
+            # Data never arrived in a week: stop re-downloading every 30 minutes.
+            outcome.evaluation_status = "expired"
+            outcome.checked_at = now
+            updated += 1
+            continue
         try:
+            # End far enough out to reach the reopen after a weekend 24h target.
             closes = historical_closes(normalize_ticker(signal.asset), signal.created_at - timedelta(hours=2),
-                                       min(now, signal.created_at + timedelta(hours=26)))
+                                       min(now, signal.created_at + timedelta(hours=26) + _MAX_CLOSED_GAP))
+            opens = closes.attrs.get("opens") if hasattr(closes, "attrs") else None
             observations = {}
             for field, hours in (("price_at_signal", 0), ("price_after_1h", 1),
                                  ("price_after_4h", 4), ("price_after_24h", 24)):
                 target = signal.created_at + timedelta(hours=hours)
                 if target > now:
                     continue
-                price, timestamp = price_at_or_before(closes, target)
+                price, timestamp = price_at_or_before(closes, target, opens)
                 if price is not None:
                     setattr(outcome, field, price)
                     observations[field] = {"timestamp": timestamp, "source": "yfinance", "resolution": "1h"}

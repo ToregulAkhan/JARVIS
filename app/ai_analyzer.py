@@ -20,17 +20,19 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import httpx
 from pydantic import ValidationError
 
 from openai import OpenAI
-from app.ai_limits import limited_completion
+from app.ai_limits import acquire_slot, limited_completion, release_slot
 
 from app.article_fetcher import cap_text
 from app.assets import get_asset, normalize_ticker
@@ -42,11 +44,70 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+# httpx's read timeout is per chunk: OpenRouter's whitespace keep-alive bytes
+# reset it, so it never bounds a whole request — see _call_completion's
+# `deadline_seconds`. Retries are ours only (max_retries=0), never the SDK's.
+_OPENROUTER_CONNECT_TIMEOUT = 10.0
 client = OpenAI(
     api_key=settings.OPENROUTER_API_KEY or "missing",
     base_url="https://openrouter.ai/api/v1",
-    timeout=settings.OPENROUTER_TIMEOUT_SECONDS,
+    timeout=httpx.Timeout(settings.OPENROUTER_TIMEOUT_SECONDS, connect=_OPENROUTER_CONNECT_TIMEOUT),
+    max_retries=0,
 )
+
+
+class _DeadlineExceeded(Exception):
+    pass
+
+
+def _run_with_deadline(fn, timeout: float):
+    """fn() in a daemon thread; _DeadlineExceeded if it hasn't returned
+    within `timeout` seconds. A request stuck on keep-alive bytes is
+    abandoned (its thread ends when OpenRouter closes the connection)."""
+    box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def runner() -> None:
+        try:
+            box["result"] = fn()
+        except BaseException as exc:  # handed back to the caller below
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=runner, name="ai-deadline-call", daemon=True).start()
+    if not done.wait(max(0.0, timeout)):
+        raise _DeadlineExceeded()
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
+
+
+def _deadline_http_client() -> httpx.Client:
+    """A connection pool of its own for one deadline-bound request, so the
+    request can be aborted by closing it (tests swap in a mock transport)."""
+    return httpx.Client(timeout=httpx.Timeout(settings.OPENROUTER_TIMEOUT_SECONDS,
+                                              connect=_OPENROUTER_CONNECT_TIMEOUT))
+
+
+def _deadline_completion(kwargs: dict, timeout: float):
+    """One completion within `timeout` seconds, or None. The AI slot is
+    taken and released HERE (not by the worker thread), and at the deadline
+    the request's own httpx client is closed — the connection is dropped
+    and the worker thread ends instead of hanging on keep-alive bytes."""
+    started = time.monotonic()
+    if not acquire_slot(timeout):
+        return None  # every slot busy for the whole remaining budget
+    http_client = _deadline_http_client()
+    try:
+        call_client = client.with_options(http_client=http_client, max_retries=0)
+        return _run_with_deadline(lambda: call_client.chat.completions.create(**kwargs),
+                                  timeout - (time.monotonic() - started))
+    except _DeadlineExceeded:
+        return None
+    finally:
+        release_slot()
+        http_client.close()
 
 _RETRYABLE_MARKERS = ("429", "500", "502", "503", "504", "timeout", "timed out")
 _MODEL_NOT_FOUND_MARKERS = (
@@ -71,6 +132,8 @@ _DEFAULT_CLASSIFY_MODELS = [
 ]
 
 _DAILY_QUOTA_MARKERS = ("free-models-per-day", "daily quota", "per-day")
+# UTC time of the last daily-quota error from OpenRouter; cleared on success.
+_daily_quota_exhausted_at: datetime | None = None
 
 # Per-request timeout (seconds) used for the one retry after an "Empty model
 # response". Thinking models (DeepSeek V4 Pro) can burn the whole max_tokens
@@ -155,10 +218,13 @@ def ai_unavailable_message() -> str | None:
     """
     Return a user-facing explanation when AI is unavailable.
 
-    Checks if OpenRouter's daily free-model quota is exhausted.
-    Returns a specific message if so, otherwise None.
+    Returns the quota message only if _call_completion actually hit
+    OpenRouter's daily free-model quota today (UTC), otherwise None.
     """
     if not settings.OPENROUTER_API_KEY:
+        return None
+    hit_at = _daily_quota_exhausted_at
+    if hit_at is None or hit_at.date() != datetime.now(timezone.utc).date():
         return None
     return (
         "⚠️ <i>OpenRouter daily free-model quota is exhausted right now. "
@@ -176,14 +242,37 @@ def _call_completion(
     task: ModelTask = ModelTask.TEXT,
     disable_thinking: bool = False,
     temperature: float = 0.2,
+    deadline_seconds: float | None = None,
+    outcome: dict | None = None,
 ) -> str | None:
-    """Single point of contact with the OpenRouter completion endpoint."""
+    """Single point of contact with the OpenRouter completion endpoint.
+
+    `deadline_seconds`: one wall-clock budget for ALL attempts and models
+    together. Once spent, returns None (the caller's fallback text) with a
+    WARNING and sets outcome["timed_out"] = True."""
+    global _daily_quota_exhausted_at
     if not settings.OPENROUTER_API_KEY:
         logger.error("OPENROUTER_API_KEY is missing")
         return None
 
     last_error: Exception | None = None
     models = _get_model_candidates(task)
+    deadline = time.monotonic() + deadline_seconds if deadline_seconds else None
+
+    def remaining() -> float | None:
+        return None if deadline is None else deadline - time.monotonic()
+
+    def timed_out(reason: str) -> None:
+        logger.warning(
+            f"AI deadline {deadline_seconds:g}s exceeded for {label}: {reason} - using fallback text"
+        )
+        if outcome is not None:
+            outcome["timed_out"] = True
+        return None
+
+    def pause(seconds: float) -> None:
+        left = remaining()
+        time.sleep(seconds if left is None else max(0.0, min(seconds, left)))
 
     for model_index, model_name in enumerate(models):
         # Log before each attempt
@@ -194,6 +283,9 @@ def _call_completion(
         # waiting out the full request timeout again.
         empty_retried = False
         for attempt in range(1, settings.OPENROUTER_MAX_RETRIES + 1):
+            left = remaining()
+            if left is not None and left <= 0:
+                return timed_out(f"no time left before attempt {attempt} via {model_name}")
             try:
                 kwargs: dict[str, Any] = {
                     "model": model_name,
@@ -215,7 +307,14 @@ def _call_completion(
                     kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
                 if empty_retried:
                     kwargs["timeout"] = _EMPTY_RESPONSE_RETRY_TIMEOUT
-                response = limited_completion(client.chat.completions.create, **kwargs)
+                if left is None:
+                    response = limited_completion(client.chat.completions.create, **kwargs)
+                else:
+                    read = min(float(kwargs.get("timeout", settings.OPENROUTER_TIMEOUT_SECONDS)), left)
+                    kwargs["timeout"] = httpx.Timeout(read, connect=min(_OPENROUTER_CONNECT_TIMEOUT, left))
+                    response = _deadline_completion(kwargs, left)
+                    if response is None:
+                        return timed_out(f"no answer from {model_name} (attempt {attempt})")
 
                 content = response.choices[0].message.content
                 if not content:
@@ -223,6 +322,7 @@ def _call_completion(
 
                 text = content.strip().replace("```json", "").replace("```", "").strip()
                 logger.info(f"AI request succeeded using model {model_name} for {label}")
+                _daily_quota_exhausted_at = None
                 return text
 
             except Exception as e:
@@ -238,11 +338,12 @@ def _call_completion(
                         f"Empty model response from {model_name} for {label} - "
                         f"retrying once with a {_EMPTY_RESPONSE_RETRY_TIMEOUT}s timeout"
                     )
-                    time.sleep(1)
+                    pause(1)
                     continue
 
                 # Fast-fail for OpenRouter daily free-model quota exhaustion (no retries)
                 if _is_daily_quota_error(e):
+                    _daily_quota_exhausted_at = datetime.now(timezone.utc)
                     logger.warning(
                         f"Model {model_name} hit daily free-model quota, "
                         f"skipping retries and falling back for {label}"
@@ -274,7 +375,7 @@ def _call_completion(
                         f"Transient AI error ({attempt}/{settings.OPENROUTER_MAX_RETRIES}) "
                         f"for {label} via {model_name}. Retry in {wait}s."
                     )
-                    time.sleep(wait)
+                    pause(wait)
                     continue
 
                 # Non-retryable error - move to next model

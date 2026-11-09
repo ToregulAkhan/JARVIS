@@ -10,6 +10,8 @@ from pathlib import Path
 
 import requests
 
+from app.calendar_impact import NFP_KEYWORDS
+
 logger = logging.getLogger(__name__)
 
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
@@ -32,7 +34,9 @@ _calendar_cache_ts: float = 0.0
 # value — and even then, never more often than this, so a stuck feed can't
 # make us hammer ForexFactory every request.
 _WINDOW_FORCE_REFRESH_MIN_INTERVAL = 5 * 60
-_window_force_refresh_ts: float = 0.0
+# None = never refreshed yet. Not 0.0: time.monotonic() counts from OS boot,
+# so 0.0 blocked the first refresh for 5 minutes after switching the PC on.
+_window_force_refresh_ts: float | None = None
 
 # On-disk fallback for when ForexFactory is unreachable (429/network) AND
 # the in-memory cache is also empty (e.g. right after a restart) — the
@@ -164,17 +168,13 @@ def _country_name_ru(currency: str, title: str) -> str:
 # specific patterns must come before more general ones (e.g. "Non-Farm"
 # before "Employment"). Events that don't match any rule simply get no
 # explanation line (we never print "не влияет").
+_EMPLOYMENT_EXPLANATION = (
+    "Сильные данные по занятости укрепляют доллар и снижают ожидания смягчения ФРС — обычно давит на золото; "
+    "слабые данные — поддерживают золото."
+)
 _GOLD_IMPACT_RULES: list[tuple[str, set[str], str]] = [
-    (
-        "non-farm payrolls",
-        {"USD"},
-        "Сильные данные по занятости укрепляют доллар и снижают ожидания смягчения ФРС — обычно давит на золото; слабые данные — поддерживают золото.",
-    ),
-    (
-        "non farm payrolls",
-        {"USD"},
-        "Сильные данные по занятости укрепляют доллар и снижают ожидания смягчения ФРС — обычно давит на золото; слабые данные — поддерживают золото.",
-    ),
+    # Same keyword list as calendar_impact (incl. FF's "Non-Farm Employment Change").
+    *[(kw, {"USD"}, _EMPLOYMENT_EXPLANATION) for kw in NFP_KEYWORDS],
     (
         "unemployment claims",
         {"USD"},
@@ -635,6 +635,8 @@ def _has_pending_actual(rows: list[dict], now_utc: datetime) -> bool:
 
 
 def _window_refresh_allowed() -> bool:
+    if _window_force_refresh_ts is None:
+        return True
     return (time.monotonic() - _window_force_refresh_ts) >= _WINDOW_FORCE_REFRESH_MIN_INTERVAL
 
 

@@ -238,7 +238,8 @@ and do not use local provider credentials.
 | `OPENROUTER_MAX_RETRIES` | Number of retries for AI requests. |
 | `OPENROUTER_TIMEOUT_SECONDS` | Timeout for OpenRouter API calls. |
 | `RSS_FETCH_TIMEOUT_SECONDS` | Timeout used for RSS feed downloads. |
-| `FETCH_INTERVAL_MINUTES` | Interval for scheduled fetching tasks. |
+| `RSS_BACKGROUND_FETCH_ENABLED` | Worker collects RSS every `FETCH_INTERVAL_MINUTES` (no paid AI news processing) and fills this week's released calendar actuals from the headlines (default: true). |
+| `FETCH_INTERVAL_MINUTES` | Interval of the background RSS fetch, minutes (default: 5). |
 | `SIGNAL_THRESHOLD` | Minimum signal strength threshold. |
 | `SEND_RAW_NEWS_DIGEST` | Enables or disables raw-news digest messages. |
 | `RSI_CACHE_TTL_SECONDS` | Cache lifetime for generated RSI charts. |

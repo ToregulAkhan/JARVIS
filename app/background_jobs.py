@@ -85,6 +85,28 @@ def _send_scheduled_morning_briefing() -> None:
         )
 
 
+def _fetch_rss_and_fill_actuals_job() -> None:
+    """Periodic RSS collection (no paid AI news processing) + filling this
+    week's released calendar actuals while headlines are still in the feed."""
+    from app import calendar_actuals
+
+    try:
+        with db_session() as db:
+            try:
+                added = fetch_all_feeds(db)
+                logger.info("RSS background fetch: %s new items", len(added or []))
+            except Exception:
+                logger.exception("RSS background fetch failed")
+            try:
+                filled = calendar_actuals.fill_pending_week_actuals(db)
+                if filled:
+                    logger.info("Calendar actuals filled from RSS: %s", filled)
+            except Exception:
+                logger.exception("Calendar actuals fill failed")
+    except Exception:
+        logger.exception("RSS background job failed")
+
+
 def _update_outcome_prices_job() -> None:
     """Background job to update outcome prices."""
 

@@ -142,6 +142,48 @@ def magnitude(change):
     return "minor", 2
 
 
+# Calendar-event reaction (Market Analysis). Separate from the News period
+# report's reaction_type/REACTION_LABELS above, which keep their own rules.
+CALENDAR_REACTION_LABELS = {
+    "matched": "совпало", "matched_weak": "совпало, слабо",
+    "against": "против ожидания", "against_weak": "против ожидания, слабо",
+    "faded": "откатилось", "flat": "нейтрально",
+    "neutral": "нейтральное ожидание", "unknown": "нет ожидаемого направления",
+}
+# Window length (hours) -> |change| % from which the move counts as notable.
+CALENDAR_NOTABLE_PCT = ((0.25, 0.15), (1.0, 0.25), (4.0, 0.5))
+
+
+def _calendar_notable_pct(hours):
+    for max_hours, threshold in CALENDAR_NOTABLE_PCT:
+        if hours <= max_hours:
+            return threshold
+    return CALENDAR_NOTABLE_PCT[-1][1]
+
+
+def calendar_reaction_type(windows, expected):
+    """Direction (with/against the expectation, by sign of the last window),
+    strength (last window vs its threshold) and "faded": the largest window
+    was notable but the last one is under half of it."""
+    if expected not in {"UP", "DOWN", "NEUTRAL"}:
+        return "unknown"
+    if expected == "NEUTRAL":
+        return "neutral"
+    moves = [w for w in windows or [] if w.get("change_pct") is not None and math.isfinite(w["change_pct"])]
+    if not moves:
+        return "unknown"
+    peak = max(moves, key=lambda w: abs(w["change_pct"]))
+    last = moves[-1]
+    if (abs(peak["change_pct"]) >= _calendar_notable_pct(peak["hours"])
+            and abs(last["change_pct"]) < abs(peak["change_pct"]) / 2):
+        return "faded"
+    if last["change_pct"] == 0:
+        return "flat"
+    along = (last["change_pct"] > 0) == (expected == "UP")
+    weak = abs(last["change_pct"]) < _calendar_notable_pct(last["hours"])
+    return ("matched" if along else "against") + ("_weak" if weak else "")
+
+
 def reaction_type(change, expected):
     if expected not in {"UP", "DOWN", "NEUTRAL"}:
         return "unknown"
@@ -250,6 +292,10 @@ def measure_reaction(item, frame, now, *, gld_frame=None, bar_width_hours=1.0,
         return result
     published, now = utc(item["published_at"]), utc(now)
     if published > now:
+        return result
+    # No candles before the event at all = the frame simply doesn't reach back
+    # that far; that is missing data, not a closed market.
+    if published < frame.index[0]:
         return result
     bar_width = pd.Timedelta(hours=bar_width_hours)
     ends = frame.index + bar_width

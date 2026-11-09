@@ -14,12 +14,15 @@ import requests
 import app.calendar_engine as calendar_engine_module
 from app.calendar_engine import current_week_bounds, get_current_week_events
 
+# The module's own "never refreshed yet" value, captured at import (before any test ran).
+_INITIAL_WINDOW_REFRESH_TS = calendar_engine_module._window_force_refresh_ts
+
 
 def _reset_module_state() -> None:
     calendar_engine_module._calendar_cache_raw = None
     calendar_engine_module._calendar_cache_date = ""
     calendar_engine_module._calendar_cache_ts = 0.0
-    calendar_engine_module._window_force_refresh_ts = 0.0
+    calendar_engine_module._window_force_refresh_ts = _INITIAL_WINDOW_REFRESH_TS
 
 
 @pytest.fixture(autouse=True)
@@ -164,6 +167,13 @@ def test_pending_actual_triggers_one_rate_limited_early_refresh(monkeypatch):
     # Immediately calling again must NOT force a third fetch (rate limit).
     get_current_week_events(now_utc=_NOW)
     assert get_mock.call_count == 2
+
+
+def test_early_refresh_works_right_after_os_boot(monkeypatch):
+    """time.monotonic() counts from OS boot: 60s after switching the PC on,
+    the very first early refresh must still be allowed."""
+    monkeypatch.setattr(calendar_engine_module.time, "monotonic", lambda: 60.0)
+    test_pending_actual_triggers_one_rate_limited_early_refresh(monkeypatch)
 
 
 def test_no_pending_actual_does_not_force_refresh(monkeypatch):

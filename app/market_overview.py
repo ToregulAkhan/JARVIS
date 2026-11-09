@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from io import BytesIO
@@ -88,6 +89,37 @@ _YF_INTERVAL_MAP = {
 }
 
 
+_TWELVEDATA_MAX_OUTPUTSIZE = 5000
+_INTERVAL_MINUTES = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440, "1w": 10080}
+_PERIOD_UNIT_DAYS = {"d": 1, "wk": 7, "mo": 30, "y": 365}
+
+
+def _bars_for_period(period: str, interval: str) -> int:
+    """How many `interval` bars cover `period` (calendar time), capped at
+    Twelve Data's max outputsize. A fixed 300 gave only ~3 days of 15m bars,
+    so events earlier in the week had no candles at all."""
+    match = re.fullmatch(r"(\d+)(d|wk|mo|y)", period or "")
+    minutes = _INTERVAL_MINUTES.get(interval)
+    if not match or not minutes:
+        return 300
+    days = int(match.group(1)) * _PERIOD_UNIT_DAYS[match.group(2)]
+    return max(1, min(days * 1440 // minutes, _TWELVEDATA_MAX_OUTPUTSIZE))
+
+
+_TWELVEDATA_MIN_OUTPUTSIZE = 300  # the old fixed count; fewer bars would change Weekly/Daily zones
+# Market Analysis zones/structure are built from these: keep main's fixed 300
+# exactly so zones don't change. Only intraday frames (event reactions) scale.
+_FIXED_COUNT_INTERVALS = {"4h", "1d", "1w"}
+
+
+def _twelvedata_count(period: str, interval: str) -> int:
+    """Bars to request: exactly 300 for zone timeframes (4h/1d/1w); otherwise
+    cover `period`, but never fewer than 300 and never more than 5000."""
+    if interval in _FIXED_COUNT_INTERVALS:
+        return _TWELVEDATA_MIN_OUTPUTSIZE
+    return min(_TWELVEDATA_MAX_OUTPUTSIZE, max(_TWELVEDATA_MIN_OUTPUTSIZE, _bars_for_period(period, interval)))
+
+
 def _span_label(df: pd.DataFrame) -> str:
     """
     Human-readable label for the ACTUAL time span covered by `df`
@@ -137,7 +169,8 @@ def _download_ohlc(
     if not cfg:
         raise ValueError(f"Unknown asset: {asset}")
 
-    cache_key = (asset, interval, source)
+    # period is part of the key: a short frame must never stand in for a long one.
+    cache_key = (asset, period, interval, source)
     ttl = _OHLC_CACHE_TTL_SECONDS.get(interval, _DEFAULT_OHLC_CACHE_TTL)
     with _OHLC_CACHE_LOCK:
         cached = _ohlc_cache.get(cache_key)
@@ -165,7 +198,7 @@ def _fetch_ohlc(
     source_result: str | None = None
 
     if source in ("auto", "twelvedata") and is_twelvedata_available():
-        df = get_twelvedata_ohlc(symbol=asset, timeframe=interval, count=300)
+        df = get_twelvedata_ohlc(symbol=asset, timeframe=interval, count=_twelvedata_count(period, interval))
         if df is not None and not df.empty:
             logger.info(f"Using Twelve Data for {asset}/{interval}")
             df_result, source_result = _normalize_ohlc(df), "twelvedata"

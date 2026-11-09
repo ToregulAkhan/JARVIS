@@ -33,6 +33,9 @@ def prepare_database(engine):
 
 
 if __name__ == "__main__":
+    from app.logging_utils import rotate_startup_logs
+    # Before either uvicorn opens its stdout log (start_bot.bat).
+    rotate_startup_logs("logs")
     from app.models import engine
     from app.worker_lock import single_worker
     # Refuse upgrades while a background worker owns the installation.

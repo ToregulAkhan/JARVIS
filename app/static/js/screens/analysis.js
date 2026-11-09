@@ -204,10 +204,12 @@
     return null;
   }
 
-  // Mirrors app.news_market_context.REACTION_LABELS.
-  var REACTION_LABELS_RU = {
-    consistent: "совпало", amplified: "усилилось", dampened: "ослабло (уже в цене)",
-    inverse: "обратная реакция", unknown: "нет ожидаемого направления", neutral: "нейтральное ожидание"
+  // Mirrors app.news_market_context.CALENDAR_REACTION_LABELS (sync is tested).
+  var CALENDAR_REACTION_LABELS_RU = {
+    matched: "совпало", matched_weak: "совпало, слабо",
+    against: "против ожидания", against_weak: "против ожидания, слабо",
+    faded: "откатилось", flat: "нейтрально",
+    neutral: "нейтральное ожидание", unknown: "нет ожидаемого направления"
   };
 
   // Genitive case — mirrors _plural_events_ru: always used after "для"
@@ -260,12 +262,15 @@
         if (ev.actual_source === "news_regex" || ev.actual_source === "news_ai") {
           var feed = sourceFeedLabelJs(ev.actual_source_title);
           fact += feed ? (" (по " + feed + ")") : " (по новостям)";
+        } else if (ev.actual_source === "manual") {
+          fact += " (вручную)";
         }
         parts.push(fact);
       }
       if (ev.forecast) parts.push("Прогноз " + ev.forecast);
       if (ev.previous) parts.push("Пред. " + ev.previous);
       if (parts.length) lines.push("   " + parts.join(" · "));
+      if (ev.member_facts_line) lines.push("   " + ev.member_facts_line);
       if (!ev.available) {
         lines.push("   ⚪ " + ev.verdict_text);
       } else {
@@ -309,7 +314,7 @@
       // neutral-expected News item, not a calendar event with no verdict).
       var label = (anchor.reaction.reaction_type === "neutral" && anchorEmoji === "⚪")
         ? "без вердикта"
-        : (REACTION_LABELS_RU[anchor.reaction.reaction_type] || "нет данных");
+        : (CALENDAR_REACTION_LABELS_RU[anchor.reaction.reaction_type] || "нет данных");
       var reactionLine = "   📊 Реакция золота: " + changes + " · " + label;
       if (anchor.reaction.shared_news_count > 1) {
         reactionLine += " · общая реакция для " + pluralEventsRu(anchor.reaction.shared_news_count);
@@ -485,12 +490,15 @@
         if (ev.actual_source === "news_regex" || ev.actual_source === "news_ai") {
           var feed = sourceFeedLabelJs(ev.actual_source_title);
           fact += feed ? (" (по " + feed + ")") : " (по новостям)";
+        } else if (ev.actual_source === "manual") {
+          fact += " (вручную)";
         }
         parts.push(fact);
       }
       if (ev.forecast) parts.push("Прогноз " + ev.forecast);
       if (ev.previous) parts.push("Пред. " + ev.previous);
       subs.push(parts.join(" · "));
+      if (ev.member_facts_line) subs.push(ev.member_facts_line);
 
       var emoji = ev.verdict_emoji || "⚪";
       if (!ev.available) {
@@ -1200,6 +1208,8 @@
     }
 
     det.appendChild(grid);
+    // «Анализ собран за X с: …» — the server builds the line (timings_text).
+    if (a.timings_text) det.appendChild(mkEl("p", "dim timings", a.timings_text));
     return det;
   }
 

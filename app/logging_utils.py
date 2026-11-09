@@ -15,6 +15,36 @@ class ContextFilter(logging.Filter):
         return True
 
 
+STARTUP_LOGS = ("main-startup.log", "web-startup.log")
+
+
+def rotate_startup_logs(
+    log_dir: str | os.PathLike, names: tuple[str, ...] = STARTUP_LOGS,
+    max_bytes: int = 10 * 1024 * 1024, backups: int = 3,
+) -> None:
+    """Rotate stdout logs that start_bot.bat appends with `>>` (cmd keeps them
+    open, so RotatingFileHandler can't). Called before the servers start;
+    a file still held by a running instance is skipped. Never raises."""
+    from pathlib import Path
+
+    folder = Path(log_dir)
+    for name in names:
+        log = folder / name
+        try:
+            if not log.is_file() or log.stat().st_size <= max_bytes:
+                continue
+            oldest = folder / f"{name}.{backups}"
+            if oldest.exists():
+                oldest.unlink()
+            for i in range(backups - 1, 0, -1):
+                src = folder / f"{name}.{i}"
+                if src.exists():
+                    src.replace(folder / f"{name}.{i + 1}")
+            log.replace(folder / f"{name}.1")
+        except OSError:
+            continue
+
+
 def configure_logging(settings: Any) -> None:
     log_level_name = getattr(settings, "LOG_LEVEL", "INFO").upper()
     log_level = getattr(logging, log_level_name, logging.INFO)

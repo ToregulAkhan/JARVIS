@@ -1041,24 +1041,16 @@ async def _fill_calendar_actuals_from_news(
     доступен" verdict for these with no reaction; both are recomputed here
     once (if) a fact is found.
     """
-    from app.calendar_actuals import ai_extract_actual, extract_actual_from_news, filter_candidate_news, persist_actual
+    from app.calendar_actuals import event_key, find_actual, persist_actual, recent_news_items
     from app.market_analysis import _VERDICT_EMOJI_TO_DIRECTION, _reaction_for_event, verdict_for_event
 
     pending = [ev for ev in calendar_block.get("events", []) if ev["released"] and not ev.get("actual")]
     if not pending:
         return
 
-    cutoff = (now - timedelta(hours=_CALENDAR_ACTUALS_NEWS_LOOKBACK_HOURS)).replace(tzinfo=None)
-    news_rows = (
-        db.query(News)
-        .filter(News.archived_at.is_(None), News.published_at >= cutoff)
-        .order_by(News.published_at.desc())
-        .limit(300)
-        .all()
-    )
-    if not news_rows:
+    news_items = recent_news_items(db, now, _CALENDAR_ACTUALS_NEWS_LOOKBACK_HOURS)
+    if not news_items:
         return
-    news_items = [{"title": n.title, "source": n.source} for n in news_rows]
 
     ai_calls_used = 0
 
@@ -1069,16 +1061,12 @@ async def _fill_calendar_actuals_from_news(
             # combo's display label ("CPI m/m + Core CPI m/m") — see the
             # "event_title" comment in build_calendar_impact_block().
             real_title = ev.get("event_title", ev["title"])
-            result = await run_blocking(
-                extract_actual_from_news, real_title, ev["currency"], ev["forecast"], ev["previous"], news_items,
+            result, used_ai = await run_blocking(
+                find_actual, real_title, ev["currency"], ev["forecast"], ev["previous"], news_items,
+                key=event_key(ev["currency"], real_title, datetime.fromisoformat(ev["time_utc"])),
+                allow_ai=ai_calls_used < _CALENDAR_ACTUALS_MAX_AI_CALLS,
             )
-            if result is None and ai_calls_used < _CALENDAR_ACTUALS_MAX_AI_CALLS:
-                candidates = await run_blocking(filter_candidate_news, real_title, ev["currency"], news_items)
-                if candidates:
-                    ai_calls_used += 1
-                    result = await run_blocking(
-                        ai_extract_actual, real_title, ev["currency"], ev["forecast"], ev["previous"], candidates,
-                    )
+            ai_calls_used += int(used_ai)
             if result is None:
                 continue
 
@@ -1230,23 +1218,36 @@ async def build_market_analysis_async(db: Session) -> dict:
         return await asyncio.shield(asyncio.wrap_future(flight))
 
     try:
+        started = time.monotonic()
         analysis = await run_blocking(build_market_analysis)
         charts = analysis.get("_charts_data") or {}
         m15_frame, h1_frame = charts.get("m15_df"), charts.get("h1_df")
         now = datetime.now(timezone.utc)
 
+        calendar_started = time.monotonic()
         calendar_block = await run_blocking(build_calendar_impact_block, db, m15_frame, h1_frame, now)
         # One shared refresh (rate-limited to once every 5 min) before the
         # two steps below, both of which read the News table: filling in
         # missing calendar actuals, and gathering crowd-sentiment materials.
         await _maybe_refresh_rss(db)
-        _, _, cot_block = await asyncio.gather(
+
+        async def timed_cot():
+            cot_started = time.monotonic()
+            block = await run_blocking(latest_cot_summary, db)
+            return block, time.monotonic() - cot_started
+
+        _, _, (cot_block, cot_seconds) = await asyncio.gather(
             _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
             _build_crowd_sentiment_for_upcoming_events(db, calendar_block, now),
-            run_blocking(latest_cot_summary, db),
+            timed_cot(),
         )
         analysis["calendar_impact"] = calendar_block
         analysis["cot_summary"] = cot_block
+        # Charts + the total are added by the caller (market_analysis.finish_timings).
+        timings = analysis.setdefault("timings", {})
+        timings["calendar"] = time.monotonic() - calendar_started
+        timings["cot"] = cot_seconds
+        analysis["_started_monotonic"] = started
 
         risk_note = false_breakout_risk_note(calendar_block, now)
         if risk_note:

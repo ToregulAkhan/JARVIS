@@ -65,7 +65,7 @@ from app.market_history_engine import (
     compute_image_hash,
     save_screenshot_analysis,
 )
-from app.market_analysis import generate_market_analysis_chart
+from app.market_analysis import finish_timings, generate_market_analysis_chart
 from app.market_overview import generate_overview_chart
 from app.models import ScreenshotAnalysis, Trade
 from app.trade_result import result_kind_expression
@@ -810,7 +810,9 @@ async def get_market_analysis_service(db: Session, asset: str = "XAUUSD") -> dic
     if ticker != "XAUUSD":
         raise ValueError("Deep market analysis supports only XAUUSD (gold).")
     analysis = await build_market_analysis_async(db)
+    charts_started = time.monotonic()
     chart_4h_bytes, chart_d1_bytes = await run_blocking(generate_market_analysis_chart, analysis)
+    finish_timings(analysis, charts=time.monotonic() - charts_started)
     analysis.pop("_charts_data", None)
     # Internal per-zone event list (used by _merge_overlapping_zones to
     # re-dedup touches) holds pd.Timestamp/set values — must not leak into

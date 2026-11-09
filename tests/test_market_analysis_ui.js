@@ -607,6 +607,48 @@ test('an upcoming event renders the "Ожидание по прогнозу" lin
   assert.ok(iExp >= 0 && iHint > iExp && iCrowd > iHint, text);
 });
 
+test('a released combo row shows the other members facts right under its own facts', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'Non-Farm Employment Change + Unemployment Rate + Average Hourly Earnings m/m',
+        country: 'США', currency: 'USD', stars: 3,
+        time_utc: '2026-11-06T13:30:00+00:00', time_local: '18:30', date_local: '06.11',
+        forecast: '63K', previous: '29K', actual: '165K', released: true, available: true,
+        verdict_emoji: '🔴', verdict_text: 'выше прогноза', mechanism: null,
+        member_facts_line: 'Безработица 4.1% (прогноз 4.2%) · Зарплаты 0.3% (прогноз 0.3%)',
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  const text = flatten(sb.root);
+
+  const iOwn = text.indexOf('Факт 165K');
+  const iMembers = text.indexOf('Безработица 4.1% (прогноз 4.2%) · Зарплаты 0.3% (прогноз 0.3%)');
+  const iVerdict = text.indexOf('плохо для золота');
+  assert.ok(iOwn >= 0 && iMembers > iOwn && iVerdict > iMembers, text);
+});
+
+test('a manually entered fact is marked "(вручную)"', () => {
+  const sb = makeSandbox();
+  const payload = baseAnalysisPayload({
+    calendar_impact: {
+      events: [{
+        title: 'ISM Services PMI', country: 'США', currency: 'USD', stars: 2,
+        time_utc: '2026-11-04T15:00:00+00:00', time_local: '20:00', date_local: '04.11',
+        forecast: '50.8', previous: '50.0', actual: '54.5', released: true, available: true,
+        actual_source: 'manual', actual_source_title: 'ISM Report On Business, Oct 2026',
+        verdict_emoji: '🔴', verdict_text: 'выше прогноза', mechanism: null,
+      }],
+    },
+  });
+  sb.setNextResponse(payload);
+  sb.J.menuAnalysis(true);
+  assert.ok(flatten(sb.root).includes('Факт 54.5 (вручную)'), flatten(sb.root));
+});
+
 test('a two-star upcoming event renders every expectation line it carries', () => {
   const sb = makeSandbox();
   const payload = baseAnalysisPayload({
@@ -1056,4 +1098,24 @@ test('"цена здесь" row carries the inside zone labels: strength, TF, to
   const ladText = flatten(lad);
   assert.equal(ladText.split('4041.20–4070.00').length - 1, 1, ladText);
   assert.ok(ladText.includes('Слабая зона'), ladText);
+});
+
+test('«Подробности» end with the server-built timings line, incl. the AI-limit note', () => {
+  const sb = makeSandbox();
+  const line = 'Анализ собран за 43.1 с: котировки 4.0 с (1w 0.0 · 1d 0.0 · 4h 1.0 · 1h 2.0 · 15m 4.0), ' +
+    'AI-резюме 40.0 с, AI-сценарии 12.0 с. AI-разбор не успел, показан базовый текст';
+  sb.setNextResponse(baseAnalysisPayload({ timings: { total: 43.1, ai_timed_out: true }, timings_text: line }));
+  sb.J.menuAnalysis(true);
+  const details = findAll(sb.root, (el) => el.tag === 'details');
+  assert.equal(details.length, 1);
+  const last = details[0].children[details[0].children.length - 1];
+  assert.equal(last.textContent, line);
+  assert.ok(hasClass(last, 'timings'));
+});
+
+test('no timings line when the server sent none', () => {
+  const sb = makeSandbox();
+  sb.setNextResponse(baseAnalysisPayload({}));
+  sb.J.menuAnalysis(true);
+  assert.ok(!flatten(sb.root).includes('Анализ собран за'));
 });

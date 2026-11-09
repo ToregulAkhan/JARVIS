@@ -196,7 +196,7 @@ def test_cpi_and_core_cpi_merge_into_one_combo_row(monkeypatch):
     events = block["events"]
     assert len(events) == 1
     ev = events[0]
-    assert ev["title"] == "CPI m/m + Core CPI m/m"
+    assert ev["title"] == "Core CPI m/m + CPI m/m"  # main (Core) member first
     # Core CPI's own figures (0.4% vs 0.2% forecast), not plain CPI's.
     assert ev["actual"] == "0.4%"
     assert ev["forecast"] == "0.2%"
@@ -604,7 +604,7 @@ def test_event_title_used_for_classification_not_combo_display_label(monkeypatch
 
     block = ma.build_calendar_impact_block(db=None, m15_frame=None, h1_frame=None, now_utc=now)
     ev = block["events"][0]
-    assert ev["title"] == "CPI m/m + Core CPI m/m"
+    assert ev["title"] == "Core CPI m/m + CPI m/m"  # main (Core) member first
     assert ev["event_title"] == "Core CPI m/m"
 
 

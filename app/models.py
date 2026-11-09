@@ -140,7 +140,7 @@ class EconomicEvent(Base):
     # 2026-10-29) — when it's filled in from an RSS headline instead (see
     # app/calendar_actuals.py), these record how, for display + auditing.
     # None means "actual" (if any) came straight from the feed.
-    actual_source = Column(String(20), nullable=True)  # "news_regex" | "news_ai"
+    actual_source = Column(String(20), nullable=True)  # "news_regex" | "news_ai" | "manual"
     actual_source_title = Column(Text, nullable=True)
     fetched_at = Column(DateTime, default=_utc_now)
     dedup_key = Column(String(255), unique=True, index=True)

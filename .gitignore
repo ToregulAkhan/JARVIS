@@ -26,3 +26,6 @@ diag_response.json
 _diag_*.py
 node_modules/
 backups/
+
+# Browser automation profile; must never be served via /static.
+app/static/.visual-browser/
