@@ -27,6 +27,15 @@ def offline_transports(monkeypatch):
     monkeypatch.setattr("httpx.HTTPTransport.handle_request", blocked)
 
 
+@pytest.fixture(autouse=True)
+def calendar_actuals_enabled(monkeypatch):
+    """Tests run with the default (CALENDAR_ACTUALS_ENABLED=true: facts,
+    verdict, reaction) regardless of a developer's .env; preview-only tests
+    switch it off explicitly."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "CALENDAR_ACTUALS_ENABLED", True, raising=False)
+
+
 @pytest.fixture()
 def db_session():
     """In-memory SQLite session for unit tests."""

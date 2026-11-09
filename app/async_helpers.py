@@ -1226,21 +1226,24 @@ async def build_market_analysis_async(db: Session) -> dict:
 
         calendar_started = time.monotonic()
         calendar_block = await run_blocking(build_calendar_impact_block, db, m15_frame, h1_frame, now)
-        # One shared refresh (rate-limited to once every 5 min) before the
-        # two steps below, both of which read the News table: filling in
-        # missing calendar actuals, and gathering crowd-sentiment materials.
-        await _maybe_refresh_rss(db)
-
         async def timed_cot():
             cot_started = time.monotonic()
             block = await run_blocking(latest_cot_summary, db)
             return block, time.monotonic() - cot_started
 
-        _, _, (cot_block, cot_seconds) = await asyncio.gather(
-            _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
-            _build_crowd_sentiment_for_upcoming_events(db, calendar_block, now),
-            timed_cot(),
-        )
+        if settings.CALENDAR_ACTUALS_ENABLED:
+            # One shared refresh (rate-limited to once every 5 min) before the
+            # two steps below, both of which read the News table: filling in
+            # missing calendar actuals, and gathering crowd-sentiment materials.
+            await _maybe_refresh_rss(db)
+            _, _, (cot_block, cot_seconds) = await asyncio.gather(
+                _fill_calendar_actuals_from_news(db, calendar_block, m15_frame, h1_frame, now),
+                _build_crowd_sentiment_for_upcoming_events(db, calendar_block, now),
+                timed_cot(),
+            )
+        else:
+            # Preview-only calendar: no fact search and no AI on the calendar.
+            cot_block, cot_seconds = await timed_cot()
         analysis["calendar_impact"] = calendar_block
         analysis["cot_summary"] = cot_block
         # Charts + the total are added by the caller (market_analysis.finish_timings).

@@ -238,6 +238,8 @@ and do not use local provider credentials.
 | `OPENROUTER_MAX_RETRIES` | Number of retries for AI requests. |
 | `OPENROUTER_TIMEOUT_SECONDS` | Timeout for OpenRouter API calls. |
 | `RSS_FETCH_TIMEOUT_SECONDS` | Timeout used for RSS feed downloads. |
+| `CALENDAR_ACTUALS_ENABLED` | `true` (default): facts from news, verdict by the fact, gold reaction, «Толпа ждёт», plus «🎯 Все ждут» and news previews under upcoming events. `false`: the calendar is a pre-release preview only — no fact extraction from news (regex/AI), no verdict by the fact, no gold reaction for released events, no AI spent on the calendar; released events link to ForexFactory. RSS collection and the calendar archive run either way. |
+| `CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT` | Only with `CALENDAR_ACTUALS_ENABLED=false`: show ForexFactory "High" USD events that have no gold-impact rule (e.g. elections) with "❔ влияние не определено" instead of hiding them (default: true). |
 | `RSS_BACKGROUND_FETCH_ENABLED` | Worker collects RSS every `FETCH_INTERVAL_MINUTES` (no paid AI news processing) and fills this week's released calendar actuals from the headlines (default: true). |
 | `FETCH_INTERVAL_MINUTES` | Interval of the background RSS fetch, minutes (default: 5). |
 | `SIGNAL_THRESHOLD` | Minimum signal strength threshold. |

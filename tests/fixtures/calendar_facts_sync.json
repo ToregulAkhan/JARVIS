@@ -1,0 +1,140 @@
+{
+ "now_ms": 1794186000000,
+ "calendar_impact": {
+  "mode": "facts",
+  "events": [
+   {
+    "title": "ISM Services PMI",
+    "event_title": "ISM Services PMI",
+    "country": "США",
+    "currency": "USD",
+    "stars": 2,
+    "unknown_high": false,
+    "time_utc": "2026-11-09T00:30:00+00:00",
+    "time_local": "05:30",
+    "date_local": "09.11",
+    "date_key": "2026-11-09",
+    "forecast": "50.8",
+    "previous": "50.0",
+    "actual": "54.5",
+    "actual_source": null,
+    "actual_source_title": null,
+    "released": true,
+    "member_facts_line": null,
+    "verdict_emoji": "🔴",
+    "verdict_text": "выше прогноза",
+    "mechanism": "экономика сильнее ожиданий → ФРС может быть жёстче → доллар↑ → золото↓",
+    "surprise": {
+     "actual": 54.5,
+     "forecast": 50.8,
+     "unit": "count",
+     "diff": 3.700000000000003,
+     "in_line": false,
+     "direction": "above"
+    },
+    "available": true,
+    "polarity": "higher_bad",
+    "pre_hint": null,
+    "expectation_lines": [],
+    "reaction": null
+   },
+   {
+    "title": "Core CPI m/m + CPI m/m",
+    "event_title": "Core CPI m/m",
+    "country": "США",
+    "currency": "USD",
+    "stars": 3,
+    "unknown_high": false,
+    "time_utc": "2026-11-10T13:30:00+00:00",
+    "time_local": "18:30",
+    "date_local": "10.11",
+    "date_key": "2026-11-10",
+    "forecast": "0.3%",
+    "previous": "0.4%",
+    "actual": "",
+    "actual_source": null,
+    "actual_source_title": null,
+    "released": false,
+    "member_facts_line": null,
+    "verdict_emoji": null,
+    "verdict_text": null,
+    "mechanism": null,
+    "surprise": null,
+    "available": false,
+    "pre_hint": "факт > прогноза → 🔴, < → 🟢",
+    "expectation_lines": [
+     "📌 Ожидание по прогнозу (Core CPI m/m): прогноз 0.3% против пред. 0.4%, замедление → поддержка золоту 🟢",
+     "📌 Ожидание по прогнозу (CPI m/m): прогноз 0.3% против пред. 0.2%, ускорение → давление на золото 🔴"
+    ],
+    "reaction": null,
+    "outlook": {
+     "direction": "down",
+     "head": "🎯 Все ждут: замедления инфляции (0.3% против 0.4%) — фон для золота жёсткий 🔴.",
+     "text": "В новостях ждут ускорения инфляции, цены производителей (PPI) в прошлый раз вышли горячее прогноза (0.5% при прогнозе 0.2%), в прошлый раз инфляция вышла горячее прогноза (0.4% при прогнозе 0.2%). Это уже в цене; движение даст факт: выше 0.3% → 🔴, ниже → 🟢."
+    },
+    "news_preview_lines": [
+     "📰 Из новостей: «US core CPI preview: sticky core inflation expected» — FXStreet"
+    ]
+   },
+   {
+    "title": "PPI m/m",
+    "event_title": "PPI m/m",
+    "country": "США",
+    "currency": "USD",
+    "stars": 2,
+    "unknown_high": false,
+    "time_utc": "2026-11-12T13:30:00+00:00",
+    "time_local": "18:30",
+    "date_local": "12.11",
+    "date_key": "2026-11-12",
+    "forecast": "0.2%",
+    "previous": "0.5%",
+    "actual": "",
+    "actual_source": null,
+    "actual_source_title": null,
+    "released": false,
+    "member_facts_line": null,
+    "verdict_emoji": null,
+    "verdict_text": null,
+    "mechanism": null,
+    "surprise": null,
+    "available": false,
+    "pre_hint": "факт > прогноза → 🔴, < → 🟢",
+    "expectation_lines": [
+     "📌 Ожидание по прогнозу: прогноз 0.2% против пред. 0.5%, замедление → поддержка золоту 🟢"
+    ],
+    "reaction": null,
+    "outlook": {
+     "direction": "up",
+     "head": "🎯 Все ждут: замедления инфляции (0.2% против 0.5%) — фон для золота мягкий 🟢.",
+     "text": "Но в прошлый раз инфляция вышла горячее прогноза (0.5% при прогнозе 0.2%) — это говорит об обратном. Это уже в цене; движение даст факт: выше 0.2% → 🔴, ниже → 🟢."
+    },
+    "news_preview_lines": []
+   }
+  ],
+  "manual_events": [],
+  "generated_at_utc": "2026-11-09T01:00:00+00:00",
+  "feed_stale": false,
+  "feed_as_of_local": null,
+  "feed_has_week_data": true,
+  "week_start_local": "09.11",
+  "week_end_local": "15.11"
+ },
+ "lines": [
+  "⭐⭐ ✅ 🔴 ISM Services PMI (США) — вышло 09.11 05:30",
+  "   Факт 54.5 · Прогноз 50.8 · Пред. 50.0 · сюрприз +4 (+7.3%)",
+  "   🔴 плохо для золота: экономика сильнее ожиданий → ФРС может быть жёстче → доллар↑ → золото↓",
+  "⭐⭐⭐ ⏳ ⚪ Core CPI m/m + CPI m/m (США) — 10.11 18:30 · через 1 дн 12ч",
+  "   🎯 Все ждут: замедления инфляции (0.3% против 0.4%) — фон для золота жёсткий 🔴. В новостях ждут ускорения инфляции, цены производителей (PPI) в прошлый раз вышли горячее прогноза (0.5% при прогнозе 0.2%), в прошлый раз инфляция вышла горячее прогноза (0.4% при прогнозе 0.2%). Это уже в цене; движение даст факт: выше 0.3% → 🔴, ниже → 🟢.",
+  "   Прогноз 0.3% · Пред. 0.4%",
+  "   📌 Ожидание по прогнозу (Core CPI m/m): прогноз 0.3% против пред. 0.4%, замедление → поддержка золоту 🟢",
+  "   📌 Ожидание по прогнозу (CPI m/m): прогноз 0.3% против пред. 0.2%, ускорение → давление на золото 🔴",
+  "   факт > прогноза → 🔴, < → 🟢",
+  "   📰 Из новостей: «US core CPI preview: sticky core inflation expected» — FXStreet",
+  "⭐⭐ ⏳ ⚪ PPI m/m (США) — 12.11 18:30 · через 3 дн 12ч",
+  "   🎯 Все ждут: замедления инфляции (0.2% против 0.5%) — фон для золота мягкий 🟢. Но в прошлый раз инфляция вышла горячее прогноза (0.5% при прогнозе 0.2%) — это говорит об обратном. Это уже в цене; движение даст факт: выше 0.2% → 🔴, ниже → 🟢.",
+  "   Прогноз 0.2% · Пред. 0.5%",
+  "   📌 Ожидание по прогнозу: прогноз 0.2% против пред. 0.5%, замедление → поддержка золоту 🟢",
+  "   факт > прогноза → 🔴, < → 🟢"
+ ]
+}

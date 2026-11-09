@@ -243,7 +243,58 @@
   // group reaction/combined-verdict trailer (see calendarGroupTrailerLinesJs),
   // which must print once, after every member of a simultaneous-release
   // group, not under the first one. Mirrors _format_calendar_event_line.
+  // Preview-only calendar (CALENDAR_ACTUALS_ENABLED=false): mirrors
+  // _preview_event_head / _format_preview_event_lines. The lines themselves
+  // (ev.preview_lines) are built once on the server.
+  var UNKNOWN_HIGH_LABEL = "важное по ForexFactory";
+
+  // ❗ instead of stars: important by ForexFactory, no gold rule of ours.
+  function previewMarkJs(ev) {
+    return ev.unknown_high ? "❗" : (STAR_EMOJI[ev.stars] || "");
+  }
+
+  function previewEventHeadJs(ev) {
+    var parts = [ev.date_local + " " + ev.time_local];
+    if (previewMarkJs(ev)) parts.push(previewMarkJs(ev));
+    parts.push(ev.title + " (" + ev.country + ")");
+    return parts.join(" ");
+  }
+
+  // «🎯 Все ждут» — built on the server (ev.outlook {head, text}), only shown here.
+  function outlookTextJs(outlook) {
+    return outlook.head + (outlook.text ? " " + outlook.text : "");
+  }
+
+  function outlookElement(outlook) {
+    var el = mkEl("small", "outlook");
+    el.appendChild(mkEl("b", null, outlook.head));
+    if (outlook.text) el.appendChild(document.createTextNode(" " + outlook.text));
+    return el;
+  }
+
+  function isPreviewUpcoming(ev) {
+    return !ev.released && Array.isArray(ev.preview_lines);
+  }
+
+  // Released event in the preview-only calendar: no fact/verdict/reaction,
+  // only a pointer to ForexFactory.
+  var FOREXFACTORY_CALENDAR_URL = "https://www.forexfactory.com/calendar";
+  var RELEASED_TEXT = "✅ вышло, факт смотри на";
+  function isPreviewReleased(ev) {
+    return !!ev.released && Array.isArray(ev.preview_lines);
+  }
+
   function calendarEventLineJs(ev, nowMs) {
+    if (isPreviewReleased(ev)) {
+      return previewEventHeadJs(ev) + " — " + RELEASED_TEXT + " ForexFactory";
+    }
+    if (isPreviewUpcoming(ev)) {
+      var secondsLeft = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
+      return [previewEventHeadJs(ev) + (ev.unknown_high ? " · " + UNKNOWN_HIGH_LABEL : "") +
+        " · " + formatCountdownRu(secondsLeft)]
+        .concat(ev.outlook ? ["   " + outlookTextJs(ev.outlook)] : [])
+        .concat(ev.preview_lines.map(function (line) { return "   " + line; })).join("\n");
+    }
     var emoji = ev.verdict_emoji || "⚪";
     var starPrefix = STAR_EMOJI[ev.stars] ? (STAR_EMOJI[ev.stars] + " ") : "";
     var status = ev.released ? "✅" : "⏳";
@@ -255,6 +306,8 @@
       header += " — " + ev.date_local + " " + ev.time_local + " · " + formatCountdownRu(deltaSeconds);
     }
     var lines = [header];
+    // «🎯 Все ждут» right under the header (built on the server).
+    if (!ev.released && ev.outlook) lines.push("   " + outlookTextJs(ev.outlook));
     if (ev.released) {
       var parts = [];
       if (ev.actual) {
@@ -288,6 +341,7 @@
       if (ev.pre_hint) lines.push("   " + ev.pre_hint);
       var crowdLine = formatCrowdLineRu(ev.crowd_sentiment);
       if (crowdLine) lines.push("   " + crowdLine);
+      (ev.news_preview_lines || []).forEach(function (line) { lines.push("   " + line); });
     }
     return lines.join("\n");
   }
@@ -468,7 +522,9 @@
     var row = mkEl("div", "ev");
     row.appendChild(mkEl("span", "tm", tm || "—"));
     var nm = mkEl("span", "nm", title);
-    subs.forEach(function (s) { if (s) nm.appendChild(mkEl("small", null, s)); });
+    subs.forEach(function (s) {
+      if (s) nm.appendChild(typeof s === "string" ? mkEl("small", null, s) : s);
+    });
     row.appendChild(nm);
     if (tag) row.appendChild(tag);
     return row;
@@ -482,6 +538,32 @@
     var title = starPrefix + ev.title + (ev.country ? " (" + ev.country + ")" : "");
     var subs = [];
     var tag;
+
+    if (isPreviewReleased(ev)) {
+      var releasedMark = previewMarkJs(ev);
+      var row = mkEl("div", "ev");
+      row.appendChild(mkEl("span", "tm", ev.time_local || "—"));
+      var nm = mkEl("span", "nm", (releasedMark ? releasedMark + " " : "") + ev.title +
+        (ev.country ? " (" + ev.country + ")" : ""));
+      var note = mkEl("small", null, RELEASED_TEXT + " ");
+      var link = mkEl("a", null, "ForexFactory");
+      link.href = FOREXFACTORY_CALENDAR_URL;
+      link.target = "_blank";
+      link.rel = "noopener";
+      note.appendChild(link);
+      nm.appendChild(note);
+      row.appendChild(nm);
+      return row;
+    }
+    if (isPreviewUpcoming(ev)) {
+      var left = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
+      var mark = previewMarkJs(ev);
+      var previewTitle = (mark ? mark + " " : "") + ev.title + (ev.country ? " (" + ev.country + ")" : "");
+      var previewSubs = (ev.unknown_high ? [UNKNOWN_HIGH_LABEL] : [])
+        .concat(ev.outlook ? [outlookElement(ev.outlook)] : [])
+        .concat(ev.preview_lines);
+      return evRow(ev.time_local, previewTitle, previewSubs, mkEl("span", "tag when", formatCountdownRu(left)));
+    }
 
     if (ev.released) {
       var parts = ["вышло " + ev.date_local + " " + ev.time_local];
@@ -518,12 +600,14 @@
         tag = mkEl("span", "tag " + tagClass, tagLabel);
       }
     } else {
+      if (ev.outlook) subs.push(outlookElement(ev.outlook));
       var preParts = [];
       if (ev.forecast) preParts.push("Прогноз " + ev.forecast);
       if (ev.previous) preParts.push("Пред. " + ev.previous);
       if (preParts.length) subs.push(preParts.join(" · "));
       (ev.expectation_lines || []).forEach(function (line) { subs.push(line); });
       if (ev.pre_hint) subs.push(ev.pre_hint);
+      (ev.news_preview_lines || []).forEach(function (line) { subs.push(line); });
       var deltaSeconds = Math.max(0, (new Date(ev.time_utc).getTime() - nowMs) / 1000);
       tag = mkEl("span", "tag when", formatCountdownRu(deltaSeconds));
     }
@@ -1302,5 +1386,6 @@
   /* --- экспорты для других модулей --- */
   Object.assign(J, {
     menuAnalysis: menuAnalysis,
+    calendarImpactText: calendarImpactTextJs,  // text render; Telegram sync test
   });
 })(window.JARVIS);
