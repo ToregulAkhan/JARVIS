@@ -240,6 +240,35 @@ class Settings:
 
     SIGNAL_THRESHOLD: int = int(os.getenv("SIGNAL_THRESHOLD", "70"))
 
+    # ---------------- Параметры расчёта лота (Zone-to-Zone XAUUSD) ----------------
+
+    SIGNAL_ACCOUNT_BALANCE: float = float(os.getenv("SIGNAL_ACCOUNT_BALANCE", "10000"))
+    SIGNAL_RISK_PCT: float = float(os.getenv("SIGNAL_RISK_PCT", "1.0"))
+
+    # ---------------- Zone-to-Zone XAUUSD Signal Scanner & News Guard ----------------
+
+    ZONE_SIGNAL_ENABLED: bool = os.getenv("ZONE_SIGNAL_ENABLED", "true").lower() == "true"
+    ZONE_SIGNAL_MODE: str = os.getenv("ZONE_SIGNAL_MODE", "intraday").strip().lower()
+    ZONE_SIGNAL_TRIGGER: str = os.getenv("ZONE_SIGNAL_TRIGGER", "candlestick").strip().lower()
+    ZONE_SIGNAL_MIN_RR: float = float(os.getenv("ZONE_SIGNAL_MIN_RR", "2.0"))
+    ZONE_SIGNAL_SPREAD: float = float(os.getenv("ZONE_SIGNAL_SPREAD", "0.30"))
+    ZONE_SIGNAL_DAILY_QUOTA_RESERVE: int = int(os.getenv("ZONE_SIGNAL_DAILY_QUOTA_RESERVE", "120"))
+
+    NEWS_GUARD_ENABLED: bool = os.getenv("NEWS_GUARD_ENABLED", "true").lower() == "true"
+    NEWS_GUARD_BLACKOUT_MINUTES: int = int(os.getenv("NEWS_GUARD_BLACKOUT_MINUTES", "30"))
+    NEWS_GUARD_BRIEFING_ENABLED: bool = os.getenv("NEWS_GUARD_BRIEFING_ENABLED", "true").lower() == "true"
+    NEWS_GUARD_TIMEZONE: str = os.getenv("NEWS_GUARD_TIMEZONE", "Asia/Almaty")
+
+    # ---------------- Zone-to-Zone Outcome Tracking & Evolution (Stage 3) ----------------
+
+    ZONE_OUTCOME_TRACKING_ENABLED: bool = (
+        os.getenv("ZONE_OUTCOME_TRACKING_ENABLED", "true").lower() == "true"
+    )
+    ZONE_EVOLUTION_ENABLED: bool = (
+        os.getenv("ZONE_EVOLUTION_ENABLED", "true").lower() == "true"
+    )
+    ZONE_BACKTEST_CACHE_DIR: str = os.getenv("ZONE_BACKTEST_CACHE_DIR", "data/backtest_cache")
+
     # ---------------- Дайджест сырых новостей ----------------
 
     SEND_RAW_NEWS_DIGEST: bool = (

@@ -81,7 +81,7 @@ def format_signal_message(signal: Signal) -> str:
     return _truncate(message)
 
 
-def send_telegram_message(text: str) -> bool:
+def send_telegram_message(text: str, reply_markup: dict | None = None) -> bool:
     if not settings.TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is missing")
         return False
@@ -102,6 +102,8 @@ def send_telegram_message(text: str) -> bool:
             "parse_mode": "HTML",
             "disable_web_page_preview": False,
         }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
         try:
             response = requests.post(url, json=payload, timeout=10)
             response.raise_for_status()
@@ -112,7 +114,11 @@ def send_telegram_message(text: str) -> bool:
     return ok
 
 
-def send_telegram_photo(image_bytes: bytes, caption: str = "") -> bool:
+def send_telegram_photo(
+    image_bytes: bytes,
+    caption: str = "",
+    reply_markup: dict | None = None,
+) -> bool:
     if not settings.TELEGRAM_BOT_TOKEN:
         logger.error("Telegram credentials missing")
         return False
@@ -121,6 +127,8 @@ def send_telegram_photo(image_bytes: bytes, caption: str = "") -> bool:
     if not chat_ids:
         logger.error("Telegram credentials missing")
         return False
+
+    import json as _json
 
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendPhoto"
     body_caption = _truncate(caption, 1000)
@@ -133,6 +141,8 @@ def send_telegram_photo(image_bytes: bytes, caption: str = "") -> bool:
             "caption": body_caption,
             "parse_mode": "HTML",
         }
+        if reply_markup is not None:
+            data["reply_markup"] = _json.dumps(reply_markup, ensure_ascii=False)
         try:
             response = requests.post(url, files=files, data=data, timeout=20)
             response.raise_for_status()

@@ -3,6 +3,7 @@ import asyncio
 import logging
 import threading
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from contextlib import asynccontextmanager
 from apscheduler.schedulers.background import BackgroundScheduler
 from app.config import settings
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def background_lifespan():
     scheduler = outcome_scheduler = calendar_scheduler = mt5_scheduler = cot_scheduler = rss_scheduler = None
+    zone_signal_scheduler = news_guard_scheduler = zone_outcome_scheduler = zone_evolution_scheduler = None
     cleanup_stop_event = cleanup_thread = None
     try:
         try:
@@ -298,6 +300,201 @@ async def background_lifespan():
             )
 
         # ========================================================
+        # ZONE-TO-ZONE XAUUSD SIGNAL SCANNER (Stage 2)
+        # ========================================================
+
+        if settings.ZONE_SIGNAL_ENABLED:
+
+            def _zone_signal_scan_job():
+                try:
+                    from app.zone_signal_engine import scan_and_dispatch_zone_signal
+
+                    with db_session() as db:
+                        outcome = scan_and_dispatch_zone_signal(db)
+                        logger.info(
+                            "Zone signal scan completed: status=%s detail=%s",
+                            outcome.status,
+                            outcome.detail,
+                        )
+                except Exception:
+                    logger.exception("Zone signal scan job failed")
+
+            zone_signal_scheduler = BackgroundScheduler(timezone=timezone.utc)
+            if settings.ZONE_SIGNAL_MODE == "swing":
+                # Closed 1H candle (+20s grace for Twelve Data candle finalization)
+                zone_signal_scheduler.add_job(
+                    _zone_signal_scan_job,
+                    "cron",
+                    day_of_week="mon-fri",
+                    minute=0,
+                    second=20,
+                    id="zone-signal-scanner",
+                    replace_existing=True,
+                    max_instances=1,
+                    coalesce=True,
+                )
+            else:
+                # Closed 15M candle (+20s grace for Twelve Data candle finalization)
+                zone_signal_scheduler.add_job(
+                    _zone_signal_scan_job,
+                    "cron",
+                    day_of_week="mon-fri",
+                    minute="0,15,30,45",
+                    second=20,
+                    id="zone-signal-scanner",
+                    replace_existing=True,
+                    max_instances=1,
+                    coalesce=True,
+                )
+            zone_signal_scheduler.start()
+            logger.info(
+                "Zone-to-Zone XAUUSD scanner включён (mode=%s, trigger=%s)",
+                settings.ZONE_SIGNAL_MODE,
+                settings.ZONE_SIGNAL_TRIGGER,
+            )
+
+        # ========================================================
+        # NEWS GUARD SCHEDULED BRIEFINGS (Almaty UTC+5 + auto-DST NY)
+        # ========================================================
+
+        if (
+            settings.NEWS_GUARD_BRIEFING_ENABLED
+            and settings.TELEGRAM_BOT_TOKEN
+            and settings.TELEGRAM_CHAT_ID
+        ):
+
+            def _news_guard_briefing_job(slot: str):
+                try:
+                    from app.zone_signal_engine import send_scheduled_news_guard_briefing
+
+                    with db_session() as db:
+                        send_scheduled_news_guard_briefing(slot=slot, db=db)
+                except Exception:
+                    logger.exception("News Guard briefing job (%s) failed", slot)
+
+            almaty_tz = ZoneInfo(settings.NEWS_GUARD_TIMEZONE)
+            ny_tz = ZoneInfo("America/New_York")
+            news_guard_scheduler = BackgroundScheduler()
+            # 08:00-09:00 Asia/Almaty
+            news_guard_scheduler.add_job(
+                _news_guard_briefing_job,
+                "cron",
+                args=["morning"],
+                day_of_week="mon-fri",
+                hour=8,
+                minute=15,
+                timezone=almaty_tz,
+                id="news-guard-morning",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            # 13:00-14:00 Asia/Almaty
+            news_guard_scheduler.add_job(
+                _news_guard_briefing_job,
+                "cron",
+                args=["midday"],
+                day_of_week="mon-fri",
+                hour=13,
+                minute=15,
+                timezone=almaty_tz,
+                id="news-guard-midday",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            # 30 min before NY Gold/FX open (08:00 America/New_York -> auto-DST)
+            news_guard_scheduler.add_job(
+                _news_guard_briefing_job,
+                "cron",
+                args=["pre_ny"],
+                day_of_week="mon-fri",
+                hour=7,
+                minute=30,
+                timezone=ny_tz,
+                id="news-guard-pre-ny",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            news_guard_scheduler.start()
+            logger.info(
+                "News Guard сводки включены: 08:15 и 13:15 (%s) + 07:30 America/New_York (auto-DST)",
+                settings.NEWS_GUARD_TIMEZONE,
+            )
+
+        # ========================================================
+        # ZONE-TO-ZONE SHADOW OUTCOME TRACKER (Stage 3)
+        # ========================================================
+
+        if settings.ZONE_OUTCOME_TRACKING_ENABLED:
+
+            def _zone_outcome_track_job():
+                try:
+                    from app.zone_outcome_tracker import track_open_zone_signals
+
+                    with db_session() as db:
+                        res = track_open_zone_signals(db)
+                        if res.get("checked", 0) > 0:
+                            logger.info("Zone outcome tracker: %s", res)
+                except Exception:
+                    logger.exception("Zone outcome tracking job failed")
+
+            zone_outcome_scheduler = BackgroundScheduler(timezone=timezone.utc)
+            zone_outcome_scheduler.add_job(
+                _zone_outcome_track_job,
+                "cron",
+                day_of_week="mon-fri",
+                minute="1,16,31,46",
+                second=15,
+                id="zone-outcome-tracker",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            zone_outcome_scheduler.start()
+            logger.info("Zone-to-Zone shadow outcome tracker включён (каждые 15м, пн-пт)")
+
+        # ========================================================
+        # WEEKLY CHAMPION vs CHALLENGER EVOLUTION (Stage 3, weekends)
+        # ========================================================
+
+        if settings.ZONE_EVOLUTION_ENABLED:
+
+            def _zone_evolution_weekend_job():
+                try:
+                    from app.backtest.data_loader import load_multi_timeframe_dataset
+                    from app.zone_evolution import run_evolution_cycle
+
+                    frames = load_multi_timeframe_dataset(data_dir=settings.ZONE_BACKTEST_CACHE_DIR)
+                    with db_session() as db:
+                        res = run_evolution_cycle(db, frames, force=False, send_telegram=True)
+                        logger.info("Weekly zone evolution: status=%s detail=%s", res.status, res.detail)
+                except FileNotFoundError:
+                    logger.info(
+                        "Weekly zone evolution skipped: no cached history in %s",
+                        settings.ZONE_BACKTEST_CACHE_DIR,
+                    )
+                except Exception:
+                    logger.exception("Weekly zone evolution job failed")
+
+            zone_evolution_scheduler = BackgroundScheduler()
+            zone_evolution_scheduler.add_job(
+                _zone_evolution_weekend_job,
+                "cron",
+                day_of_week="sat",
+                hour=10,
+                minute=0,
+                timezone=ZoneInfo(settings.NEWS_GUARD_TIMEZONE),
+                id="zone-weekly-evolution",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            zone_evolution_scheduler.start()
+            logger.info("Еженедельная эволюция Champion vs Challenger включена (сб 10:00 %s)", settings.NEWS_GUARD_TIMEZONE)
+
+        # ========================================================
         # APPLICATION RUNNING
         # ========================================================
 
@@ -332,6 +529,14 @@ async def background_lifespan():
             cot_scheduler.shutdown(wait=True)
         if rss_scheduler is not None:
             rss_scheduler.shutdown(wait=True)
+        if zone_signal_scheduler is not None:
+            zone_signal_scheduler.shutdown(wait=True)
+        if news_guard_scheduler is not None:
+            news_guard_scheduler.shutdown(wait=True)
+        if zone_outcome_scheduler is not None:
+            zone_outcome_scheduler.shutdown(wait=True)
+        if zone_evolution_scheduler is not None:
+            zone_evolution_scheduler.shutdown(wait=True)
         disconnect_mt5()
         stop_bot()
 

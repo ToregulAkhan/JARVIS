@@ -7,8 +7,8 @@ import logging
 import random
 import threading
 
-from telegram import ReplyKeyboardMarkup, Update
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from telegram.request import HTTPXRequest
 
 from app.bot.auth import _is_authorized, _require_asset, _task_key
@@ -687,6 +687,129 @@ async def cmd_trades(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 # ---------------------------------------------------------------------------
+# Inline callback: Zone-to-Zone signal «Вошёл в сделку»
+# ---------------------------------------------------------------------------
+
+
+async def handle_zone_signal_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Record a ZoneSignal into the JARVIS trade journal when the user taps «Вошёл в сделку»."""
+    query = update.callback_query
+    if query is None:
+        return
+
+    if not await _is_authorized(update):
+        try:
+            await query.answer("⛔ Access denied.", show_alert=True)
+        except Exception:
+            pass
+        return
+
+    data = (query.data or "").strip()
+    if not data.startswith("zone_enter:"):
+        await query.answer()
+        return
+
+    try:
+        zone_signal_id = int(data.split(":", 1)[1])
+    except ValueError:
+        await query.answer("❌ Неверный ID сигнала.", show_alert=True)
+        return
+
+    from app.zone_signal_engine import record_zone_signal_trade
+
+    with db_session() as db:
+        trade, created, message = record_zone_signal_trade(db, zone_signal_id)
+
+    if trade is None:
+        await query.answer("Сигнал не найден.", show_alert=True)
+        return
+
+    toast = f"Сделка #{trade.id} записана в журнал!" if created else f"Уже в журнале (#{trade.id})"
+    try:
+        await query.answer(toast, show_alert=False)
+    except Exception:
+        pass
+
+    try:
+        done_markup = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(f"📌 В журнале (Trade #{trade.id})", callback_data=f"zone_entered:{trade.id}")]]
+        )
+        await query.edit_message_reply_markup(reply_markup=done_markup)
+    except Exception:
+        pass
+
+    if query.message is not None:
+        try:
+            await query.message.reply_text(message, parse_mode="HTML")
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Inline callback: Zone Strategy Version activation / rejection (Stage 3)
+# ---------------------------------------------------------------------------
+
+
+async def handle_zone_version_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Handle «✅ Активировать v2» / «❌ Отклонить» buttons for Challenger proposals."""
+    query = update.callback_query
+    if query is None:
+        return
+
+    if not await _is_authorized(update):
+        try:
+            await query.answer("⛔ Access denied.", show_alert=True)
+        except Exception:
+            pass
+        return
+
+    data = (query.data or "").strip()
+    from app.zone_evolution import (
+        VERSION_ACTIVATE_PREFIX,
+        VERSION_REJECT_PREFIX,
+        activate_strategy_version,
+        reject_strategy_version,
+    )
+
+    if data.startswith(VERSION_ACTIVATE_PREFIX):
+        ver_name = data[len(VERSION_ACTIVATE_PREFIX) :].strip()
+        with db_session() as db:
+            ver, msg = activate_strategy_version(db, ver_name)
+        done_label = f"✅ Активирована {ver.version_name}" if ver else "⚠️ Ошибка активации"
+    elif data.startswith(VERSION_REJECT_PREFIX):
+        ver_name = data[len(VERSION_REJECT_PREFIX) :].strip()
+        with db_session() as db:
+            ver, msg = reject_strategy_version(db, ver_name, reason="USER_REJECTED")
+        done_label = f"🚫 Отклонена {ver.version_name}" if ver else "⚠️ Ошибка отклонения"
+    else:
+        await query.answer()
+        return
+
+    try:
+        await query.answer(done_label, show_alert=False)
+    except Exception:
+        pass
+
+    try:
+        done_markup = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(done_label, callback_data="zone_ver_done")]]
+        )
+        await query.edit_message_reply_markup(reply_markup=done_markup)
+    except Exception:
+        pass
+
+    if query.message is not None:
+        try:
+            await query.message.reply_text(msg, parse_mode="HTML")
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # Error handler
 # ---------------------------------------------------------------------------
 
@@ -720,6 +843,15 @@ def build_bot_app() -> Application:
     application.add_handler(CommandHandler("logtrade", cmd_logtrade))
     application.add_handler(CommandHandler("closetrade", cmd_closetrade))
     application.add_handler(CommandHandler("trades", cmd_trades))
+    application.add_handler(
+        CallbackQueryHandler(handle_zone_signal_callback, pattern=r"^zone_enter:\d+$")
+    )
+    application.add_handler(
+        CallbackQueryHandler(
+            handle_zone_version_callback,
+            pattern=r"^zone_ver_(activate|reject):[A-Za-z0-9_.-]+$",
+        )
+    )
     application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, route_message)
     )

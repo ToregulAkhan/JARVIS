@@ -57,6 +57,7 @@ Edit `.env` using [`.env.example`](.env.example) as a reference. Replace placeho
 | `TWELVEDATA_API_KEY` | Enables Twelve Data market quotes. |
 | `DATABASE_URL` | Database connection string. Defaults to `sqlite:///./trading_ai.db`. |
 | `CALENDAR_ACTUALS_ENABLED` | Defaults to `true`. Set it to `false` to use the calendar as a pre-release preview. |
+| `CALENDAR_SHOW_UNKNOWN_HIGH_IMPACT` | Defaults to `true`. In preview-only mode (`CALENDAR_ACTUALS_ENABLED=false`), shows High-impact USD events without a gold-impact rule as uncertain instead of hiding them. |
 | `MT5_SYNC_ENABLED` | Defaults to `false`. To sync positions, set it to `true` and configure `MT5_LOGIN`, `MT5_PASSWORD`, and `MT5_SERVER` for the running Windows terminal. |
 
 ### 3. Apply migrations and start the web dashboard

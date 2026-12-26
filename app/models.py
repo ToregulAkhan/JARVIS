@@ -300,6 +300,113 @@ class ProviderUsage(Base):
     )
 
 
+class ZoneSignal(Base):
+    """Deterministic XAUUSD Zone-to-Zone Trend signal emitted by app/zone_signal_engine.py.
+
+    Unique constraint on (asset, mode, trigger_mode, bar_timestamp) prevents
+    duplicate Telegram notifications across worker restarts. Also stores zone
+    geometry and links to Trade when the user taps «Вошёл в сделку».
+    """
+    __tablename__ = "zone_signals"
+
+    id = Column(Integer, primary_key=True, index=True)
+    asset = Column(String(32), nullable=False, default="XAUUSD", index=True)
+    mode = Column(String(16), nullable=False)              # "intraday" | "swing"
+    trigger_mode = Column(String(16), nullable=False)      # "candlestick" | "choch"
+    trigger_type = Column(String(16), nullable=False)      # "pinbar" | "engulfing" | "choch"
+    bar_timestamp = Column(DateTime, nullable=False, index=True)  # UTC naive candle open
+
+    direction = Column(String(8), nullable=False)          # "BUY" | "SELL"
+    entry_price = Column(Float, nullable=False)
+    stop_loss = Column(Float, nullable=False)
+    take_profit = Column(Float, nullable=False)
+    rr = Column(Float, nullable=False)
+    atr = Column(Float, nullable=True)
+    lot_size = Column(Float, nullable=True)
+    risk_usd = Column(Float, nullable=True)
+
+    entry_zone_low = Column(Float, nullable=True)
+    entry_zone_high = Column(Float, nullable=True)
+    target_zone_low = Column(Float, nullable=True)
+    target_zone_high = Column(Float, nullable=True)
+    zone_touch_number = Column(Integer, nullable=True)
+    htf_bias = Column(String(16), nullable=True)
+    premium_discount_pct = Column(Float, nullable=True)
+
+    reason = Column(Text, nullable=True)
+    news_status = Column(Text, nullable=True)
+    status = Column(String(16), nullable=False, default="OPEN")  # OPEN | TP | SL | BE | EXPIRED
+    sent_to_telegram = Column(Boolean, nullable=False, default=False)
+    trade_id = Column(Integer, ForeignKey("trades.id", ondelete="SET NULL"), nullable=True)
+
+    # Stage 3: Shadow outcome tracking + Post-Mortem + strategy version
+    exit_price = Column(Float, nullable=True)
+    closed_at = Column(DateTime, nullable=True)
+    r_multiple = Column(Float, nullable=True)
+    mfe_r = Column(Float, nullable=True)
+    mae_r = Column(Float, nullable=True)
+    post_mortem_tag = Column(String(32), nullable=True)      # MARKET_STOP | ANALYSIS_ERROR
+    post_mortem_note = Column(Text, nullable=True)
+    strategy_version = Column(String(32), nullable=False, server_default="v1", default="v1")
+    context_snapshot_json = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+    trade = relationship("Trade")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "asset", "mode", "trigger_mode", "bar_timestamp",
+            name="uq_zone_signals_dedup",
+        ),
+    )
+
+
+class ZoneLesson(Base):
+    """Long-term error memory (Hermes pattern) for ANALYSIS_ERROR post-mortems."""
+    __tablename__ = "zone_lessons"
+
+    id = Column(Integer, primary_key=True, index=True)
+    zone_signal_id = Column(Integer, ForeignKey("zone_signals.id", ondelete="SET NULL"), nullable=True, index=True)
+    strategy_version = Column(String(32), nullable=False, default="v1")
+    error_code = Column(String(64), nullable=False, index=True)
+    lesson_text = Column(Text, nullable=False)
+    context_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+    zone_signal = relationship("ZoneSignal")
+
+
+class ZoneStrategyVersion(Base):
+    """Version registry for Champion/Challenger strategies with rollback archive."""
+    __tablename__ = "zone_strategy_versions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    version_name = Column(String(32), nullable=False, unique=True, index=True)
+    status = Column(String(16), nullable=False, default="CANDIDATE")  # ACTIVE | CANDIDATE | ARCHIVED | REJECTED
+    params_json = Column(Text, nullable=False)
+    oos_profit_factor = Column(Float, nullable=True)
+    oos_max_drawdown_pct = Column(Float, nullable=True)
+    oos_expectancy_r = Column(Float, nullable=True)
+    oos_trades = Column(Integer, nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    activated_at = Column(DateTime, nullable=True)
+
+
+class ZoneRejectedHypothesis(Base):
+    """Blacklist of failed or user-rejected strategy parameter hypotheses."""
+    __tablename__ = "zone_rejected_hypotheses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    hypothesis_key = Column(String(64), nullable=False, unique=True, index=True)
+    version_name = Column(String(32), nullable=True)
+    params_json = Column(Text, nullable=False)
+    rejection_reason = Column(String(64), nullable=False)
+    metrics_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+
 # --- Engine и сессия ---
 engine = create_engine(
     settings.DATABASE_URL,
