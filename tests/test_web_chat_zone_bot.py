@@ -382,10 +382,10 @@ def test_frontend_jarvis_html_has_zone_chips_chat_feed_and_cache_bust():
     html = (root / "app" / "static" / "jarvis.html").read_text(encoding="utf-8")
     voice_js = (root / "app" / "static" / "js" / "voice.js").read_text(encoding="utf-8")
     assert 'id="jw-chat-feed"' in html
-    assert "🔎 Последний сигнал" in html
-    assert "📊 Статистика v2" in html
-    assert "📰 Новости USD" in html
-    assert "voice.js?v=20261227c" in html
+    assert "Последний сигнал" in html
+    assert "Статистика v2" in html
+    assert "Новости USD" in html
+    assert "voice.js?v=20261227j" in html
     assert "jarvis-widget.css?v=20261227c" in html
     assert "/api/voice/stream" in voice_js
     assert "getReader" in voice_js

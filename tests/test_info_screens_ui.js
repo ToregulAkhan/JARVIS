@@ -140,9 +140,9 @@ test('COT: без раздельных лонгов/шортов — тольк�
   assert.ok(!now.textContent.includes('подряд'));
 });
 
-// ── Новости: только вид, тот же порядок блоков ──
+// ── Новости: редакционный дизайн Editorial (.ne-root) ──
 
-test('Новости: блоки в прежнем порядке, в карточках, тег важности по severity', async () => {
+test('Новости: редакционная 4-секционная сетка, настроение, драйверы и тег важности по severity', async () => {
   const { J, $ } = boot('js/screens/news.js', { '/api/news/period': {
     selected_count: 2,
     selected_news: [
@@ -151,17 +151,23 @@ test('Новости: блоки в прежнем порядке, в карто
       { title: 'Центробанки покупают золото', severity: 'MEDIUM', source: 'investing.com' },
     ],
     report: { sentiment: 'BEARISH', cross_asset: { DXY: { status: 'ok', change: 0.4 } }, technical_period: { status: 'unavailable' },
-      factors: [{ text: 'Сильный доллар', score: 12 }], positive_factors: ['ЦБ покупают'], negative_factors: ['Сильный ISM'],
+      factors: [{ text: 'Сильный доллар: давление на золото', score: 12 }], positive_factors: ['ЦБ покупают'], negative_factors: ['Сильный ISM'],
       main_reasons: ['Данные США'], general_analysis: 'Сильные данные давят на золото.' },
   } });
   J.menuNews(24);
   await settle();
   const root = $('news-result-content');
-  assert.deepEqual(h2s(root), ['1Настроение рынка', '2Источники', '3Другие рынки', '4Факторы по влиянию',
-    '5Позитивные факторы', '6Негативные факторы', '7Основные причины', '8Общий анализ новостей', '9Отобранные новости']);
-  assert.match(root.querySelector('.now').textContent, /Медвежье/);
-  const tags = [...root.querySelectorAll('.news-item .tag')].map((t) => t.className + ':' + t.textContent);
-  assert.deepEqual(tags, ['tag red n-sev:HIGH', 'tag gold n-sev:MEDIUM']);
-  assert.match(root.textContent, /📊 Реакция: -0\.22% за 1ч · совпало/);
-  assert.match(root.textContent, /Сильные данные давят на золото\./);
+  assert.ok(root.querySelector('.ne-root'), 'обёртка .ne-root на месте');
+  const eyebrows = [...root.querySelectorAll('.ne-eyebrow')].map((e) => e.textContent.trim());
+  assert.deepEqual(eyebrows, [
+    'Настроение рынка', 'Контекст рынков', 'Источники',
+    'Главные факторы по силе влияния', 'Позитивные факторы', 'Негативные факторы',
+    'Основные причины', 'Отобранные новости',
+  ]);
+  assert.match(root.querySelector('.ne-hero').textContent, /Медвежье/);
+  assert.match(root.querySelector('.ne-hero').textContent, /Сильные данные давят на золото\./);
+  const tags = [...root.querySelectorAll('.ne-news-row .ne-badge')].map((t) => t.className + ':' + t.textContent);
+  assert.deepEqual(tags, ['ne-badge ne-badge-loss mono:HIGH', 'ne-badge ne-badge-accent mono:MEDIUM']);
+  assert.match(root.textContent, /Реакция: -0\.22% за 1ч · совпало/);
+  assert.ok(root.querySelector('.ne-src-link[href="https://example.com/a"]'), 'кнопка Открыть ↗ на месте');
 });

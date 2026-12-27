@@ -192,8 +192,8 @@ test('auto-refreshes instead of showing a cache older than 15 minutes', () => {
 
   assert.equal(sb.calls.menuRun, 1);
   const text = flatten(sb.root);
-  assert.ok(text.includes('2222.00'), text);
-  assert.ok(!text.includes('1111.00'), text);
+  assert.ok(text.includes('2,222.00') || text.includes('2222.00'), text);
+  assert.ok(!text.includes('1,111.00') && !text.includes('1111.00'), text);
 });
 
 test('the refresh button is disabled with a loading label while the request is in flight', () => {
@@ -360,13 +360,12 @@ test('market-closed banner REPLACES the price line entirely with one pill, price
   assert.ok(text.includes('Рынок закрыт (выходные)'), text);
   assert.ok(!text.includes('💲 Цена:'), text);
 
-  // Тёмная карточка «1 Что сейчас»: ровно одна плашка .closed, без .price.
+  // Hero-карточка «Что сейчас с золотом»: ровно один компактный бейдж .closed.
   const nowCards = findAll(sb.root, (n) => hasClass(n, 'now'));
   assert.equal(nowCards.length, 1, text);
   const banners = findAll(nowCards[0], (n) => hasClass(n, 'closed'));
-  assert.equal(banners.length, 1, 'closed market must show exactly one banner in the "now" card');
-  const priceNumbers = findAll(nowCards[0], (n) => hasClass(n, 'price'));
-  assert.equal(priceNumbers.length, 0, 'closed market must not duplicate a separate price number');
+  assert.equal(banners.length, 1, 'closed market must show exactly one closed badge in the "now" card');
+  assert.ok(flatten(nowCards[0]).includes('3,875.35'), text);
 
   const idxPriceCard = text.indexOf('Рынок закрыт');
   const idxVerdict = text.indexOf('Что делать');
@@ -380,11 +379,11 @@ test('shows the price and its time in the price card when the market is open, pr
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('3875.35'), text);
+  assert.ok(text.includes('3,875.35') || text.includes('3875.35'), text);
   assert.ok(text.includes('31.10 13:15 (GMT+5)'), text);
   assert.ok(!text.includes('Рынок закрыт'), text);
 
-  const idxPrice = text.indexOf('3875.35');
+  const idxPrice = text.indexOf('3,875.35');
   const idxVerdict = text.indexOf('Что делать');
   assert.ok(idxPrice !== -1 && idxVerdict !== -1 && idxPrice < idxVerdict, text);
 });
@@ -406,7 +405,7 @@ test('context line labels premium/discount with its source timeframe', () => {
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('дисконт (1H, от последнего импульса)'), text);
+  assert.ok(text.includes('Дисконт (1H, от последнего импульса)'), text);
 });
 
 test('alignment line discloses pullback count among agreeing timeframes', () => {
@@ -422,7 +421,7 @@ test('alignment line discloses pullback count among agreeing timeframes', () => 
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
 
-  assert.ok(text.includes('Согласованность ТФ: 3/5 медвежье'), text);
+  assert.ok(text.includes('Согласованность ТФ') && text.includes('3/5 медвежье'), text);
   assert.ok(text.includes('(1 из них без подтверждения EMA)'), text);
 });
 
@@ -815,56 +814,61 @@ function h2Titles(root) {
   return findAll(root, (n) => n.tag === 'h2').map((n) => flatten(n).replace(/\s+/g, ' ').trim());
 }
 
-test('blocks render in the mockup order: 1..5, details, charts last', () => {
+test('blocks render in the Editorial 5-section order (.ae-root): hero+verdict, TF ribbon, levels+scenarios, charts, AI+calendar/COT', () => {
   const sb = makeSandbox();
   sb.setNextResponse(Object.assign(baseAnalysisPayload({ calendar_impact: { events: [] } }),
     { chart_4h_b64: 'AAAA', chart_d1_b64: 'BBBB' }));
   sb.J.menuAnalysis(true);
-  const titles = h2Titles(sb.root);
-  assert.deepEqual(titles.slice(0, 5).map((t) => t.split(' ')[0]), ['1', '2', '3', '4', '5'], titles.join(' | '));
-  assert.ok(titles[0].includes('Что сейчас с золотом'));
-  assert.ok(titles[1].includes('Что делать'));
-  assert.ok(titles[2].includes('Где важные уровни'));
-  assert.ok(titles[3].includes('Что может произойти'));
-  assert.ok(titles[4].includes('Какие новости впереди'));
-  assert.ok(titles[5].includes('Графики'));
+  const root = sb.root.children[0];
+  assert.ok(hasClass(root, 'ae-root'), root.className);
+  const eyebrows = findAll(sb.root, (n) => hasClass(n, 'ae-eyebrow')).map((n) => n.textContent.trim());
+  assert.deepEqual(eyebrows, [
+    'Что сейчас с золотом',
+    'Что делать',
+    'Где важные уровни',
+    'Что может произойти',
+    'Графики XAUUSD с зонами',
+    'Разбор AI',
+    'Какие новости впереди',
+  ]);
   const text = flatten(sb.root);
+  const iLevels = text.indexOf('Где важные уровни');
+  const iCharts = text.indexOf('Графики XAUUSD с зонами');
+  const iAi = text.indexOf('Разбор AI');
   const iNews = text.indexOf('Какие новости впереди');
-  const iDetails = text.indexOf('Подробности для проверки');
-  const iCharts = text.indexOf('Графики');
-  assert.ok(iNews < iDetails && iDetails < iCharts, text);
+  assert.ok(iLevels < iCharts && iCharts < iAi && iAi < iNews, text);
+  assert.equal(findAll(sb.root, (n) => hasClass(n, 'ae-tf-ribbon')).length, 1);
   const imgs = findAll(sb.root, (n) => n.tag === 'img');
   assert.equal(imgs.length, 2);
-  // Пара «5 Какие новости впереди» | «Подробности» (обе s6), под ней —
-  // «Графики» во всю ширину (s12). Правой колонки .side больше нет.
-  const grid = sb.root.children[0];
-  const kids = grid.children;
-  const charts = kids[kids.length - 1];
-  const details = kids[kids.length - 2];
-  const news = kids[kids.length - 3];
-  assert.ok(flatten(news).includes('Какие новости впереди'));
-  assert.ok(hasClass(news, 's6'), news.className);
-  assert.equal(details.tag, 'details');
-  assert.ok(hasClass(details, 'more') && hasClass(details, 's6'), details.className);
-  assert.ok(hasClass(charts, 'charts') && hasClass(charts, 's12'), charts.className);
-  assert.ok(!findAll(sb.root, (n) => hasClass(n, 'side')).length, 'no right column');
 });
 
-test('charts: each chart is its own full-width figure, 4H/1H first then Daily, alt unchanged', () => {
+test('charts: interactive tabs (4H / 1H default, D1 hidden, Оба рядом toggles split)', () => {
   const sb = makeSandbox();
   sb.setNextResponse(Object.assign(baseAnalysisPayload({ calendar_impact: { events: [] } }),
     { chart_4h_b64: 'AAAA', chart_d1_b64: 'BBBB' }));
   sb.J.menuAnalysis(true);
   const charts = findAll(sb.root, (n) => hasClass(n, 'charts'))[0];
-  const grid = findAll(charts, (n) => hasClass(n, 'chart-grid'))[0];
+  const grid = findAll(charts, (n) => hasClass(n, 'ae-chart-grid'))[0];
   const figs = grid.children;
   assert.equal(figs.length, 2);
-  assert.ok(figs.every((f) => f.tag === 'figure' && hasClass(f, 'chart')));
-  assert.deepEqual(figs.map((f) => flatten(f.children[1])), ['График 4H / 1H', 'График Daily']);
-  const imgs = figs.map((f) => f.children[0]);
+  assert.ok(figs.every((f) => f.tag === 'figure' && hasClass(f, 'ae-chart-frame')));
+  assert.equal(figs[0].hidden, undefined);
+  assert.equal(figs[1].hidden, true);
+  const imgs = findAll(charts, (n) => n.tag === 'img');
   assert.ok(imgs[0].src.endsWith('AAAA') && imgs[1].src.endsWith('BBBB'));
   assert.ok(imgs[0].alt.endsWith('— График 4H / 1H') && imgs[1].alt.endsWith('— График Daily'),
     imgs.map((i) => i.alt).join(' | '));
+  const tabBtns = findAll(charts, (n) => hasClass(n, 'ae-seg-btn'));
+  assert.deepEqual(tabBtns.map((b) => b.textContent), ['4H / 1H', 'D1 (Дневной)', 'Оба рядом']);
+  // Switch to D1
+  tabBtns[1]._listeners.click();
+  assert.equal(figs[0].hidden, true);
+  assert.equal(figs[1].hidden, false);
+  // Switch to Both
+  tabBtns[2]._listeners.click();
+  assert.equal(figs[0].hidden, false);
+  assert.equal(figs[1].hidden, false);
+  assert.ok(hasClass(grid, 'split'));
 });
 
 test('charts CSS: one column, image width 100% / height auto, no fixed sizes', () => {
@@ -922,11 +926,12 @@ test('reasons list adds the nearest ⭐⭐+ event within 24 hours', () => {
     calendar_impact: { events: [upcoming('Low impact', 1, 3600e3), upcoming('JOLTS Job Openings', 2, 2 * 3600e3)] },
   }));
   sb.J.menuAnalysis(true);
-  const items = findAll(sb.root, (n) => hasClass(n, 'why'))[0].children.map((n) => n.textContent);
-  assert.equal(items.length, 3, items.join(' | '));
-  assert.ok(items[0].startsWith('Согласованность ТФ: 2/5 медвежье'), items[0]);
-  assert.ok(items[1].includes('дисконт') && items[1].includes('импульс бычий (слабый)'), items[1]);
-  assert.match(items[2], /^(Сегодня|Завтра) в 20:00 JOLTS Job Openings — возможен резкий ход$/);
+  const kv = findAll(sb.root, (n) => hasClass(n, 'ae-kv-list'))[0];
+  const rows = kv.children.map((n) => flatten(n));
+  assert.ok(rows.some((r) => r.includes('Согласованность ТФ') && r.includes('2/5 медвежье')), rows.join(' | '));
+  assert.ok(rows.some((r) => r.includes('Дисконт')), rows.join(' | '));
+  assert.ok(rows.some((r) => r.includes('Бычий (слабый)')), rows.join(' | '));
+  assert.ok(rows.some((r) => /(Сегодня|Завтра) в 20:00 JOLTS Job Openings — возможен резкий ход/.test(r)), rows.join(' | '));
 });
 
 test('no event reason when the next ⭐⭐+ event is more than 24 hours away or one-star', () => {
@@ -992,18 +997,17 @@ test('levels: boundary rows are hidden when invalidations are not numbers', () =
   assert.ok(text.includes('3988.99–4023.55'), text);
 });
 
-test('details show ATR (D1) as the average daily move, without a zone-width line', () => {
+test('TF ribbon shows ATR (D1) as the average daily move, and AI review shows summary', () => {
   const sb = makeSandbox();
   sb.setNextResponse(baseAnalysisPayload({ atr: 71.43, ai_summary: 'Daily медвежий, импульс 1H бычий.' }));
   sb.J.menuAnalysis(true);
   const text = flatten(sb.root);
-  assert.ok(text.includes('ATR (D1): 71.43 — средний дневной ход'), text);
+  assert.ok(text.includes('ATR (D1)'), text);
+  assert.ok(text.includes('$71.43'), text);
+  assert.ok(text.includes('средний дневной ход'), text);
   assert.ok(!text.includes('Зона не шире'), text);
   assert.ok(text.includes('Разбор AI'), text);
   assert.ok(text.includes('Daily медвежий, импульс 1H бычий.'), text);
-  const details = findAll(sb.root, (n) => n.tag === 'details');
-  assert.equal(details.length, 1);
-  assert.equal(details[0].open, true);
 });
 
 test('header meta shows age, candle time and data source without emoji', () => {
@@ -1100,17 +1104,15 @@ test('"цена здесь" row carries the inside zone labels: strength, TF, to
   assert.ok(ladText.includes('Слабая зона'), ladText);
 });
 
-test('«Подробности» end with the server-built timings line, incl. the AI-limit note', () => {
+test('AI review card ends with the server-built timings line, incl. the AI-limit note', () => {
   const sb = makeSandbox();
   const line = 'Анализ собран за 43.1 с: котировки 4.0 с (1w 0.0 · 1d 0.0 · 4h 1.0 · 1h 2.0 · 15m 4.0), ' +
     'AI-резюме 40.0 с, AI-сценарии 12.0 с. AI-разбор не успел, показан базовый текст';
   sb.setNextResponse(baseAnalysisPayload({ timings: { total: 43.1, ai_timed_out: true }, timings_text: line }));
   sb.J.menuAnalysis(true);
-  const details = findAll(sb.root, (el) => el.tag === 'details');
-  assert.equal(details.length, 1);
-  const last = details[0].children[details[0].children.length - 1];
-  assert.equal(last.textContent, line);
-  assert.ok(hasClass(last, 'timings'));
+  const timings = findAll(sb.root, (el) => hasClass(el, 'timings'));
+  assert.equal(timings.length, 1);
+  assert.equal(timings[0].textContent, line);
 });
 
 test('no timings line when the server sent none', () => {

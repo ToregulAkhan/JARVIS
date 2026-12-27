@@ -1,10 +1,10 @@
 /* ============================================================
- * js/news.js
- * AI News Analysis: чипы источников, факторы, отчёт за период.
+ * js/screens/news.js
+ * AI News Analysis: редакционный отчёт (.ne-root) за выбранный период.
  * ============================================================
- * Модуль Фазы 1: выделен из jarvis.html без изменения поведения.
  * Паттерн: (function (J) { ... })(window.JARVIS); импорты —
  * алиасы из J, экспорты — Object.assign(J, {...}).
+ * Все DOM-узлы собираются безопасно (textContent / mkEl), без innerHTML.
  */
 (function (J) {
   "use strict";
@@ -13,28 +13,14 @@
   var MENU_ASSET = J.MENU_ASSET;
   var resultContainers = J.resultContainers;
   var mkEl = J.mkEl;
-  var chip = J.chip;
   var emptyCard = J.emptyCard;
   var renderInto = J.renderInto;
   var menuRequest = J.menuRequest;
   var menuRun = J.menuRun;
 
-  /* ===== тело модуля (перенесено 1:1 из jarvis.html) ===== */
-
-
-
-  // --- 📰 AI News Analysis (период) ---
-
-  // Структура блоков повторяет format_news_period_report() (app/bot/formatters.py):
-
-  // заголовок → период → «проанализировано N» → время анализа (GMT+5) →
-
-  // источники → причины/позитив/негатив/общий анализ → настроение рынка.
-
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
-  // Склонение «новость/новости/новостей» — должно совпадать с
-  // app.news_market_context.plural_news().
+  // Склонение «новость/новости/новостей» — совпадает с app.news_market_context.plural_news().
   function pluralNews(count) {
     count = Number(count) || 0;
     var mod100 = count % 100, mod10 = count % 10, word;
@@ -42,6 +28,16 @@
     else if (mod10 === 1) word = "новость";
     else if (mod10 >= 2 && mod10 <= 4) word = "новости";
     else word = "новостей";
+    return count + " " + word;
+  }
+
+  function pluralRu(count, one, few, many) {
+    count = Number(count) || 0;
+    var mod100 = count % 100, mod10 = count % 10, word;
+    if (mod100 >= 11 && mod100 <= 14) word = many;
+    else if (mod10 === 1) word = one;
+    else if (mod10 >= 2 && mod10 <= 4) word = few;
+    else word = many;
     return count + " " + word;
   }
 
@@ -54,103 +50,156 @@
            pad2(local.getUTCHours()) + ":" + pad2(local.getUTCMinutes()) + " (GMT+5)";
   }
 
-  // Блок факторов: заголовок + маркированный список. tone — цвет полосы.
-
-  function factorBlock(tone, title, items, cardCls, num) {
-    var blk = newsCard(num, title, "factor-block" + (tone ? " " + tone : "") + " " + (cardCls || "s12"));
-    var ul = mkEl("ul", "why");
-    (items || []).forEach(function (s) { ul.appendChild(mkEl("li", null, s)); });
-    if (!items || !items.length) ul.appendChild(mkEl("li", "muted", "—"));
-    blk.appendChild(ul);
-    return blk;
+  function makeEyebrow(text, tone) {
+    return mkEl("span", "ne-eyebrow" + (tone ? " " + tone : ""), text);
   }
 
-  // Карточка-вопрос макета: «N  Заголовок» (только вид).
-  function newsCard(num, title, cls) {
-    var sec = mkEl("section", "q " + (cls || "s12"));
-    var h = mkEl("h2");
-    h.appendChild(mkEl("span", "n", String(num)));
-    h.appendChild(document.createTextNode(title));
-    sec.appendChild(h);
-    return sec;
+  function makeBadge(text, variant, isMono) {
+    return mkEl("span", "ne-badge ne-badge-" + (variant || "muted") + (isMono ? " mono" : ""), text);
   }
 
-  var SEVERITY_TAG = { CRITICAL: "red", HIGH: "red", MEDIUM: "gold", LOW: "mute" };
+  // Безопасно делит текст на первое предложение (заголовок) и остаток (абзац),
+  // не разрывая десятичные числа вроде $3,632.41 или +32.1%.
+  function splitHeadlineAndLead(raw) {
+    var clean = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!clean) {
+      return { headline: null, lead: "Недостаточно данных для развёрнутого анализа." };
+    }
+    var m = clean.match(/^(.{18,}?[.!?])\s+([А-ЯЁA-Z0-9«"(\[].+)$/);
+    if (m && m[1] && m[2]) {
+      return { headline: m[1].trim(), lead: m[2].trim() };
+    }
+    return { headline: null, lead: clean };
+  }
 
+  // Если до первого «:» не более maxLen символов — выделяем заголовок.
+  function splitColonTitle(raw, maxLen) {
+    var clean = String(raw || "").replace(/\s+/g, " ").trim();
+    var limit = maxLen || 95;
+    var idx = clean.indexOf(":");
+    if (idx > 0 && idx <= limit) {
+      var title = clean.slice(0, idx).trim();
+      var body = clean.slice(idx + 1).trim();
+      if (title && body) return { title: title, body: body };
+    }
+    return { title: null, body: clean };
+  }
 
+  // Делит длинный абзац (>220 символов) на 1–2 первых предложения и скрытое продолжение.
+  function splitLongBody(raw) {
+    var clean = String(raw || "").replace(/\s+/g, " ").trim();
+    if (clean.length <= 220) return { summary: clean, rest: null };
+    var cutIdx = -1;
+    var re = /[.!?](?=\s+)/g;
+    var match;
+    while ((match = re.exec(clean)) !== null) {
+      var endPos = match.index + 1;
+      if (endPos >= 140 && endPos <= 220) {
+        cutIdx = endPos;
+        break;
+      }
+      if (endPos > 220 && cutIdx === -1 && endPos <= 300) {
+        cutIdx = endPos;
+        break;
+      }
+      if (endPos >= 80 && endPos < 140) {
+        cutIdx = endPos;
+      }
+    }
+    if (cutIdx === -1) return { summary: clean, rest: null };
+    var summary = clean.slice(0, cutIdx).trim();
+    var rest = clean.slice(cutIdx).trim();
+    if (rest.length < 20) return { summary: clean, rest: null };
+    return { summary: summary, rest: rest };
+  }
 
-  // Чипы источников: ≤24ч — имя + ссылка (до 12), дольше — уникальные имена.
-
+  // Вертикальный список источников (без эмодзи 🔗):
+  // ≤24ч — имя + ссылка (до 8 + кнопка «…и ещё N» / «Свернуть»), дольше — уникальные имена.
   function buildSourceChips(selected, hours) {
     selected = selected || [];
-    var box = mkEl("div", "src-chips");
+    var list = mkEl("div", "ne-sources-list");
     if (!selected.length) {
-      box.appendChild(mkEl("span", "muted", "• —"));
-      return box;
+      list.appendChild(mkEl("div", "ne-empty-line", "Источники не указаны"));
+      return { node: list, count: 0 };
     }
-    var makeChip = function (labelText, href) {
-      var c = mkEl("span", "src-chip");
-      c.appendChild(mkEl("span", "sc-icon", "🔗"));
+
+    var makeSourceItem = function (labelText, href) {
+      var el;
       if (href) {
-        var a = document.createElement("a");
-        a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
-        a.textContent = labelText;
-        c.appendChild(a);
+        el = document.createElement("a");
+        el.className = "ne-source-item";
+        el.href = href;
+        el.target = "_blank";
+        el.rel = "noopener noreferrer";
       } else {
-        c.appendChild(document.createTextNode(labelText));
+        el = mkEl("div", "ne-source-item ne-source-item-static");
       }
-      return c;
+      el.appendChild(mkEl("span", "ne-source-name", labelText));
+      el.appendChild(mkEl("span", "ne-source-arrow mono", href ? "↗" : "·"));
+      return el;
     };
+
     if (hours <= 24) {
-      var MAX_SOURCES = 12;
+      var MAX_SOURCES = 8;
       var shown = selected.slice(0, MAX_SOURCES);
       var hidden = selected.slice(MAX_SOURCES);
       var toggle = null;
-      function addChipNodes(items) {
-        items.forEach(function (n) {
-          box.insertBefore(makeChip(n.source || "Источник", n.link || null), toggle);
-        });
-      }
-      addChipNodes(shown);
-      if (hidden.length) {
-        var hiddenChips = [];
-        toggle = mkEl("button", "src-chip src-chip-toggle", "…и ещё " + hidden.length);
-        toggle.type = "button";
-        toggle.addEventListener("click", function () {
-          var collapsed = hiddenChips.length === 0;
-          if (collapsed) {
-            hidden.forEach(function (n) {
-              var c = makeChip(n.source || "Источник", n.link || null);
-              box.insertBefore(c, toggle);
-              hiddenChips.push(c);
-            });
-            toggle.textContent = "Свернуть";
-          } else {
-            hiddenChips.forEach(function (c) { if (c.parentNode) c.parentNode.removeChild(c); });
-            hiddenChips = [];
-            toggle.textContent = "…и ещё " + hidden.length;
-          }
-        });
-        box.appendChild(toggle);
-      }
-    } else {
-      var seen = {}, unique = [];
-      selected.forEach(function (n) {
-        var src = n.source || "Источник";
-        if (!seen[src]) { seen[src] = true; unique.push(src); }
+      shown.forEach(function (n) {
+        list.appendChild(makeSourceItem(n.source || "Источник", n.link || null));
       });
-      unique.forEach(function (name) { box.appendChild(makeChip(name, null)); });
+      if (hidden.length) {
+        var hiddenNodes = [];
+        toggle = mkEl("button", "ne-source-toggle", "…и ещё " + hidden.length);
+        toggle.type = "button";
+        if (typeof toggle.addEventListener === "function") {
+          toggle.addEventListener("click", function () {
+            var collapsed = hiddenNodes.length === 0;
+            if (collapsed) {
+              hidden.forEach(function (n) {
+                var item = makeSourceItem(n.source || "Источник", n.link || null);
+                list.insertBefore(item, toggle);
+                hiddenNodes.push(item);
+              });
+              toggle.textContent = "Свернуть";
+            } else {
+              hiddenNodes.forEach(function (item) {
+                if (item.parentNode) item.parentNode.removeChild(item);
+              });
+              hiddenNodes = [];
+              toggle.textContent = "…и ещё " + hidden.length;
+            }
+          });
+        }
+        list.appendChild(toggle);
+      }
+      return { node: list, count: selected.length };
     }
-    return box;
+
+    var seen = {}, unique = [];
+    selected.forEach(function (n) {
+      var src = n.source || "Источник";
+      if (!seen[src]) { seen[src] = true; unique.push(src); }
+    });
+    unique.forEach(function (name) {
+      list.appendChild(makeSourceItem(name, null));
+    });
+    return { node: list, count: unique.length };
   }
 
-
+  function highlightActivePeriod(hours) {
+    if (!document || typeof document.querySelectorAll !== "function") return;
+    var buttons = document.querySelectorAll('#screen-news .seg button[data-action="news"]');
+    var target = String(hours);
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      var hVal = (b.dataset && b.dataset.hours) ? String(b.dataset.hours) : String(b.getAttribute("data-hours") || "");
+      var isAct = hVal === target;
+      if (b.classList) b.classList.toggle("active", isAct);
+    }
+  }
 
   // Кэш отчётов по периодам в sessionStorage (ключи "cache:news:24h/5d/15d/30d",
-  // последний выбранный период — "cache:news:last"): переживает переходы между
-  // разделами и перезагрузку страницы (F5), очищается браузером при закрытии
-  // вкладки/окна. Чтение/запись обёрнуты в try/catch — в приватном режиме или
-  // при переполнении квоты кэш просто отключается (запросы уходят как обычно).
+  // последний выбранный период — "cache:news:last").
   var _newsCacheKeys = { 24: "cache:news:24h", 120: "cache:news:5d", 360: "cache:news:15d", 720: "cache:news:30d" };
   var _newsCacheLastKey = "cache:news:last";
 
@@ -175,7 +224,69 @@
 
   var periodLabels = { 24: "Последние 24 часа", 120: "Последние 5 дней", 360: "Последние 15 дней", 720: "Последние 30 дней" };
 
+  var SEVERITY_BADGE = { CRITICAL: "loss", HIGH: "loss", MEDIUM: "accent", LOW: "muted" };
+
+  function buildFactorColumn(tone, title, items) {
+    var isBull = tone === "bull";
+    var panel = mkEl("section", "ne-panel ne-span-6");
+    var head = mkEl("div", "ne-card-head");
+    head.appendChild(makeEyebrow(title, isBull ? "profit" : "loss"));
+    var arr = Array.isArray(items) ? items : [];
+    head.appendChild(makeBadge(pluralRu(arr.length, "фактор", "фактора", "факторов"), isBull ? "profit" : "loss", false));
+    panel.appendChild(head);
+
+    var list = mkEl("div", "ne-factors-list");
+    if (!arr.length) {
+      list.appendChild(mkEl("p", "ne-empty-line", "Факторы за выбранный период не выделены."));
+    } else {
+      arr.forEach(function (rawText) {
+        var item = mkEl("div", "ne-factor-item " + (isBull ? "bull" : "bear"));
+        var parts = splitColonTitle(rawText, 95);
+        if (parts.title) {
+          item.appendChild(mkEl("div", "ne-factor-title", parts.title));
+        }
+        var bodySplit = splitLongBody(parts.body);
+        item.appendChild(mkEl("p", "ne-factor-summary", bodySplit.summary));
+        if (bodySplit.rest) {
+          var details = document.createElement("details");
+          details.className = "ne-factor-more";
+          var summary = document.createElement("summary");
+          summary.textContent = "Читать полный разбор ▸";
+          details.appendChild(summary);
+          details.appendChild(mkEl("p", null, bodySplit.rest));
+          item.appendChild(details);
+        }
+        list.appendChild(item);
+      });
+    }
+    panel.appendChild(list);
+    return panel;
+  }
+
+  function formatReactionLine(n) {
+    var reaction = n.market_reaction || {};
+    var reactionLabels = {
+      consistent: "совпало",
+      amplified: "усилилось",
+      dampened: "ослабло (уже в цене)",
+      inverse: "обратная реакция",
+      unknown: "нет ожидаемого направления",
+      neutral: "нейтральное ожидание"
+    };
+    if (reaction.status !== "ok") return "Реакция: нет данных";
+    var line = "Реакция: " + (reaction.windows || []).map(function (w) {
+      return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + w.hours + "ч";
+    }).join(" / ") + " · " + (reactionLabels[reaction.reaction_type] || "нет данных");
+    if (reaction.from_market_open) line += " · от открытия рынка";
+    if (reaction.shared_news_count > 1) line += " · реакция общая для " + pluralNews(reaction.shared_news_count);
+    if ((reaction.windows || []).some(function (w) { return w.possible_contract_roll; })) {
+      line += " · возможное искажение из-за смены контракта GC=F";
+    }
+    return line;
+  }
+
   function renderNewsReport(d, hours, container) {
+    highlightActivePeriod(hours);
     var el0 = container || resultContainers["news-result"];
     if (!el0) return;
     if (d.empty) {
@@ -183,10 +294,11 @@
         d.message || "Пока нечего анализировать по золоту за выбранный период."));
       return;
     }
+
     var rep = d.report || {};
     var periodLabel = periodLabels[hours] || ("Последние " + hours + " часов");
 
-    // Время анализа в таймзоне пользователя (GMT+5, как в formatters.py).
+    // Время анализа в таймзоне пользователя (GMT+5).
     var now = new Date();
     var utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
     var gmt5 = new Date(utcMs + 5 * 3600 * 1000);
@@ -195,169 +307,276 @@
 
     var sentiment = String(rep.sentiment || "NEUTRAL").toUpperCase();
     var sentimentArrow = { BULLISH: "↗", NEUTRAL: "→", BEARISH: "↘" }[sentiment] || "→";
-    var sentimentOrbCls = { BULLISH: "bull", NEUTRAL: "neut", BEARISH: "bear" }[sentiment] || "neut";
+    var sentimentCls = { BULLISH: "bull", NEUTRAL: "neut", BEARISH: "bear" }[sentiment] || "neut";
+    var sentimentTone = { BULLISH: "profit", NEUTRAL: "", BEARISH: "loss" }[sentiment] || "";
     var sentimentLabel = { BULLISH: "Бычье", NEUTRAL: "Нейтральное", BEARISH: "Медвежье" }[sentiment] || "Нейтральное";
 
-    // Сетка макета: те же блоки в том же порядке, в современном виде Fluid Glass v2.
-    var wrap = mkEl("div", "grid news-grid");
-    var num = 0;
+    // Класс news-grid сохранён рядом с .ne-root для проверки непустого отчёта в navigation.js
+    var root = mkEl("div", "ne-root news-grid");
 
-    // 1. Настроение рынка — современный hero-блок со стеклянным индикатором и мета-пиллами
-    var nowCard = newsCard(++num, "Настроение рынка", "s6 now sentiment-card " + sentiment.toLowerCase());
-    var heroRow = mkEl("div", "sentiment-hero");
-    var heroMain = mkEl("div", "sentiment-hero-main");
-    heroMain.appendChild(mkEl("div", "sentiment-orb " + sentimentOrbCls, sentimentArrow));
-    var heroCopy = mkEl("div", "sentiment-hero-copy");
-    heroCopy.appendChild(mkEl("div", "sentiment-title", sentimentLabel));
-    heroCopy.appendChild(mkEl("div", "sentiment-sub", "AI-оценка фона XAUUSD · " + periodLabel));
-    heroMain.appendChild(heroCopy);
-    heroRow.appendChild(heroMain);
-    nowCard.appendChild(heroRow);
+    // ═══════════════════════════════════════════════════════════════
+    // СЕКЦИЯ 1 — Верхняя 12-колоночная сетка (.ne-bento: 8 + 4)
+    // ═══════════════════════════════════════════════════════════════
+    var topBento = mkEl("div", "ne-bento");
 
-    var chipsRow = mkEl("div", "meta-chips");
-    chipsRow.appendChild(chip("Период", periodLabel));
-    chipsRow.appendChild(chip("Проанализировано", pluralNews(d.selected_count || 0)));
-    chipsRow.appendChild(chip("Анализ", timeStr + " GMT+5"));
-    nowCard.appendChild(chipsRow);
-    wrap.appendChild(nowCard);
+    // Левая колонка (.ne-panel.ne-hero.ne-span-8) — Главный AI-бриф
+    var hero = mkEl("section", "ne-panel ne-hero ne-span-8");
+    var heroTop = mkEl("div", "ne-hero-top");
 
-    // 2. Источники — карточка с чипами
-    var srcCard = newsCard(++num, "Источники", "s6");
-    srcCard.appendChild(buildSourceChips(d.selected_news, hours));
-    wrap.appendChild(srcCard);
+    var sentChip = mkEl("div", "ne-sent-chip");
+    sentChip.appendChild(mkEl("div", "ne-sent-icon " + sentimentCls, sentimentArrow));
+    var sentMeta = mkEl("div", "ne-sent-meta");
+    sentMeta.appendChild(makeEyebrow("Настроение рынка", sentimentTone));
+    sentMeta.appendChild(mkEl("div", "ne-sent-label", sentimentLabel));
+    sentChip.appendChild(sentMeta);
+    heroTop.appendChild(sentChip);
 
-    if (rep.cross_asset || rep.technical_period) {
-      var markets = newsCard(++num, "Другие рынки", "s12");
-      var marketNames = { DXY: "DXY", US10Y: "US10Y", VIX: "VIX", oil: "нефть", silver: "серебро", SP500: "S&P 500" };
-      var ribbon = mkEl("div", "ticker-ribbon");
-      Object.keys(marketNames).forEach(function (key) {
-        var q = (rep.cross_asset || {})[key] || {};
-        var hasVal = q.status === "ok" && Number.isFinite(q.change);
-        var toneCls = !hasVal ? "muted" : (q.change > 0 ? "pos" : (q.change < 0 ? "neg" : ""));
-        var text = marketNames[key] + (hasVal
-          ? " " + (q.change >= 0 ? "+" : "") + q.change.toFixed(2) + (key === "US10Y" ? " б.п." : "%")
-          : ": нет данных");
-        var pill = mkEl("div", "ticker-pill " + toneCls);
-        pill.appendChild(mkEl("span", "tp-line mono", text));
-        ribbon.appendChild(pill);
-      });
-      var tech = rep.technical_period || {};
-      var gcTone = tech.status !== "ok" ? "muted" : (tech.change_pct >= 0 ? "pos" : "neg");
-      var gcPill = mkEl("div", "ticker-pill ticker-pill-gold " + gcTone);
-      gcPill.appendChild(mkEl("span", "tp-line mono", tech.status === "ok"
-        ? "GC=F " + (tech.change_pct >= 0 ? "+" : "") + tech.change_pct.toFixed(2) + "%"
-        : "GC=F: нет данных"));
-      ribbon.appendChild(gcPill);
-      markets.appendChild(ribbon);
+    var heroBadges = mkEl("div", "ne-hero-badges");
+    heroBadges.appendChild(makeBadge(periodLabel, "accent", false));
+    heroBadges.appendChild(makeBadge(pluralNews(d.selected_count || 0) + " · " + timeStr + " GMT+5", "muted", true));
+    heroTop.appendChild(heroBadges);
+    hero.appendChild(heroTop);
 
-      var goldBox = mkEl("div", "gc-period-box");
-      goldBox.appendChild(mkEl("h3", "sb-title", "Золото за выбранный период (GC=F)"));
-      goldBox.appendChild(mkEl("p", "mono gc-period-line", tech.status === "ok"
-        ? "Изменение: " + tech.change_pct.toFixed(2) + "% · диапазон $" + tech.low.toFixed(2) + "–$" + tech.high.toFixed(2) +
-          " · положение: " + tech.range_position_pct.toFixed(1) + "%"
-        : "нет данных"));
-      if (tech.status === "ok") goldBox.appendChild(mkEl("p", "n-source", formatLocalTime(tech.start_at) + " — " + formatLocalTime(tech.end_at)));
-      if (tech.status === "ok" && tech.possible_contract_roll) {
-        goldBox.appendChild(mkEl("p", "n-source", "⚠️ Возможное искажение изменения из-за смены контракта GC=F за период"));
-      }
-      goldBox.appendChild(mkEl("p", "n-source", "Часовые свечи GC=F; реакция приблизительная и не доказывает причинность."));
-      markets.appendChild(goldBox);
-      wrap.appendChild(markets);
+    var brief = splitHeadlineAndLead(rep.general_analysis);
+    if (brief.headline) {
+      hero.appendChild(mkEl("h2", "ne-headline", brief.headline));
     }
+    hero.appendChild(mkEl("p", "ne-lead", brief.lead));
 
+    // Полоса баланса драйверов
+    var posFactors = Array.isArray(rep.positive_factors) ? rep.positive_factors : [];
+    var negFactors = Array.isArray(rep.negative_factors) ? rep.negative_factors : [];
+    var totalBal = posFactors.length + negFactors.length;
+    var bullPct = totalBal ? Math.round((posFactors.length / totalBal) * 100) : 50;
+    var bearPct = totalBal ? (100 - bullPct) : 50;
+
+    var balance = mkEl("div", "ne-balance");
+    var balLabels = mkEl("div", "ne-balance-labels mono");
+    balLabels.appendChild(mkEl("span", "ne-text-profit", "Драйверы роста · " + bullPct + "%"));
+    balLabels.appendChild(mkEl("span", "ne-text-loss", "Риски давления · " + bearPct + "%"));
+    balance.appendChild(balLabels);
+
+    var balTrack = mkEl("div", "ne-balance-track");
+    var balBull = mkEl("div", "ne-balance-bull");
+    balBull.style.width = bullPct + "%";
+    var balBear = mkEl("div", "ne-balance-bear");
+    balBear.style.width = bearPct + "%";
+    balTrack.appendChild(balBull);
+    balTrack.appendChild(balBear);
+    balance.appendChild(balTrack);
+    hero.appendChild(balance);
+    topBento.appendChild(hero);
+
+    // Правая колонка (.ne-span-4.ne-side-stack): 2 отдельные карточки
+    var sideStack = mkEl("div", "ne-span-4 ne-side-stack");
+
+    // Карточка 1: Контекст рынков
+    var ctxCard = mkEl("aside", "ne-panel ne-compact");
+    var cross = rep.cross_asset || {};
+    var tech = rep.technical_period || {};
+    var marketDefs = [
+      { key: "DXY", label: "DXY (Доллар)", suffix: "%", empty: "нет свежих торгов" },
+      { key: "US10Y", label: "US10Y (Доходн.)", suffix: " б.п.", empty: "—" },
+      { key: "VIX", label: "VIX (Риск)", suffix: "%", empty: "—" },
+      { key: "oil", label: "Нефть", suffix: "%", empty: "—" },
+      { key: "silver", label: "Серебро", suffix: "%", empty: "—" },
+      { key: "SP500", label: "S&P 500", suffix: "%", empty: "—" }
+    ];
+    var anyOnline = (tech.status === "ok") || marketDefs.some(function (m) {
+      var q = cross[m.key];
+      return q && q.status === "ok" && Number.isFinite(q.change);
+    });
+
+    var ctxHead = mkEl("div", "ne-card-head");
+    ctxHead.appendChild(makeEyebrow("Контекст рынков"));
+    ctxHead.appendChild(makeBadge(anyOnline ? "Онлайн" : "Выходные", anyOnline ? "profit" : "muted", false));
+    ctxCard.appendChild(ctxHead);
+
+    var ctxList = mkEl("div", "ne-ctx-list");
+    // Первая строка — GC=F (Золото)
+    var gcRow = mkEl("div", "ne-ctx-row");
+    gcRow.appendChild(mkEl("span", "ne-ctx-label", "GC=F (Золото)"));
+    if (tech.status === "ok" && Number.isFinite(tech.change_pct)) {
+      var gcText = (tech.change_pct >= 0 ? "+" : "") + tech.change_pct.toFixed(2) + "%";
+      if (Number.isFinite(tech.low) && Number.isFinite(tech.high)) {
+        gcText += " · $" + tech.low.toFixed(0) + "–$" + tech.high.toFixed(0);
+      }
+      gcRow.appendChild(mkEl("strong", "ne-ctx-val mono " + (tech.change_pct >= 0 ? "ne-text-profit" : "ne-text-loss"), gcText));
+    } else {
+      gcRow.appendChild(mkEl("strong", "ne-ctx-val mono ne-text-muted", "рынок закрыт"));
+    }
+    ctxList.appendChild(gcRow);
+
+    marketDefs.forEach(function (m) {
+      var row = mkEl("div", "ne-ctx-row");
+      row.appendChild(mkEl("span", "ne-ctx-label", m.label));
+      var q = cross[m.key] || {};
+      if (q.status === "ok" && Number.isFinite(q.change)) {
+        var valStr = (q.change >= 0 ? "+" : "") + q.change.toFixed(2) + m.suffix;
+        var valCls = q.change > 0 ? "ne-text-profit" : (q.change < 0 ? "ne-text-loss" : "");
+        row.appendChild(mkEl("strong", "ne-ctx-val mono " + valCls, valStr));
+      } else {
+        row.appendChild(mkEl("strong", "ne-ctx-val mono ne-text-muted", m.empty));
+      }
+      ctxList.appendChild(row);
+    });
+    ctxCard.appendChild(ctxList);
+
+    if (tech.status === "ok" && tech.possible_contract_roll) {
+      ctxCard.appendChild(mkEl("p", "ne-ctx-note ne-ctx-warn",
+        "Возможное искажение изменения из-за смены контракта GC=F за период."));
+    }
+    ctxCard.appendChild(mkEl("p", "ne-ctx-note",
+      "Часовые свечи GC=F; котировки обновляются с открытием торговой сессии."));
+    sideStack.appendChild(ctxCard);
+
+    // Карточка 2: Источники
+    var srcCard = mkEl("aside", "ne-panel ne-compact");
+    var srcBuilt = buildSourceChips(d.selected_news, hours);
+    var srcHead = mkEl("div", "ne-card-head");
+    srcHead.appendChild(makeEyebrow("Источники"));
+    srcHead.appendChild(makeBadge(pluralRu(srcBuilt.count, "лента", "ленты", "лент"), "muted", true));
+    srcCard.appendChild(srcHead);
+    srcCard.appendChild(srcBuilt.node);
+    sideStack.appendChild(srcCard);
+
+    topBento.appendChild(sideStack);
+    root.appendChild(topBento);
+
+    // ═══════════════════════════════════════════════════════════════
+    // СЕКЦИЯ 2 — «Главные факторы по силе влияния» (3-col .ne-drivers-grid)
+    // ═══════════════════════════════════════════════════════════════
     if (rep.factors && rep.factors.length) {
-      var ranked = newsCard(++num, "Факторы по влиянию", "s12");
+      var driversSec = mkEl("div", "ne-section");
+      var driversHead = mkEl("div", "ne-section-head");
+      driversHead.appendChild(makeEyebrow("Главные факторы по силе влияния"));
       var breadthLine = "Широта относится ко всему периоду.";
       if (rep.factors.some(function (f) { return !f.horizon_from_ai; })) {
         breadthLine += " Без AI горизонт принят как разовый.";
       }
-      ranked.appendChild(mkEl("p", "n-source", breadthLine));
-      var flist = mkEl("div", "factor-list");
+      driversHead.appendChild(mkEl("span", "ne-section-sub", breadthLine));
+      driversSec.appendChild(driversHead);
+
+      var maxScore = 0;
       rep.factors.forEach(function (f) {
-        var row = mkEl("div", "factor-row");
-        var left = mkEl("div", "factor-main");
-        left.appendChild(mkEl("span", "factor-dot"));
-        left.appendChild(mkEl("p", "factor-text", f.text));
-        row.appendChild(left);
+        if (Number.isFinite(f.score)) {
+          var absVal = Math.abs(f.score);
+          if (absVal > maxScore) maxScore = absVal;
+        }
+      });
+      if (maxScore <= 0) maxScore = 1;
 
-        var right = mkEl("div", "factor-score-col");
+      var driversGrid = mkEl("div", "ne-drivers-grid");
+      rep.factors.forEach(function (f, idx) {
+        var card = mkEl("article", "ne-driver-card");
+        var top = mkEl("div", "ne-driver-top");
+        var isNeg = Number.isFinite(f.score) && f.score < 0;
+        top.appendChild(mkEl("span", "ne-rank-num mono" + (isNeg ? " ne-text-loss" : ""), "#" + pad2(idx + 1)));
+
+        var meter = mkEl("div", "ne-impact-meter");
         var hasScore = Number.isFinite(f.score);
-        right.appendChild(mkEl("p", "n-source mono factor-score-txt", "⚡ Влияние: " + (hasScore ? f.score : "нет данных")));
+        meter.appendChild(mkEl("span", "ne-impact-val mono" + (isNeg ? " ne-text-loss" : " ne-text-profit"),
+          hasScore ? String(f.score) : "—"));
         if (hasScore) {
-          var bar = mkEl("div", "impact-bar");
-          var fill = mkEl("div", "impact-fill");
-          fill.style.width = Math.max(12, Math.min(100, Math.round(Math.abs(f.score) * 3.5))) + "%";
-          bar.appendChild(fill);
-          right.appendChild(bar);
+          var track = mkEl("div", "ne-impact-track");
+          var bar = mkEl("div", "ne-impact-bar" + (isNeg ? " neg" : ""));
+          var pctWidth = Math.max(14, Math.min(100, Math.round((Math.abs(f.score) / maxScore) * 100)));
+          bar.style.width = pctWidth + "%";
+          track.appendChild(bar);
+          meter.appendChild(track);
         }
-        row.appendChild(right);
-        flist.appendChild(row);
+        top.appendChild(meter);
+        card.appendChild(top);
+
+        var split = splitColonTitle(f.text, 95);
+        if (split.title) {
+          card.appendChild(mkEl("h3", "ne-driver-title", split.title));
+          if (split.body) card.appendChild(mkEl("p", "ne-driver-body", split.body));
+        } else {
+          card.appendChild(mkEl("p", "ne-driver-body", split.body));
+        }
+        driversGrid.appendChild(card);
       });
-      ranked.appendChild(flist);
-      wrap.appendChild(ranked);
+      driversSec.appendChild(driversGrid);
+      root.appendChild(driversSec);
     }
 
-    // 4. Факторы — два блока рядом (пара 6/6) + причины на всю ширину
-    wrap.appendChild(factorBlock("green", "Позитивные факторы", rep.positive_factors, "s6", ++num));
-    wrap.appendChild(factorBlock("red", "Негативные факторы", rep.negative_factors, "s6", ++num));
-    wrap.appendChild(factorBlock("", "Основные причины", rep.main_reasons, "s12", ++num));
+    // ═══════════════════════════════════════════════════════════════
+    // СЕКЦИЯ 3 — «Позитивные факторы» vs «Негативные факторы» (6 + 6)
+    // ═══════════════════════════════════════════════════════════════
+    var factorsBento = mkEl("div", "ne-bento");
+    factorsBento.appendChild(buildFactorColumn("bull", "Позитивные факторы", posFactors));
+    factorsBento.appendChild(buildFactorColumn("bear", "Негативные факторы", negFactors));
+    root.appendChild(factorsBento);
 
-    // 5. Общий анализ
-    var quote = newsCard(++num, "Общий анализ новостей", "s12 analysis-quote");
-    quote.appendChild(mkEl("p", "sub", rep.general_analysis || "Недостаточно данных для развёрнутого анализа."));
-    wrap.appendChild(quote);
+    // ═══════════════════════════════════════════════════════════════
+    // СЕКЦИЯ 4 — «Основные причины» (5) + «Отобранные новости» (7)
+    // ═══════════════════════════════════════════════════════════════
+    var hasSelected = Array.isArray(d.selected_news) && d.selected_news.length > 0;
+    var bottomBento = mkEl("div", "ne-bento");
 
-    // 6. Отобранные новости — стеклянные карточки-строки с тегом важности
-    if (d.selected_news && d.selected_news.length) {
-      var listCard = newsCard(++num, "Отобранные новости", "s12");
-      var list = mkEl("div", "news-list");
+    var reasonsPanel = mkEl("section", "ne-panel " + (hasSelected ? "ne-span-5" : "ne-span-12"));
+    reasonsPanel.appendChild(makeEyebrow("Основные причины"));
+    var reasonsList = mkEl("div", "ne-takeaways-list");
+    var reasons = Array.isArray(rep.main_reasons) ? rep.main_reasons : [];
+    if (!reasons.length) {
+      reasonsList.appendChild(mkEl("p", "ne-empty-line", "Основные причины за период не выделены."));
+    } else {
+      reasons.forEach(function (reason, idx) {
+        var row = mkEl("div", "ne-takeaway-row");
+        row.appendChild(mkEl("span", "ne-tk-num mono", pad2(idx + 1)));
+        row.appendChild(mkEl("p", "ne-tk-text", reason));
+        reasonsList.appendChild(row);
+      });
+    }
+    reasonsPanel.appendChild(reasonsList);
+    bottomBento.appendChild(reasonsPanel);
+
+    if (hasSelected) {
+      var newsPanel = mkEl("section", "ne-panel ne-span-7");
+      var newsHead = mkEl("div", "ne-card-head");
+      newsHead.appendChild(makeEyebrow("Отобранные новости"));
+      newsHead.appendChild(makeBadge(pluralNews(d.selected_news.length), "muted", true));
+      newsPanel.appendChild(newsHead);
+
+      var newsList = mkEl("div", "ne-news-list");
       d.selected_news.forEach(function (n) {
-        var item = mkEl("div", "news-item news-feed-item");
+        var row = mkEl("div", "ne-news-row");
+        var mainCol = mkEl("div", "ne-news-main");
+        mainCol.appendChild(mkEl("div", "ne-news-title", n.translated_title || n.title || ""));
+
+        var meta = mkEl("div", "ne-news-meta");
         var sev = String(n.severity || "MEDIUM").toUpperCase();
-        item.appendChild(mkEl("span", "tag " + (SEVERITY_TAG[sev] || "mute") + " n-sev", n.severity || "—"));
-        var body = mkEl("div", "news-feed-body");
-        body.appendChild(mkEl("div", "n-title", n.translated_title || n.title || ""));
-        if (n.severity === "CRITICAL" || n.severity === "HIGH") {
-          var reaction = n.market_reaction || {};
-          var reactionLabels = { consistent: "совпало", amplified: "усилилось", dampened: "ослабло (уже в цене)",
-            inverse: "обратная реакция", unknown: "нет ожидаемого направления", neutral: "нейтральное ожидание" };
-          var reactionLine = "📊 Реакция: нет данных";
-          if (reaction.status === "ok") {
-            reactionLine = "📊 Реакция: " + (reaction.windows || []).map(function (w) {
-              return (w.change_pct >= 0 ? "+" : "") + w.change_pct.toFixed(2) + "% за " + w.hours + "ч";
-            }).join(" / ") + " · " + (reactionLabels[reaction.reaction_type] || "нет данных");
-            if (reaction.from_market_open) reactionLine += " · от открытия рынка";
-            if (reaction.shared_news_count > 1) reactionLine += " · реакция общая для " + pluralNews(reaction.shared_news_count);
-            if ((reaction.windows || []).some(function (w) { return w.possible_contract_roll; })) {
-              reactionLine += " · возможное искажение из-за смены контракта GC=F";
-            }
-          }
-          body.appendChild(mkEl("p", "n-source news-reaction-pill", reactionLine));
+        meta.appendChild(makeBadge(n.severity || "—", SEVERITY_BADGE[sev] || "muted", true));
+        if (n.source) {
+          meta.appendChild(mkEl("span", "ne-news-source", n.source));
         }
-        if (n.source || n.link) {
-          var srcLine = mkEl("div", "n-source news-feed-meta", n.source || "");
-          if (n.link) {
-            var lnk = document.createElement("a");
-            lnk.href = n.link; lnk.target = "_blank"; lnk.rel = "noopener noreferrer";
-            lnk.textContent = " 🔗";
-            srcLine.appendChild(lnk);
-          }
-          body.appendChild(srcLine);
+        if (sev === "CRITICAL" || sev === "HIGH") {
+          meta.appendChild(mkEl("span", "ne-news-reaction mono", formatReactionLine(n)));
         }
-        item.appendChild(body);
-        list.appendChild(item);
+        mainCol.appendChild(meta);
+        row.appendChild(mainCol);
+
+        if (n.link) {
+          var lnk = document.createElement("a");
+          lnk.className = "ne-src-link";
+          lnk.href = n.link;
+          lnk.target = "_blank";
+          lnk.rel = "noopener noreferrer";
+          lnk.textContent = "Открыть ↗";
+          row.appendChild(lnk);
+        }
+        newsList.appendChild(row);
       });
-      listCard.appendChild(list);
-      wrap.appendChild(listCard);
+      newsPanel.appendChild(newsList);
+      bottomBento.appendChild(newsPanel);
     }
 
-    renderInto(el0, wrap);
+    root.appendChild(bottomBento);
+    renderInto(el0, root);
   }
 
-  // Показ последнего выбранного периода при заходе на экран news: читает
-  // кэш из sessionStorage и рендерит его в превью-контейнер экрана news.
-  // Если за сессию период не выбирался (или кэш недоступен) — ничего не
-  // делает, экран остаётся просто меню периодов (пустое состояние).
+  // Показ последнего выбранного периода при заходе на экран news.
   function showNewsCached() {
     var last = readNewsLastPeriod();
     if (!last) return;

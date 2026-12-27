@@ -33,7 +33,13 @@
 
   var orbWrap = document.getElementById("jw-orb-wrap");
 
+  var jarvisPanel = document.getElementById("jarvis-panel");
+
   var jwBody = document.getElementById("jw-body");
+
+  var newChatBtn = document.getElementById("jarvis-new-chat");
+
+  var inlineMicBtn = document.getElementById("jw-inline-mic");
 
   var chatFeed = document.getElementById("jw-chat-feed");
 
@@ -83,7 +89,7 @@
   function setBusy(state) {
     busy = !!state;
     if (textSend) textSend.disabled = busy;
-    document.querySelectorAll("#jarvis-panel .jw-chip").forEach(function (chip) {
+    document.querySelectorAll("#jarvis-panel .jw-chip, #jarvis-panel .jw-prompt-card").forEach(function (chip) {
       chip.disabled = busy;
     });
   }
@@ -274,6 +280,27 @@
 
   function markHasContent() {
     if (jwBody) jwBody.classList.add("has-content");
+    if (jarvisPanel) jarvisPanel.classList.add("has-content");
+  }
+
+  function resetDialogToWelcome() {
+    if (currentRequestController) {
+      currentRequestController.abort();
+      currentRequestController = null;
+      setBusy(false);
+    }
+    _stopPlayback();
+    hideError();
+    clearPendingScreenshot();
+    if (chatFeed) chatFeed.innerHTML = "";
+    lastAssistantBubble = null;
+    if (jwBody) jwBody.classList.remove("has-content");
+    if (jarvisPanel) jarvisPanel.classList.remove("has-content");
+    setOrbCenter(true);
+    if (statusEl) setStatus("");
+    SESSION_ID = (window.crypto && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : ("s-" + Math.random().toString(36).slice(2) + Date.now().toString(36));
   }
 
 
@@ -378,7 +405,8 @@
       mediaRecorder.start();
       isRecording = true;
       setStatus("Говорите…", "recording");
-      pttBtn.classList.add("recording");
+      pttBtn.classList.add("recording", "listening");
+      if (inlineMicBtn) inlineMicBtn.classList.add("recording");
       setOrbCenter(true);
     }).catch(function () {
       showError("Нет доступа к микрофону. Разрешите доступ или используйте текстовый ввод.");
@@ -388,7 +416,8 @@
 
 
   function resetToIdleState() {
-    pttBtn.classList.remove("recording");
+    pttBtn.classList.remove("recording", "listening");
+    if (inlineMicBtn) inlineMicBtn.classList.remove("recording");
     setStatus("Зажмите кнопку и говорите");
     // Если запись отменилась (короткое/тихое нажатие) и ответ уже был
     // показан раньше — орб не должен зависать по центру поверх него.
@@ -433,6 +462,18 @@
   pttBtn.addEventListener("touchstart", function (e) { e.preventDefault(); startRecording(); }, { passive: false });
 
   pttBtn.addEventListener("touchend", function (e) { e.preventDefault(); stopRecording(); }, { passive: false });
+
+  if (inlineMicBtn) {
+    inlineMicBtn.addEventListener("mousedown", startRecording);
+    inlineMicBtn.addEventListener("mouseup", stopRecording);
+    inlineMicBtn.addEventListener("mouseleave", stopRecording);
+    inlineMicBtn.addEventListener("touchstart", function (e) { e.preventDefault(); startRecording(); }, { passive: false });
+    inlineMicBtn.addEventListener("touchend", function (e) { e.preventDefault(); stopRecording(); }, { passive: false });
+  }
+
+  if (newChatBtn) {
+    newChatBtn.addEventListener("click", resetDialogToWelcome);
+  }
 
 
 
@@ -721,7 +762,10 @@
 
     var lbl = document.createElement("div");
     lbl.className = "jw-msg-label";
-    lbl.textContent = "🤖 JARVIS";
+    var aiDot = document.createElement("span");
+    aiDot.className = "jw-ai-dot";
+    lbl.appendChild(aiDot);
+    lbl.appendChild(document.createTextNode("JARVIS"));
     bubble.appendChild(lbl);
 
     if (collapsedReasoningNode) {
@@ -1441,8 +1485,8 @@
     });
   }
 
-  // Чипы с готовыми вопросами — клик сразу отправляет вопрос тем же путём, что и ручной ввод.
-  document.querySelectorAll(".jw-chip").forEach(function (chip) {
+  // Чипы и карточки быстрого старта — клик сразу отправляет вопрос тем же путём, что и ручной ввод.
+  document.querySelectorAll(".jw-chip, .jw-prompt-card").forEach(function (chip) {
     chip.addEventListener("click", function () {
       if (busy) return;
       var q = chip.getAttribute("data-q");
@@ -1518,7 +1562,10 @@
         bubble.className = "jw-msg jw-msg-assistant";
         var lbl = document.createElement("div");
         lbl.className = "jw-msg-label";
-        lbl.textContent = "🤖 JARVIS · Анализ скриншота";
+        var shotDot = document.createElement("span");
+        shotDot.className = "jw-ai-dot";
+        lbl.appendChild(shotDot);
+        lbl.appendChild(document.createTextNode("JARVIS · Анализ скриншота"));
         bubble.appendChild(lbl);
         bubble.appendChild(renderToolCard("Анализ скриншота", d.analysis || {}));
         lastAssistantBubble = bubble;

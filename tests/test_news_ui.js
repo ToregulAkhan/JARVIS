@@ -28,7 +28,7 @@ test('news shows measured context, all headlines and literal untrusted text', ()
     market_reaction:{status:'ok',windows:[{change_pct:.8,hours:4}],reaction_type:'consistent',shared_news_count:2}}));
   const output = render({selected_news:news,selected_count:8,report:{cross_asset:{US10Y:{status:'ok',change:-8}},
     technical_period:{status:'unavailable'},factors:[{text:'Фактор',score:17.5}]}});
-  for (const text of ['US10Y -8.00 б.п.','Влияние: 17.5','+0.80% за 4ч','общая для 2','Новость 7 <img','DXY: нет данных'])
+  for (const text of ['US10Y (Доходн.)', '-8.00 б.п.', '17.5', '+0.80% за 4ч', 'общая для 2', 'Новость 7 <img', 'DXY (Доллар)', 'нет свежих торгов'])
     assert.ok(output.includes(text), text);
 });
 test('old news response still renders with unavailable reaction', () => {

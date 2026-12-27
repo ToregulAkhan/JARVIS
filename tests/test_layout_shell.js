@@ -150,7 +150,7 @@ test('стили: tokens → base → layout → clear → redesign-glass, шр�
   assert.ok(idx('tokens.css') < idx('base.css'));
   assert.ok(idx('base.css') < idx('layout.css'));
   assert.ok(idx('layout.css') < idx('components/clear.css'));
-  assert.ok(idx('redesign-glass.css?v=20261227i') > idx('components/trade-screens.css'));
+  assert.ok(idx('redesign-glass.css?v=20261227m') > idx('components/trade-screens.css'));
   assert.equal(idx('refinement.css'), -1);
   const tokens = fs.readFileSync(path.join(STATIC, 'css/tokens.css'), 'utf8');
   assert.match(tokens, /--font:\s*"Outfit",[^;]*system-ui/);
@@ -199,4 +199,16 @@ test('redesign-glass.css: скрывает [hidden] подвкладки и ду
   assert.ok(d.getElementById('hist-filter-tabs'), 'капсульные фильтры #hist-filter-tabs на месте');
   assert.match(glass, /\.glass-ribbon\s*\{/);
   assert.match(glass, /\.duel-bar\s*\{/);
+  assert.ok(d.querySelector('#jarvis-panel .jw-emblem'), 'эмблема J в шапке #jarvis-panel');
+  assert.ok(d.querySelector('#ptt .orb-core'), 'живая голосовая сфера .orb-core в #ptt');
+  assert.equal(d.querySelectorAll('#jarvis-panel .jw-prompt-card').length, 4, '4 карточки быстрого старта 2x2');
+  assert.match(glass, /#jarvis-panel\s+\.jw-chips[\s\S]*?flex-wrap:\s*nowrap\s*!important/);
+  assert.match(glass, /\.ne-bento\s*\{/);
+  assert.match(glass, /\.ne-span-8\s*\{/);
+  assert.match(glass, /\.ne-drivers-grid\s*\{/);
+  assert.match(glass, /\.ae-bento\s*\{/);
+  assert.match(glass, /\.ae-tf-ribbon\s*\{/);
+  assert.match(glass, /\.ae-seg-tabs\s*\{/);
+  assert.match(glass, /\.sk-shimmer\s*\{/);
+  assert.match(glass, /prefers-reduced-motion:\s*reduce/);
 });

@@ -638,28 +638,46 @@
     return upcomingManual.length ? (upcomingManual[0].title + " " + upcomingManual[0].date_local) : null;
   }
 
+  function makeAeEyebrow(text, tone) {
+    return mkEl("span", "ae-eyebrow" + (tone ? " " + tone : ""), text);
+  }
+
+  function makeAeBadge(text, variant, isMono) {
+    return mkEl("span", "ae-badge ae-badge-" + (variant || "muted") + (isMono ? " mono" : ""), text);
+  }
+
+  function fmtPriceUsd(v) {
+    if (typeof v !== "number" || !isFinite(v)) return "—";
+    return "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
   // Блок 5 «Какие новости впереди» — та же группировка одновременных
-  // релизов и тот же порядок (calendarDisplayItemsJs), что и раньше; события
-  // разложены по дням. Трейлер группы (реакция/общий вердикт) и «Толпа ждёт» —
-  // отдельными строками под событием.
+  // релизов и тот же порядок (calendarDisplayItemsJs), компактная карточка .ae-panel.
   function buildNewsBlock(a) {
-    var card = qCard(5, "Какие новости впереди");
+    var card = mkEl("section", "ae-panel ae-compact");
     var cal = a.calendar_impact;
+    var head = mkEl("div", "ae-verdict-head");
+    head.appendChild(makeAeEyebrow("Какие новости впереди"));
+    if (cal && cal.week_start_local && cal.week_end_local) {
+      head.appendChild(makeAeBadge(cal.week_start_local + " – " + cal.week_end_local, "muted", true));
+    }
+    card.appendChild(head);
+
     if (!cal) {
-      card.appendChild(mkEl("p", "ans", "Календарь событий недоступен"));
-      card.appendChild(mkEl("p", "sub", "Новостной риск: " + newsRiskRu(a.news_risk || "—")));
+      card.appendChild(mkEl("p", "ae-cal-lead ans", "Календарь событий недоступен"));
+      card.appendChild(mkEl("p", "ae-cal-sub sub", "Новостной риск: " + newsRiskRu(a.news_risk || "—")));
       return card;
     }
     var events = cal.events || [];
     var manual = cal.manual_events || [];
 
     if (!events.length && !manual.length) {
-      card.appendChild(mkEl("p", "ans", (cal.feed_has_week_data === false)
+      card.appendChild(mkEl("p", "ae-cal-lead ans", (cal.feed_has_week_data === false)
         ? "Календарь этой недели ещё не загружен"
         : "Важных событий на этой неделе нет"));
     } else {
       var next = firstUpcomingTitle(events, manual);
-      card.appendChild(mkEl("p", "ans", next ? ("Ближайшее — " + next + ".") : "Все события недели уже вышли."));
+      card.appendChild(mkEl("p", "ae-cal-lead ans", next ? ("Ближайшее — " + next + ".") : "Все события недели уже вышли."));
 
       var now = Date.now();
       var todayKey = kzDateKey(now);
@@ -704,15 +722,15 @@
       card.appendChild(days);
 
       if (events.some(function (ev) { return !!ev.crowd_sentiment; })) {
-        card.appendChild(mkEl("p", "foot", "Это мнение рынка по новостям, не прогноз Jarvis"));
+        card.appendChild(mkEl("p", "ae-cal-foot foot", "Это мнение рынка по новостям, не прогноз Jarvis"));
       }
     }
 
     if (cal.week_start_local && cal.week_end_local) {
-      card.appendChild(mkEl("p", "foot", "Неделя " + cal.week_start_local + " – " + cal.week_end_local + " · время Казахстана (GMT+5)"));
+      card.appendChild(mkEl("p", "ae-cal-foot foot", "Неделя " + cal.week_start_local + " – " + cal.week_end_local + " · время Казахстана (GMT+5)"));
     }
     if (cal.feed_stale && cal.feed_as_of_local) {
-      card.appendChild(mkEl("p", "foot", "Календарь от " + cal.feed_as_of_local + " (по Казахстану)"));
+      card.appendChild(mkEl("p", "ae-cal-foot foot", "Календарь от " + cal.feed_as_of_local + " (по Казахстану)"));
     }
     return card;
   }
@@ -815,39 +833,94 @@
     return parts.length ? parts : [line];
   }
 
+  // Поддерживаем и price (реальный API), и current_price (алиас).
+  function analysisPrice(a) {
+    if (typeof a.price === "number" && isFinite(a.price)) return a.price;
+    if (typeof a.current_price === "number" && isFinite(a.current_price)) return a.current_price;
+    return null;
+  }
+
+  // Поддерживаем и atr (реальный API), и atr_d1 (алиас).
+  function analysisAtr(a) {
+    if (typeof a.atr === "number" && isFinite(a.atr)) return a.atr;
+    if (typeof a.atr_d1 === "number" && isFinite(a.atr_d1)) return a.atr_d1;
+    return null;
+  }
+
+  // Разбирает текст market_closed_banner на последнюю цену и время свечи,
+  // чтобы не дублировать устаревший price и не рисовать огромный оранжевый овал.
+  function parseClosedBanner(banner) {
+    var clean = String(banner || "").replace(/^[^A-Za-zА-Яа-яЁё0-9]+/, "").trim();
+    var m = clean.match(/Последняя свеча:\s*([0-9]+(?:\.[0-9]+)?)\s*(?:·\s*(.+))?$/);
+    if (m) {
+      var parsedNum = parseFloat(m[1]);
+      return {
+        price: isFinite(parsedNum) ? parsedNum : null,
+        candleTime: m[2] ? m[2].trim() : null,
+        clean: clean
+      };
+    }
+    return { price: null, candleTime: null, clean: clean };
+  }
+
   // Зона, внутри которой стоит цена (low ≤ price ≤ high), если есть.
   function zoneAtPrice(a) {
-    if (typeof a.price !== "number") return null;
+    var cur = analysisPrice(a);
+    if (typeof cur !== "number") return null;
     var zs = a.zones || [];
     for (var i = 0; i < zs.length; i++) {
-      if (zs[i].low <= a.price && a.price <= zs[i].high) return zs[i];
+      if (zs[i].low <= cur && cur <= zs[i].high) return zs[i];
     }
     return null;
   }
 
   var STRENGTH_GEN_RU = { "сильная": "сильной", "средняя": "средней", "слабая": "слабой" };
 
-  // Блок 1 «Что сейчас» — тёмная карточка. market_closed_banner заменяет
-  // цену целиком (одна плашка, без отдельной крупной цены), как и раньше.
+  // СЕКЦИЯ 1 (слева, 7 колонок) — Hero «Что сейчас с золотом» + визуальная шкала диапазона.
   function buildNowBlock(a) {
     var isGold = !a.asset || a.asset === "XAUUSD";
-    var card = qCard(1, "Что сейчас с " + (isGold ? "золотом" : a.asset), "s6 now");
+    var card = mkEl("section", "ae-panel ae-hero ae-span-7 now");
+    var head = mkEl("div", "ae-verdict-head");
+    head.appendChild(makeAeEyebrow("Что сейчас с " + (isGold ? "золотом" : a.asset)));
 
-    if (a.market_closed_banner) {
-      card.appendChild(mkEl("div", "closed", a.market_closed_banner));
+    var closedInfo = a.market_closed_banner ? parseClosedBanner(a.market_closed_banner) : null;
+    if (closedInfo) {
+      var closedBadge = makeAeBadge("Рынок закрыт · Выходные", "warn", false);
+      closedBadge.className += " closed";
+      head.appendChild(closedBadge);
     } else {
-      var price = mkEl("div", "price", a.price != null ? fmtPrice(a.price) : "—");
-      var small = (a.asset || MENU_ASSET) + (a.price_time_utc ? " · свеча " + a.price_time_utc : "");
-      price.appendChild(mkEl("small", null, small));
-      card.appendChild(price);
+      var srcBadgeText = a.data_source === "yfinance" ? "Онлайн · Yahoo GC=F" : "Онлайн · Twelve Data";
+      head.appendChild(makeAeBadge(srcBadgeText, "profit", false));
+    }
+    card.appendChild(head);
+
+    var curPrice = analysisPrice(a);
+    var displayPrice = closedInfo ? closedInfo.price : curPrice;
+
+    var priceRow = mkEl("div", "ae-hero-price-row");
+    var priceWrap = mkEl("div", "ae-hero-price-col");
+    if (displayPrice !== null) {
+      priceWrap.appendChild(mkEl("div", "ae-big-price mono", fmtPriceUsd(displayPrice)));
+    } else if (closedInfo) {
+      priceWrap.appendChild(mkEl("div", "ae-closed-banner", closedInfo.clean));
+    } else {
+      priceWrap.appendChild(mkEl("div", "ae-big-price mono", "—"));
     }
 
-    // Фраза из существующих полей: зона под ценой + структура D1 и 1H.
+    // Одна читаемая строка под ценой: свеча / текущая зона + структура D1 и 1H.
     var parts = [];
+    if (closedInfo) {
+      parts.push(closedInfo.candleTime
+        ? ("Рынок закрыт (выходные) · последняя свеча " + closedInfo.candleTime + ". ")
+        : (closedInfo.clean + " "));
+    } else if (a.price_time_utc) {
+      parts.push("Последняя свеча " + a.price_time_utc + " · ");
+    }
+
     var z = zoneAtPrice(a);
     if (z) {
       var strength = STRENGTH_GEN_RU[z.strength] ? STRENGTH_GEN_RU[z.strength] + " " : "";
-      parts.push("Цена стоит ", { b: "внутри " + strength + "зоны" },
+      parts.push("цена стоит ", { b: "внутри " + strength + "зоны" },
         (z.timeframe ? " (" + tfLabelRu(z.timeframe) + ")" : "") + " " + fmtPrice(z.low) + "–" + fmtPrice(z.high) + ". ");
     }
     var st = a.structures || {};
@@ -856,7 +929,49 @@
     if (st["1H"]) tfBits.push("1H — " + structureLabelRu(st["1H"]));
     if (tfBits.length) parts.push(tfBits.join(", ") + ".");
     if (!parts.length) parts.push("Подробный разбор — в блоках ниже.");
-    card.appendChild(richP("say", parts));
+    priceWrap.appendChild(richP("ae-big-price-sub say", parts));
+    priceRow.appendChild(priceWrap);
+    card.appendChild(priceRow);
+
+    // Визуальная шкала диапазона (.ae-range-box), если есть границы сценариев и цена.
+    var scenarios = a.scenarios || [];
+    var bounds = scenarioBoundaries(scenarios);
+    var gaugePrice = displayPrice !== null ? displayPrice : curPrice;
+    if (bounds && gaugePrice !== null && bounds.hi > bounds.lo) {
+      var hasBull = scenarios.some(function (s) { return s.bias === "bullish"; });
+      var hasBear = scenarios.some(function (s) { return s.bias === "bearish"; });
+      var rawPct = ((gaugePrice - bounds.lo) / (bounds.hi - bounds.lo)) * 100;
+      var clampedPct = Math.max(2, Math.min(98, rawPct));
+      var pctRound = Math.max(0, Math.min(100, Math.round(rawPct)));
+
+      var rangeBox = mkEl("div", "ae-range-box");
+      var labels = mkEl("div", "ae-range-labels mono");
+      labels.appendChild(mkEl("span", "ae-text-profit", "Поддержка " + fmtPrice(bounds.lo)));
+      labels.appendChild(mkEl("span", "ae-text-accent", "Внутри диапазона · " + pctRound + "%"));
+      labels.appendChild(mkEl("span", "ae-text-loss", "Сопротивление " + fmtPrice(bounds.hi)));
+      rangeBox.appendChild(labels);
+
+      var track = mkEl("div", "ae-range-track");
+      if (z && z.high >= bounds.lo && z.low <= bounds.hi) {
+        var zLeft = Math.max(0, Math.min(100, ((z.low - bounds.lo) / (bounds.hi - bounds.lo)) * 100));
+        var zRight = Math.max(0, Math.min(100, ((z.high - bounds.lo) / (bounds.hi - bounds.lo)) * 100));
+        var band = mkEl("div", "ae-range-zone-band");
+        band.style.left = zLeft.toFixed(1) + "%";
+        band.style.width = Math.max(4, zRight - zLeft).toFixed(1) + "%";
+        track.appendChild(band);
+      }
+      var pin = mkEl("div", "ae-range-pin");
+      pin.style.left = clampedPct.toFixed(1) + "%";
+      track.appendChild(pin);
+      rangeBox.appendChild(track);
+
+      var trigs = mkEl("div", "ae-range-triggers mono");
+      trigs.appendChild(mkEl("span", null, "↓ Закрытие ниже " + fmtPrice(bounds.lo) + (hasBear ? " → медвежий" : " → выход вниз")));
+      trigs.appendChild(mkEl("span", null, "↑ Закрытие выше " + fmtPrice(bounds.hi) + (hasBull ? " → бычий" : " → выход вверх")));
+      rangeBox.appendChild(trigs);
+      card.appendChild(rangeBox);
+    }
+
     return card;
   }
 
@@ -874,41 +989,122 @@
     return ru.replace(/^[^A-Za-zА-Яа-яЁё0-9]+/, "") || "—";
   }
 
-  // Блок 2 «Что делать»: бейдж вердикта, причина крупно и список причин
-  // из существующих полей (согласованность ТФ, контекст, ближайшее событие).
+  function makeKvRow(key, val, valCls) {
+    var row = mkEl("div", "ae-kv-row");
+    row.appendChild(mkEl("span", "ae-kv-key", key));
+    row.appendChild(mkEl("span", "ae-kv-val" + (valCls ? " " + valCls : ""), val));
+    return row;
+  }
+
+  // СЕКЦИЯ 1 (справа, 5 колонок) — Карточка вердикта «Что делать».
   function buildTodoBlock(a) {
-    var card = qCard(2, "Что делать");
-    var todo = mkEl("div", "todo");
-    todo.appendChild(mkEl("div", "badge " + verdictClass(a.verdict_label), verdictBadgeText(a.verdict_label)));
-    var body = mkEl("div");
-    if (a.verdict_reason) body.appendChild(mkEl("p", "ans", a.verdict_reason));
+    var card = mkEl("section", "ae-panel ae-span-5");
+    var vCls = verdictClass(a.verdict_label);
+    var eyebrowTone = vCls === "good" ? "profit" : "warn";
 
-    var reasons = [];
+    var head = mkEl("div", "ae-verdict-head");
+    head.appendChild(makeAeEyebrow("Что делать", eyebrowTone));
+    var pill = mkEl("span", "ae-verdict-pill badge " + vCls, verdictBadgeText(a.verdict_label));
+    head.appendChild(pill);
+    card.appendChild(head);
+
+    if (a.verdict_reason) {
+      card.appendChild(mkEl("h2", "ae-verdict-title ans", capitalizeRu(a.verdict_reason)));
+    }
+
+    var kv = mkEl("div", "ae-kv-list why");
+    var hasKv = false;
+
     if (a.alignment_text) {
-      reasons.push("Согласованность ТФ: " + alignmentTextRu(a.alignment_text) +
-        alignmentBreakdownSuffixRu(a.structures, overallBiasFromAlignmentText(a.alignment_text)));
+      var overallBias = overallBiasFromAlignmentText(a.alignment_text);
+      var alignFull = alignmentTextRu(a.alignment_text) + alignmentBreakdownSuffixRu(a.structures, overallBias);
+      var alignCls = overallBias === "bullish" ? "mono ae-text-profit" : (overallBias === "bearish" ? "mono ae-text-loss" : "mono ae-text-warn");
+      kv.appendChild(makeKvRow("Согласованность ТФ", alignFull, alignCls));
+      hasKv = true;
     }
-    if (a.premium_discount || a.momentum_label) {
-      reasons.push("Контекст: " + buildContextChips(a).join(" · "));
-    }
-    var eventLine = nearestEventLine(a.calendar_impact, Date.now());
-    if (eventLine) reasons.push(eventLine);
 
-    if (reasons.length) {
-      var ul = mkEl("ul", "why");
-      reasons.forEach(function (r) { ul.appendChild(mkEl("li", null, r)); });
-      body.appendChild(ul);
-    } else if (!a.verdict_reason) {
-      body.appendChild(mkEl("p", "empty-note", "Причины вердикта в ответе анализа не указаны."));
+    if (a.premium_discount || a.momentum_label) {
+      var pdRu = PREMIUM_DISCOUNT_RU[a.premium_discount] || a.premium_discount || "—";
+      if (a.premium_discount_source_tf) {
+        pdRu = pdRu + " (" + a.premium_discount_source_tf + ", от последнего импульса)";
+      }
+      var pdKey = a.premium_discount_source_tf ? ("Контекст (" + a.premium_discount_source_tf + ")") : "Контекст";
+      kv.appendChild(makeKvRow(pdKey, capitalizeRu(pdRu), ""));
+
+      var momRu = MOMENTUM_RU[a.momentum_label] || a.momentum_label || "—";
+      var momFull = capitalizeRu(momRu) + (a.divergence_text ? (" · " + divergenceLabelRu(a.divergence_text)) : "");
+      var momCls = /bullish/i.test(a.momentum_label || "") ? "ae-text-profit" : (/bearish/i.test(a.momentum_label || "") ? "ae-text-loss" : "");
+      kv.appendChild(makeKvRow("Импульс и дивергенция", momFull, momCls));
+
+      var confVal = a.confluence_text ? "Есть подтверждение" : "Нет подтверждения";
+      kv.appendChild(makeKvRow("Confluence зоны", confVal, a.confluence_text ? "ae-text-profit" : "ae-text-muted"));
+      hasKv = true;
     }
-    todo.appendChild(body);
-    card.appendChild(todo);
+
+    var eventLine = nearestEventLine(a.calendar_impact, Date.now());
+    if (eventLine) {
+      kv.appendChild(makeKvRow("Ближайшее событие", eventLine, "ae-text-warn"));
+      hasKv = true;
+    }
+
+    if (hasKv) {
+      card.appendChild(kv);
+    } else if (!a.verdict_reason) {
+      card.appendChild(mkEl("p", "empty-note", "Причины вердикта в ответе анализа не указаны."));
+    }
     return card;
+  }
+
+  // СЕКЦИЯ 2 — Горизонтальная лента таймфреймов (1W..15M) + ATR (D1).
+  var TF_META_LIST = [
+    { key: "Weekly", name: "Неделя", code: "1W" },
+    { key: "Daily",  name: "День",   code: "1D" },
+    { key: "4H",     name: "4 часа", code: "4H" },
+    { key: "1H",     name: "1 час",  code: "1H" },
+    { key: "15M",    name: "15 мин", code: "15M" }
+  ];
+
+  function buildTimeframeRibbon(a) {
+    var atrVal = analysisAtr(a);
+    var hasAtr = atrVal !== null;
+    var ribbon = mkEl("div", "ae-tf-ribbon" + (hasAtr ? "" : " no-atr"));
+
+    TF_META_LIST.forEach(function (tf) {
+      var raw = (a.structures && a.structures[tf.key]) || "Range";
+      var tone = structureTone(raw);
+      var cellCls = "ae-tf-cell" + (tone === "bear" ? " bear" : (tone === "bull" ? " bull" : ""));
+      var cell = mkEl("div", cellCls);
+
+      var top = mkEl("div", "ae-tf-top");
+      top.appendChild(mkEl("span", null, tf.name));
+      top.appendChild(mkEl("span", "mono" + (tone === "bear" ? " ae-text-loss" : (tone === "bull" ? " ae-text-profit" : "")), tf.code));
+      cell.appendChild(top);
+
+      var arrow = tone === "bull" ? "↑ " : (tone === "bear" ? "↓ " : "— ");
+      var stateCls = "ae-tf-state" + (tone === "bear" ? " ae-text-loss" : (tone === "bull" ? " ae-text-profit" : ""));
+      cell.appendChild(mkEl("div", stateCls, arrow + capitalizeRu(structureLabelRu(raw))));
+
+      var ago = (a.recency && a.recency[tf.key]) || 0;
+      cell.appendChild(mkEl("div", "ae-tf-meta mono", recencyRu(ago)));
+      ribbon.appendChild(cell);
+    });
+
+    if (hasAtr) {
+      var atrCell = mkEl("div", "ae-tf-cell atr");
+      var atrTop = mkEl("div", "ae-tf-top");
+      atrTop.appendChild(mkEl("span", null, "ATR (D1)"));
+      atrTop.appendChild(mkEl("span", "ae-text-accent", "Волат."));
+      atrCell.appendChild(atrTop);
+      atrCell.appendChild(mkEl("div", "ae-tf-state mono ae-text-accent", "$" + atrVal.toFixed(2)));
+      atrCell.appendChild(mkEl("div", "ae-tf-meta", "средний дневной ход"));
+      ribbon.appendChild(atrCell);
+    }
+
+    return ribbon;
   }
 
   // --- Сопоставление OB/FVG/ликвидности с зонами (п.3): попадает в зону
   // (или в пределах 0.3xATR) -> инлайн-метка; иначе -> отдельная строка.
-  // Зеркалит _match_ob_fvg_liquidity из market_analysis.py.
   function rangeNearZone(zone, lo, hi, atr) {
     var pad = atr ? 0.3 * atr : 0;
     return !(zone.high + pad < lo || zone.low - pad > hi);
@@ -973,12 +1169,6 @@
     return { tagMap: tagMap, extras: extras };
   }
 
-  // $/% дистанция, или «📍 цена в зоне»/«📍 цена у зоны». «в зоне» —
-  // когда цена буквально внутри [low, high]; «у зоны» — когда снаружи,
-  // но в пределах 0.3xATR(D1) от ближнего края (настолько малая
-  // дистанция сама по себе шум, не полезное число, п.3). Проценты <
-  // 0.1% — 2 знака, иначе 1. Зеркалит _format_distance_segment из
-  // market_analysis.py.
   function formatDistanceSegment(delta, currentPrice, atr, inside) {
     if (inside) return "цена в зоне";
     var atZoneThreshold = atr ? 0.3 * atr : currentPrice * 0.0008;
@@ -993,29 +1183,7 @@
     return word ? (word.charAt(0).toUpperCase() + word.slice(1)) : "—";
   }
 
-  // Строка лесенки уровней (.lv + .zone-row): цена · пояснение · дистанция.
-  function lvRow(cls, p, w, d) {
-    var extra = (cls ? " " + cls : "") + (cls === "here" ? " spot" : "");
-    var row = mkEl("div", "lv zone-row" + extra);
-    row.appendChild(mkEl("span", "p mono", p));
-    row.appendChild(mkEl("span", "w", w));
-    row.appendChild(mkEl("span", "d mono", d || ""));
-    return row;
-  }
-
-  // OB/FVG/ликвидность, не попавшие ни в одну зону — та же строка, что у
-  // зоны, чтобы сортировалась и читалась рядом с ними.
-  function buildExtraRow(item, currentPrice, atr, cls) {
-    var rng = (item.low === item.high) ? fmtPrice(item.low) : (fmtPrice(item.low) + "–" + fmtPrice(item.high));
-    var w = (item.icon ? item.icon + " " : "") + item.label + (item.timeframe ? " · " + tfLabelRu(item.timeframe) : "");
-    var inside = item.low <= currentPrice && currentPrice <= item.high;
-    return lvRow(cls, rng, w, formatDistanceSegment(zoneDistance(item, currentPrice), currentPrice, atr, inside));
-  }
-
-  // Зона: диапазон; сила + таймфрейм/касания/N-ТФ/flip/теги/🔄 в пояснении;
-  // дистанция от ближнего края справа. Зоны разворота — инлайн 🔄.
-  // Метки зоны: сила, ТФ, касания, N ТФ, flip, OB/FVG/ликвидность,
-  // ⚠️уязвимая, 🔄 — общие для строки зоны и строки «цена здесь».
+  // Метки зоны (общие для лестницы и строки «цена здесь»).
   function zoneMetaParts(z, isReversal, tags) {
     var subParts = [capitalizeRu(z.strength) + " зона"];
     if (z.timeframe) subParts.push(tfLabelRu(z.timeframe));
@@ -1028,11 +1196,58 @@
     return subParts;
   }
 
+  // Чистая 3-колоночная строка лестницы уровней (.ae-ladder-row).
+  function buildLadderRow(cls, rangeText, descLine, miniTags, distText, isStrong) {
+    var row = mkEl("div", "ae-ladder-row " + cls);
+    row.appendChild(mkEl("div", "ae-ladder-price mono", rangeText));
+
+    var descCol = mkEl("div", "ae-ladder-desc");
+    descCol.appendChild(mkEl("div", "ae-ladder-desc-main", descLine));
+    if (miniTags && miniTags.length) {
+      var tagsWrap = mkEl("div", "ae-ladder-tags");
+      miniTags.forEach(function (t) {
+        var isStrongTag = isStrong && t === "Сильная";
+        tagsWrap.appendChild(mkEl("span", "ae-mini-tag" + (isStrongTag ? " strong" : ""), t));
+      });
+      descCol.appendChild(tagsWrap);
+    }
+    row.appendChild(descCol);
+
+    var badgeVariant = cls === "res" ? "loss" : "profit";
+    row.appendChild(makeAeBadge(distText || "", badgeVariant, true));
+    return row;
+  }
+
+  function buildExtraRow(item, currentPrice, atr, cls) {
+    var rng = (item.low === item.high) ? fmtPrice(item.low) : (fmtPrice(item.low) + "–" + fmtPrice(item.high));
+    var desc = (item.icon ? item.icon + " " : "") + item.label + (item.timeframe ? " · " + tfLabelRu(item.timeframe) : "");
+    var inside = item.low <= currentPrice && currentPrice <= item.high;
+    return buildLadderRow(cls, rng, desc, [], formatDistanceSegment(zoneDistance(item, currentPrice), currentPrice, atr, inside), false);
+  }
+
   function buildZoneRow(z, currentPrice, isReversal, tags, atr, cls) {
-    var subParts = zoneMetaParts(z, isReversal, tags);
+    var isStrong = String(z.strength || "").toLowerCase() === "сильная";
+    var baseDesc = [capitalizeRu(z.strength) + " зона"];
+    if (z.timeframe) baseDesc.push(tfLabelRu(z.timeframe));
+    baseDesc.push(touchesRu(z.touches));
+
+    var miniTags = [];
+    if (isStrong) miniTags.push("Сильная");
+    var tfConfirmations = z.tf_confirmations || 1;
+    if (tfConfirmations >= 2) miniTags.push(tfConfirmations + " ТФ");
+    if (z.retested) miniTags.push("flip");
+    if (tags && tags.length) miniTags = miniTags.concat(tags);
+    if (isReversal) miniTags.push("🔄");
+
     var inside = z.low <= currentPrice && currentPrice <= z.high;
-    return lvRow(cls, fmtPrice(z.low) + "–" + fmtPrice(z.high), subParts.join(" · "),
-      formatDistanceSegment(zoneDistance(z, currentPrice), currentPrice, atr, inside));
+    return buildLadderRow(
+      cls,
+      fmtPrice(z.low) + "–" + fmtPrice(z.high),
+      baseDesc.join(" · "),
+      miniTags,
+      formatDistanceSegment(zoneDistance(z, currentPrice), currentPrice, atr, inside),
+      isStrong
+    );
   }
 
   // Границы развилки: range_low/range_high сценария боковика; если его нет —
@@ -1047,8 +1262,6 @@
     return null;
   }
 
-  var BIAS_CLASS = { bearish: "bear", bullish: "bull", range: "flat", reversal: "alt" };
-
   // Сценарий с наибольшим весом (первый при равенстве).
   function leadScenario(scenarios) {
     var lead = null;
@@ -1059,95 +1272,131 @@
     return lead;
   }
 
-  function buildScenarioCard(s, isLead) {
-    var card = mkEl("div", "if scenario-card " + (BIAS_CLASS[s.bias] || "flat") + (isLead ? " lead top-pick" : ""));
-    var h = mkEl("div", "h");
-    h.appendChild(mkEl("b", null, s.name || "—"));
-    h.appendChild(mkEl("span", "mono", (s.probability != null ? s.probability : "—") + "%"));
-    card.appendChild(h);
-    var meter = mkEl("div", "meter prob-track");
-    var bar = mkEl("i", "prob-fill");
-    bar.style.width = (typeof s.probability === "number" ? Math.max(0, Math.min(100, s.probability)) : 0) + "%";
-    meter.appendChild(bar);
-    card.appendChild(meter);
-    card.appendChild(mkEl("p", null, "Триггер: " + (s.trigger || "—")));
+  function buildScenarioCard(s, isLead, isDominant, maxProb) {
+    var domCls = "";
+    if (isDominant) {
+      if (s.bias === "bearish") domCls = " dominant-bear";
+      else if (s.bias === "bullish") domCls = " dominant-bull";
+      else if (s.bias === "range") domCls = " dominant-range";
+    }
+    var card = mkEl("article", "ae-sc-card" + domCls + (isLead ? " lead" : ""));
+
+    var top = mkEl("div", "ae-sc-top");
+    top.appendChild(mkEl("div", "ae-sc-name", s.name || "—"));
+    var pctTone = s.bias === "bearish" ? "ae-text-loss"
+      : (s.bias === "bullish" ? "ae-text-profit"
+      : (s.bias === "range" ? "ae-text-warn" : "ae-text-muted"));
+    top.appendChild(mkEl("div", "ae-sc-pct mono " + pctTone, (s.probability != null ? s.probability : "—") + "%"));
+    card.appendChild(top);
+
+    var barTrack = mkEl("div", "ae-sc-bar-track");
+    var barFill = mkEl("div", "ae-sc-bar-fill " + (s.bias || "alt"));
+    var barPct = (typeof s.probability === "number" && maxProb > 0)
+      ? Math.max(12, Math.min(100, Math.round((s.probability / maxProb) * 100)))
+      : 0;
+    barFill.style.width = barPct + "%";
+    barTrack.appendChild(barFill);
+    card.appendChild(barTrack);
+
+    var meta = mkEl("div", "ae-sc-meta");
+    meta.appendChild(richP(null, ["Триггер: ", { b: s.trigger || "—" }]));
     if (s.bias === "range") {
-      // Диапазон: только границы, никаких «целей» — текущая цена не
-      // должна показываться как цель.
-      card.appendChild(richP(null, ["Границы: ", { b: fmtPrice(s.range_low) + "–" + fmtPrice(s.range_high) }]));
-      card.appendChild(mkEl("p", null,
+      meta.appendChild(richP(null, ["Границы: ", { b: fmtPrice(s.range_low) + "–" + fmtPrice(s.range_high) }]));
+      meta.appendChild(mkEl("p", null,
         "Отмена сценария: закрытие ниже " + fmtPrice(s.range_low) + " или выше " + fmtPrice(s.range_high)));
     } else {
-      card.appendChild(richP(null, ["Цель 1: ", { b: fmtTarget(s.target1, s.target1_by_atr) },
+      meta.appendChild(richP(null, ["Цель 1: ", { b: fmtTarget(s.target1, s.target1_by_atr) },
         " · Цель 2: ", { b: fmtTarget(s.target2, s.target2_by_atr) }]));
-      card.appendChild(mkEl("p", null, "Отмена сценария: " + fmtPrice(s.invalidation)));
+      meta.appendChild(mkEl("p", null, "Отмена сценария: " + fmtPrice(s.invalidation)));
     }
+    card.appendChild(meta);
     return card;
   }
 
-  // Блок 4 «Что может произойти» — сценарии с весами, лидер выделен.
+  // СЕКЦИЯ 3 (справа, 6 колонок) — «Что может произойти» (2×2 матрица сценариев).
   function buildScenariosBlock(a) {
-    var card = qCard(4, "Что может произойти");
+    var card = mkEl("section", "ae-panel ae-span-6");
+    var head = mkEl("div", "ae-verdict-head");
+    head.appendChild(makeAeEyebrow("Что может произойти"));
+    head.appendChild(makeAeBadge("Вес сценариев", "muted", false));
+    card.appendChild(head);
+
     var scenarios = a.scenarios || [];
     if (!scenarios.length) {
-      card.appendChild(mkEl("p", "ans", "Сценарии пока не сформированы"));
+      card.appendChild(mkEl("p", "ae-subhead ans", "Сценарии пока не сформированы"));
       return card;
     }
+
     var lead = leadScenario(scenarios);
-    if (lead) {
-      card.appendChild(mkEl("p", "ans", "Больший вес — «" + (lead.name || "—") + "» (" + lead.probability + "%)" +
+    var maxProb = lead && typeof lead.probability === "number" ? lead.probability : 0;
+    var tiedLeaders = maxProb > 0
+      ? scenarios.filter(function (s) { return s.probability === maxProb; })
+      : [];
+
+    if (tiedLeaders.length === 2) {
+      card.appendChild(mkEl("p", "ae-subhead ans",
+        "Больший вес делят «" + (tiedLeaders[0].name || "—") + "» и «" + (tiedLeaders[1].name || "—") +
+        "» (по " + maxProb + "%)."));
+    } else if (lead) {
+      card.appendChild(mkEl("p", "ae-subhead ans",
+        "Больший вес — «" + (lead.name || "—") + "» (" + lead.probability + "%)" +
         (lead.trigger ? ": " + lead.trigger : "") + "."));
     }
-    var ifs = mkEl("div", "ifs scenario-grid");
-    scenarios.forEach(function (s) { ifs.appendChild(buildScenarioCard(s, s === lead)); });
-    card.appendChild(ifs);
-    card.appendChild(mkEl("p", "foot", "Проценты — оценка веса сценария, не статистическая вероятность."));
-    if (a.scenarios_ai_summary) card.appendChild(mkEl("p", "sub", a.scenarios_ai_summary));
+
+    var grid = mkEl("div", "ae-scenarios-grid");
+    scenarios.forEach(function (s) {
+      var isDom = maxProb > 0 && s.probability === maxProb;
+      grid.appendChild(buildScenarioCard(s, s === lead, isDom, maxProb));
+    });
+    card.appendChild(grid);
+
+    card.appendChild(mkEl("p", "ae-sc-foot foot", "Проценты — оценка веса сценария, не статистическая вероятность."));
+    if (a.scenarios_ai_summary) card.appendChild(mkEl("p", "ae-sc-summary sub", a.scenarios_ai_summary));
     return card;
   }
 
-  // Блок 3 «Где важные уровни» — лесенка: сопротивления выше, границы
-  // развилки, текущая цена, поддержки ниже. Те же данные/фильтр (5×ATR)/
-  // сортировка/лимит 4 на сторону, что и раньше. Всё через mkEl/textContent.
+  // СЕКЦИЯ 3 (слева, 6 колонок) — «Где важные уровни» (чистая лестница уровней).
   function buildLevelsBlock(a) {
-    var card = qCard(3, "Где важные уровни");
+    var card = mkEl("section", "ae-panel ae-span-6");
     var zones = a.zones || [];
     var vulnerable = a.vulnerable_zones || [];
     var reversal = a.reversal_zones || [];
-    var bounds = scenarioBoundaries(a.scenarios || []);
     var scen = a.scenarios || [];
+    var bounds = scenarioBoundaries(scen);
     var hasBull = scen.some(function (s) { return s.bias === "bullish"; });
     var hasBear = scen.some(function (s) { return s.bias === "bearish"; });
 
+    var head = mkEl("div", "ae-verdict-head");
+    head.appendChild(makeAeEyebrow("Где важные уровни"));
     if (bounds) {
-      card.appendChild(mkEl("p", "ans", "Две границы решают всё: " + fmtPrice(bounds.lo) + " снизу и " + fmtPrice(bounds.hi) + " сверху."));
+      head.appendChild(makeAeBadge(fmtPrice(bounds.lo) + " — " + fmtPrice(bounds.hi), "muted", true));
+    }
+    card.appendChild(head);
+
+    if (bounds) {
+      card.appendChild(mkEl("p", "ae-subhead ans",
+        "Две границы решают всё: " + fmtPrice(bounds.lo) + " снизу и " + fmtPrice(bounds.hi) + " сверху."));
     } else if (zones.length) {
-      card.appendChild(mkEl("p", "ans", "Ближайшие зоны выше и ниже цены."));
+      card.appendChild(mkEl("p", "ae-subhead ans", "Ближайшие зоны выше и ниже цены."));
     }
     if (!zones.length && !bounds) {
-      card.appendChild(mkEl("p", "ans", "Зон рядом с ценой нет"));
+      card.appendChild(mkEl("p", "ae-subhead ans", "Зон рядом с ценой нет"));
       return card;
     }
 
-    var currentPrice = a.price || 0;
-    var atr = a.atr;
+    var currentPrice = analysisPrice(a) || 0;
+    var atr = analysisAtr(a);
     var reversalKeys = {};
     reversal.forEach(function (z) { reversalKeys[zoneKey(z)] = true; });
     var vulnerableKeys = {};
     vulnerable.forEach(function (z) { vulnerableKeys[zoneKey(z)] = true; });
 
-    // Только зоны в пределах 5xATR(D1) от цены (п.3) — несколько близких
-    // уровней лучше стены далёких (например -13%), не имеющих значения.
     var maxListDist = atr ? 5 * atr : currentPrice * 0.05;
     var nearby = zones.filter(function (z) { return Math.abs(zoneDistance(z, currentPrice)) <= maxListDist; });
 
-    // OB/FVG/ликвидность, попавшие в зону/рядом — инлайн-метка; остальные —
-    // отдельная строка, в общем пуле с зонами для сортировки и лимита 4/сторона.
     var matched = matchObFvgLiquidity(nearby, a, atr);
     var extras = matched.extras.filter(function (e) { return Math.abs(zoneDistance(e, currentPrice)) <= maxListDist; });
 
-    // Зона, внутри которой цена, показывается только в строке «цена здесь»
-    // ниже — в списках сопротивлений/поддержек её не дублируем.
     var here = zoneAtPrice(a);
     var hereKey = here ? zoneKey(here) : null;
     var listed = hereKey ? nearby.filter(function (z) { return zoneKey(z) !== hereKey; }) : nearby;
@@ -1157,7 +1406,6 @@
 
     function zoneTags(z) {
       var tags = (matched.tagMap[zoneKey(z)] || []).slice();
-      // Инлайн-метка «⚠️уязвимая» вместо отдельной секции.
       if (vulnerableKeys[zoneKey(z)]) tags.push("⚠️уязвимая");
       return tags;
     }
@@ -1169,50 +1417,55 @@
       return buildExtraRow(entry.item, currentPrice, atr, cls);
     }
 
-    // Разделение выше/ниже цены, ближайший край первым, максимум 4 на сторону.
-    // Выше цены — сверху вниз от дальней к ближней, как на графике.
     var above = pool.filter(function (e) { return e.item.mid > currentPrice; })
       .sort(function (x, y) { return Math.abs(zoneDistance(x.item, currentPrice)) - Math.abs(zoneDistance(y.item, currentPrice)); }).slice(0, 4);
     var below = pool.filter(function (e) { return e.item.mid < currentPrice; })
       .sort(function (x, y) { return Math.abs(zoneDistance(x.item, currentPrice)) - Math.abs(zoneDistance(y.item, currentPrice)); }).slice(0, 4);
 
-    var lad = mkEl("div", "lad zone-ladder");
+    var lad = mkEl("div", "ae-ladder-wrap lad");
     if (above.length) {
-      lad.appendChild(mkEl("div", "lad-h r", "Выше цены — сопротивление (там продают)"));
-      above.slice().reverse().forEach(function (entry) { lad.appendChild(renderPoolRow(entry, "res")); });
+      lad.appendChild(mkEl("div", "ae-ladder-group-label ae-text-loss", "Выше цены — сопротивление (там продают)"));
+      var resList = mkEl("div", "ae-ladder-list");
+      above.slice().reverse().forEach(function (entry) { resList.appendChild(renderPoolRow(entry, "res")); });
+      lad.appendChild(resList);
     }
     if (bounds) {
-      lad.appendChild(richP("trg", ["закрытие выше ", { b: fmtPrice(bounds.hi) },
+      lad.appendChild(richP("ae-trigger-line trg", ["↑ закрытие выше ", { b: fmtPrice(bounds.hi) },
         hasBull ? " → бычий сценарий" : " → выход из диапазона вверх"]));
     }
-    // Зона под ценой убрана из списков — её метки показываем здесь.
-    var hereText = "цена здесь" + (here ? " · внутри зоны " + fmtPrice(here.low) + "–" + fmtPrice(here.high) +
-      " · " + zoneMetaParts(here, !!reversalKeys[hereKey], zoneTags(here)).join(" · ") : "");
-    lad.appendChild(lvRow("here", fmtPrice(currentPrice), hereText, ""));
+
+    // Светящаяся полоса текущей цены (.ae-price-here-band)
+    var hereBand = mkEl("div", "ae-price-here-band here");
+    var hereLeft = mkEl("div", "ae-price-here-left");
+    hereLeft.appendChild(mkEl("span", "ae-pulse-dot"));
+    hereLeft.appendChild(mkEl("strong", "mono ae-here-price", fmtPrice(currentPrice)));
+    var hereText = "цена здесь" + (here ? (" · внутри зоны " + fmtPrice(here.low) + "–" + fmtPrice(here.high) +
+      " · " + zoneMetaParts(here, !!reversalKeys[hereKey], zoneTags(here)).join(" · ")) : "");
+    hereLeft.appendChild(mkEl("span", "ae-here-meta", hereText));
+    hereBand.appendChild(hereLeft);
+    if (here) {
+      var badgeBits = [touchesRu(here.touches)];
+      if (here.retested) badgeBits.push("flip");
+      hereBand.appendChild(makeAeBadge(badgeBits.join(" · "), "accent", true));
+    }
+    lad.appendChild(hereBand);
+
     if (bounds) {
-      lad.appendChild(richP("trg", ["закрытие ниже ", { b: fmtPrice(bounds.lo) },
+      lad.appendChild(richP("ae-trigger-line trg", ["↓ закрытие ниже ", { b: fmtPrice(bounds.lo) },
         hasBear ? " → медвежий сценарий" : " → выход из диапазона вниз"]));
     }
     if (below.length) {
-      lad.appendChild(mkEl("div", "lad-h g", "Ниже цены — поддержка (там покупают)"));
-      below.forEach(function (entry) { lad.appendChild(renderPoolRow(entry, "sup")); });
+      lad.appendChild(mkEl("div", "ae-ladder-group-label ae-text-profit", "Ниже цены — поддержка (там покупают)"));
+      var supList = mkEl("div", "ae-ladder-list");
+      below.forEach(function (entry) { supList.appendChild(renderPoolRow(entry, "sup")); });
+      lad.appendChild(supList);
     }
     card.appendChild(lad);
     return card;
   }
 
-
-
-  // --- 📈 Market Analysis (полный технический анализ как в Telegram-боте) ---
-
-  // Кэш последнего результата в sessionStorage (ключ "cache:analysis"):
-  // переживает переходы между разделами и перезагрузку страницы (F5),
-  // очищается браузером при закрытии вкладки/окна. Чтение/запись обёрнуты
-  // в try/catch — в приватном режиме или при переполнении квоты кэш просто
-  // отключается (каждый заход шлёт запрос), экран не роняется.
+  // --- 📈 Market Analysis (полный технический анализ) ---
   var ANALYSIS_CACHE_KEY = "cache:analysis";
-  // Старше этого — при обычном заходе (не кнопка «Обновить») экран сам
-  // шлёт свежий запрос вместо показа устаревшего кэша.
   var ANALYSIS_STALE_MS = 15 * 60 * 1000;
 
   function readAnalysisCache() {
@@ -1241,83 +1494,165 @@
     btn.textContent = on ? "Собираю анализ…" : "Обновить";
   }
 
-  // Строка таймфрейма для таблицы «Структура»: стрелка + перевод + свежесть.
-  var TONE_ARROW = { bull: "↑ ", bear: "↓ ", "": "— " };
-  var TONE_CLASS = { bull: "up", bear: "dn", "": "" };
-
-  // Блок «Подробности для проверки»: структура по ТФ, COT, разбор AI, ATR (D1).
-  function buildDetailsBlock(a) {
-    var det = mkEl("details", "more");
-    det.open = true;
-    var summary = mkEl("summary", null, "Подробности для проверки");
-    summary.appendChild(mkEl("span", null, "структура, COT, разбор AI"));
-    det.appendChild(summary);
-    var grid = mkEl("div", "mgrid");
-
-    var structure = mkEl("div", "tf-section");
-    structure.appendChild(mkEl("h3", null, "Структура по таймфреймам"));
-    var tfStrip = mkEl("div", "tf-strip");
-    ["Weekly", "Daily", "4H", "1H", "15M"].forEach(function (tf) {
-      var label = (a.structures && a.structures[tf]) || "Range";
-      var tone = structureTone(label);
-      var pill = mkEl("div", "tf-pill " + (TONE_CLASS[tone] || ""));
-      pill.appendChild(mkEl("span", "tf-name", tfLabelRu(tf)));
-      pill.appendChild(mkEl("strong", "tf-dir " + (TONE_CLASS[tone] || ""), TONE_ARROW[tone] + structureLabelRu(label)));
-      pill.appendChild(mkEl("span", "tf-rec mono", recencyRu((a.recency && a.recency[tf]) || 0)));
-      tfStrip.appendChild(pill);
-    });
-    structure.appendChild(tfStrip);
-    grid.appendChild(structure);
-
-    var cotText = cotLineJs(a.cot_summary);
-    if (cotText) {
-      var cot = mkEl("div");
-      cot.appendChild(mkEl("h3", null, "COT" + (a.cot_summary && a.cot_summary.report_date
-        ? " · отчёт " + a.cot_summary.report_date.split("-").reverse().slice(0, 2).join(".") : "")));
-      cot.appendChild(mkEl("p", null, cotText.replace(/^🏦 COT: /, "")));
-      grid.appendChild(cot);
+  // Разбивает длинный AI-текст на читаемые абзацы; >380 символов — первые 2 абзаца видны,
+  // остаток сворачивается в нативный <details class="ae-details">.
+  function splitAiParagraphs(raw) {
+    var text = String(raw || "").trim();
+    if (!text) return { visible: ["AI-разбор недоступен."], rest: [] };
+    var paras = text.split(/\n+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (paras.length === 1 && text.length > 380) {
+      var sentences = text.split(/(?<=[.!?])\s+(?=[А-ЯЁA-Z0-9«"(\[])/);
+      if (sentences.length >= 3) {
+        var first = sentences.slice(0, Math.ceil(sentences.length / 3)).join(" ");
+        var second = sentences.slice(Math.ceil(sentences.length / 3), Math.ceil((sentences.length * 2) / 3)).join(" ");
+        var tail = sentences.slice(Math.ceil((sentences.length * 2) / 3)).join(" ");
+        return {
+          visible: [first, second].filter(Boolean),
+          rest: tail ? [tail] : []
+        };
+      }
     }
-
-    var ai = mkEl("div");
-    ai.appendChild(mkEl("h3", null, "Разбор AI"));
-    ai.appendChild(mkEl("p", null, a.ai_summary || "AI-разбор недоступен."));
-    grid.appendChild(ai);
-
-    if (typeof a.atr === "number" && isFinite(a.atr)) {
-      var atr = mkEl("div");
-      atr.appendChild(mkEl("h3", null, "ATR (D1)"));
-      atr.appendChild(mkEl("p", null, "ATR (D1): " + a.atr.toFixed(2) + " — средний дневной ход"));
-      grid.appendChild(atr);
+    if (text.length > 380 && paras.length > 2) {
+      return { visible: paras.slice(0, 2), rest: paras.slice(2) };
     }
-
-    det.appendChild(grid);
-    // «Анализ собран за X с: …» — the server builds the line (timings_text).
-    if (a.timings_text) det.appendChild(mkEl("p", "dim timings", a.timings_text));
-    return det;
+    return { visible: paras, rest: [] };
   }
 
-  // Графики внизу во всю ширину: 4H (или 1H, если 4H пуст — решает бэкенд) и Daily.
-  function buildChartsBlock(d, a) {
-    var charts = [];
-    if (d.chart_4h_b64 || d.chart_d1_b64) {
-      if (d.chart_4h_b64) charts.push({ b64: d.chart_4h_b64, label: "График 4H / 1H" });
-      if (d.chart_d1_b64) charts.push({ b64: d.chart_d1_b64, label: "График Daily" });
-    } else if (d.chart_b64) {
-      // Старый формат ответа (один график) — обратная совместимость.
-      charts.push({ b64: d.chart_b64, label: "График цены" });
+  // СЕКЦИЯ 5 (слева, 7 колонок) — «Разбор AI» + телеметрия времени сборки.
+  function buildAiReviewBlock(a) {
+    var card = mkEl("section", "ae-panel ae-span-7");
+    var head = mkEl("div", "ae-verdict-head");
+    head.appendChild(makeAeEyebrow("Разбор AI"));
+    head.appendChild(makeAeBadge("Структура + Ликвидность", "accent", false));
+    card.appendChild(head);
+
+    var prose = mkEl("div", "ae-ai-prose");
+    var split = splitAiParagraphs(a.ai_summary);
+    split.visible.forEach(function (p) { prose.appendChild(mkEl("p", null, p)); });
+    if (split.rest.length) {
+      var det = document.createElement("details");
+      det.className = "ae-details";
+      var sum = document.createElement("summary");
+      sum.textContent = "Читать полный разбор ▸";
+      det.appendChild(sum);
+      split.rest.forEach(function (p) { det.appendChild(mkEl("p", null, p)); });
+      prose.appendChild(det);
     }
-    if (!charts.length) return null;
-    var card = qCard("·", "Графики", "s12 charts");
-    var grid = mkEl("div", "chart-grid");
-    charts.forEach(function (c) {
-      var fig = mkEl("figure", "chart");
+    card.appendChild(prose);
+
+    if (a.timings_text) {
+      card.appendChild(mkEl("div", "ae-telemetry-foot mono timings", a.timings_text));
+    }
+    return card;
+  }
+
+  // СЕКЦИЯ 5 (справа, карточка 2) — «COT · отчёт».
+  function buildCotBlock(a) {
+    var cotText = cotLineJs(a.cot_summary);
+    if (!cotText) return null;
+    var card = mkEl("section", "ae-panel ae-compact");
+    var head = mkEl("div", "ae-verdict-head");
+    var dateSuffix = (a.cot_summary && a.cot_summary.report_date)
+      ? (" · отчёт " + a.cot_summary.report_date.split("-").reverse().slice(0, 2).join("."))
+      : "";
+    head.appendChild(makeAeEyebrow("COT" + dateSuffix));
+
+    var dir = a.cot_summary && a.cot_summary.direction;
+    var badgeLabel = dir === "accumulating_longs" ? "Рост лонгов"
+      : (dir === "reducing_longs" ? "Осторожность"
+      : (dir === "flat" ? "Без изменений" : "Нет динамики"));
+    var badgeTone = dir === "accumulating_longs" ? "profit" : (dir === "reducing_longs" ? "warn" : "muted");
+    head.appendChild(makeAeBadge(badgeLabel, badgeTone, false));
+    card.appendChild(head);
+
+    card.appendChild(mkEl("p", "ae-cot-body", cotText.replace(/^🏦 COT: /, "")));
+    return card;
+  }
+
+  // СЕКЦИЯ 4 — Интерактивная панель графиков с вкладками (4H / 1H, D1, Оба рядом).
+  function buildChartsBlock(d, a) {
+    var has4h = !!d.chart_4h_b64;
+    var hasD1 = !!d.chart_d1_b64;
+    var hasLegacy = !has4h && !hasD1 && !!d.chart_b64;
+    if (!has4h && !hasD1 && !hasLegacy) return null;
+
+    var assetName = a.asset || MENU_ASSET || "XAUUSD";
+    var card = mkEl("section", "ae-panel charts");
+    var head = mkEl("div", "ae-chart-head");
+    var headLeft = mkEl("div", "ae-chart-head-left");
+    headLeft.appendChild(makeAeEyebrow("Графики " + assetName + " с зонами"));
+    var subParts = [];
+    if (a.data_source) subParts.push(dataSourceRu(a.data_source).replace(/^[^A-Za-zА-Яа-яЁё0-9]+/, ""));
+    if (a.price_time_utc) subParts.push(a.price_time_utc);
+    if (subParts.length) headLeft.appendChild(mkEl("div", "ae-chart-sub mono", subParts.join(" · ")));
+    head.appendChild(headLeft);
+
+    function makeChartFrame(b64, title, capLabel, isHidden) {
+      var fig = mkEl("figure", "ae-chart-frame chart");
+      if (isHidden) fig.hidden = true;
+      var fHead = mkEl("div", "ae-chart-frame-head mono");
+      fHead.appendChild(mkEl("strong", null, title));
+      fig.appendChild(fHead);
       var im = document.createElement("img");
-      im.src = "data:image/png;base64," + c.b64;
-      im.alt = (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " — " + c.label;
+      im.src = "data:image/png;base64," + b64;
+      im.alt = (a.emoji || "🥇") + " " + (a.name || a.asset || "Gold") + " — " + capLabel;
       fig.appendChild(im);
-      fig.appendChild(mkEl("figcaption", null, c.label));
-      grid.appendChild(fig);
-    });
+      fig.appendChild(mkEl("figcaption", "ae-chart-cap", capLabel));
+      return fig;
+    }
+
+    var grid = mkEl("div", "ae-chart-grid chart-grid");
+
+    if (has4h && hasD1) {
+      var tabs = mkEl("div", "ae-seg-tabs");
+      if (typeof tabs.setAttribute === "function") {
+        tabs.setAttribute("role", "group");
+        tabs.setAttribute("aria-label", "Выбор таймфрейма графика");
+      }
+      var tabDefs = [
+        { mode: "4h",   label: "4H / 1H" },
+        { mode: "d1",   label: "D1 (Дневной)" },
+        { mode: "both", label: "Оба рядом" }
+      ];
+      var f4h = makeChartFrame(d.chart_4h_b64, assetName + " — 4H / 1H", "График 4H / 1H", false);
+      var fD1 = makeChartFrame(d.chart_d1_b64, assetName + " — D1 (Дневной)", "График Daily", true);
+      var btns = [];
+
+      function setMode(mode) {
+        btns.forEach(function (item) {
+          var on = item.mode === mode;
+          if (item.el.classList) item.el.classList.toggle("active", on);
+          else item.el.className = "ae-seg-btn" + (on ? " active" : "");
+        });
+        if (grid.classList) grid.classList.toggle("split", mode === "both");
+        else grid.className = "ae-chart-grid chart-grid" + (mode === "both" ? " split" : "");
+        f4h.hidden = (mode === "d1");
+        fD1.hidden = (mode === "4h");
+      }
+
+      tabDefs.forEach(function (td) {
+        var b = mkEl("button", "ae-seg-btn" + (td.mode === "4h" ? " active" : ""), td.label);
+        b.type = "button";
+        if (typeof b.setAttribute === "function") b.setAttribute("data-chart", td.mode);
+        if (typeof b.addEventListener === "function") {
+          b.addEventListener("click", function () { setMode(td.mode); });
+        }
+        btns.push({ mode: td.mode, el: b });
+        tabs.appendChild(b);
+      });
+
+      head.appendChild(tabs);
+      grid.appendChild(f4h);
+      grid.appendChild(fD1);
+    } else if (has4h) {
+      grid.appendChild(makeChartFrame(d.chart_4h_b64, assetName + " — 4H / 1H", "График 4H / 1H", false));
+    } else if (hasD1) {
+      grid.appendChild(makeChartFrame(d.chart_d1_b64, assetName + " — D1 (Дневной)", "График Daily", false));
+    } else {
+      grid.appendChild(makeChartFrame(d.chart_b64, assetName + " — График цены", "График цены", false));
+    }
+
+    card.appendChild(head);
     card.appendChild(grid);
     return card;
   }
@@ -1330,32 +1665,47 @@
     return parts.join(" · ");
   }
 
+  // 5-секционная редакционная структура (.ae-root) по эталону jarvis_analysis_editorial_v1.html.
   function renderAnalysis(d, fetchedAt) {
     var el0 = resultContainers["analysis"];
     if (!el0) return;
     var a = d.analysis || {};
 
-    // Подпись под заголовком: время анализа, свеча, источник данных.
     var meta = document.getElementById("analysis-meta");
     if (meta) meta.textContent = analysisMetaText(a, fetchedAt || Date.now());
 
-    // Сетка макета 6/6: пары блоков одной высоты, графики во всю ширину.
-    var grid = mkEl("div", "grid");
-    grid.appendChild(buildNowBlock(a));        // 1 Что сейчас
-    grid.appendChild(buildTodoBlock(a));       // 2 Что делать
-    grid.appendChild(buildLevelsBlock(a));     // 3 Где важные уровни
-    grid.appendChild(buildScenariosBlock(a));  // 4 Что может произойти
-    grid.appendChild(buildNewsBlock(a));       // 5 Какие новости впереди
-    // Пара к блоку 5 — «Подробности» (одной высоты с ним).
-    var details = buildDetailsBlock(a);
-    details.className += " s6";
-    grid.appendChild(details);
-    // Под парой — «Графики» во всю ширину: каждый график на всю ширину,
-    // друг под другом (4H/1H, затем Daily).
-    var charts = buildChartsBlock(d, a);
-    if (charts) grid.appendChild(charts);
+    var root = mkEl("div", "ae-root");
 
-    renderInto(el0, grid);
+    // СЕКЦИЯ 1 — Верхний ряд (7 + 5): Hero цены/диапазона + Карточка вердикта
+    var row1 = mkEl("div", "ae-bento");
+    row1.appendChild(buildNowBlock(a));
+    row1.appendChild(buildTodoBlock(a));
+    root.appendChild(row1);
+
+    // СЕКЦИЯ 2 — Горизонтальная лента таймфреймов (1W..15M) + ATR (D1)
+    root.appendChild(buildTimeframeRibbon(a));
+
+    // СЕКЦИЯ 3 — Важные уровни (6) + Сценарии (6)
+    var row3 = mkEl("div", "ae-bento");
+    row3.appendChild(buildLevelsBlock(a));
+    row3.appendChild(buildScenariosBlock(a));
+    root.appendChild(row3);
+
+    // СЕКЦИЯ 4 — Интерактивная панель графиков с вкладками (4H / D1 / Оба рядом)
+    var charts = buildChartsBlock(d, a);
+    if (charts) root.appendChild(charts);
+
+    // СЕКЦИЯ 5 — Нижний ряд (7 + 5): Разбор AI + стек Календарь и COT
+    var row5 = mkEl("div", "ae-bento");
+    row5.appendChild(buildAiReviewBlock(a));
+    var sideStack = mkEl("div", "ae-span-5 ae-side-stack");
+    sideStack.appendChild(buildNewsBlock(a));
+    var cotCard = buildCotBlock(a);
+    if (cotCard) sideStack.appendChild(cotCard);
+    row5.appendChild(sideStack);
+    root.appendChild(row5);
+
+    renderInto(el0, root);
   }
 
   function menuAnalysis(force) {
