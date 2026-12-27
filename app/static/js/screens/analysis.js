@@ -993,12 +993,13 @@
     return word ? (word.charAt(0).toUpperCase() + word.slice(1)) : "—";
   }
 
-  // Строка лесенки уровней (.lv): цена · пояснение · дистанция.
+  // Строка лесенки уровней (.lv + .zone-row): цена · пояснение · дистанция.
   function lvRow(cls, p, w, d) {
-    var row = mkEl("div", "lv" + (cls ? " " + cls : ""));
-    row.appendChild(mkEl("span", "p", p));
+    var extra = (cls ? " " + cls : "") + (cls === "here" ? " spot" : "");
+    var row = mkEl("div", "lv zone-row" + extra);
+    row.appendChild(mkEl("span", "p mono", p));
     row.appendChild(mkEl("span", "w", w));
-    row.appendChild(mkEl("span", "d", d || ""));
+    row.appendChild(mkEl("span", "d mono", d || ""));
     return row;
   }
 
@@ -1059,13 +1060,13 @@
   }
 
   function buildScenarioCard(s, isLead) {
-    var card = mkEl("div", "if " + (BIAS_CLASS[s.bias] || "flat") + (isLead ? " lead" : ""));
+    var card = mkEl("div", "if scenario-card " + (BIAS_CLASS[s.bias] || "flat") + (isLead ? " lead top-pick" : ""));
     var h = mkEl("div", "h");
     h.appendChild(mkEl("b", null, s.name || "—"));
-    h.appendChild(mkEl("span", null, (s.probability != null ? s.probability : "—") + "%"));
+    h.appendChild(mkEl("span", "mono", (s.probability != null ? s.probability : "—") + "%"));
     card.appendChild(h);
-    var meter = mkEl("div", "meter");
-    var bar = mkEl("i");
+    var meter = mkEl("div", "meter prob-track");
+    var bar = mkEl("i", "prob-fill");
     bar.style.width = (typeof s.probability === "number" ? Math.max(0, Math.min(100, s.probability)) : 0) + "%";
     meter.appendChild(bar);
     card.appendChild(meter);
@@ -1097,7 +1098,7 @@
       card.appendChild(mkEl("p", "ans", "Больший вес — «" + (lead.name || "—") + "» (" + lead.probability + "%)" +
         (lead.trigger ? ": " + lead.trigger : "") + "."));
     }
-    var ifs = mkEl("div", "ifs");
+    var ifs = mkEl("div", "ifs scenario-grid");
     scenarios.forEach(function (s) { ifs.appendChild(buildScenarioCard(s, s === lead)); });
     card.appendChild(ifs);
     card.appendChild(mkEl("p", "foot", "Проценты — оценка веса сценария, не статистическая вероятность."));
@@ -1175,7 +1176,7 @@
     var below = pool.filter(function (e) { return e.item.mid < currentPrice; })
       .sort(function (x, y) { return Math.abs(zoneDistance(x.item, currentPrice)) - Math.abs(zoneDistance(y.item, currentPrice)); }).slice(0, 4);
 
-    var lad = mkEl("div", "lad");
+    var lad = mkEl("div", "lad zone-ladder");
     if (above.length) {
       lad.appendChild(mkEl("div", "lad-h r", "Выше цены — сопротивление (там продают)"));
       above.slice().reverse().forEach(function (entry) { lad.appendChild(renderPoolRow(entry, "res")); });
@@ -1253,21 +1254,19 @@
     det.appendChild(summary);
     var grid = mkEl("div", "mgrid");
 
-    var structure = mkEl("div");
+    var structure = mkEl("div", "tf-section");
     structure.appendChild(mkEl("h3", null, "Структура по таймфреймам"));
-    var table = mkEl("table", "tbl");
-    var tbody = mkEl("tbody");
+    var tfStrip = mkEl("div", "tf-strip");
     ["Weekly", "Daily", "4H", "1H", "15M"].forEach(function (tf) {
       var label = (a.structures && a.structures[tf]) || "Range";
       var tone = structureTone(label);
-      var tr = mkEl("tr");
-      tr.appendChild(mkEl("td", null, tfLabelRu(tf)));
-      tr.appendChild(mkEl("td", TONE_CLASS[tone], TONE_ARROW[tone] + structureLabelRu(label)));
-      tr.appendChild(mkEl("td", "r dim", recencyRu((a.recency && a.recency[tf]) || 0)));
-      tbody.appendChild(tr);
+      var pill = mkEl("div", "tf-pill " + (TONE_CLASS[tone] || ""));
+      pill.appendChild(mkEl("span", "tf-name", tfLabelRu(tf)));
+      pill.appendChild(mkEl("strong", "tf-dir " + (TONE_CLASS[tone] || ""), TONE_ARROW[tone] + structureLabelRu(label)));
+      pill.appendChild(mkEl("span", "tf-rec mono", recencyRu((a.recency && a.recency[tf]) || 0)));
+      tfStrip.appendChild(pill);
     });
-    table.appendChild(tbody);
-    structure.appendChild(table);
+    structure.appendChild(tfStrip);
     grid.appendChild(structure);
 
     var cotText = cotLineJs(a.cot_summary);

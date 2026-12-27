@@ -96,33 +96,61 @@ const loaded = w => new Promise(res => (w.document.readyState === 'loading'
   ? w.document.addEventListener('DOMContentLoaded', () => res(w)) : res(w)));
 
 test('тема ставится до отрисовки из localStorage "jarvis-theme"', () => {
-  assert.equal(themed('light').document.documentElement.getAttribute('data-theme'), 'light');
-  assert.equal(themed('dark').document.documentElement.getAttribute('data-theme'), 'dark');
-  assert.equal(themed(null).document.documentElement.getAttribute('data-theme'), 'dark');
+  assert.equal(themed('obsidian').document.documentElement.getAttribute('data-theme'), 'obsidian');
+  assert.equal(themed('swiss').document.documentElement.getAttribute('data-theme'), 'swiss');
+  assert.equal(themed('carbon').document.documentElement.getAttribute('data-theme'), 'carbon');
+  assert.equal(themed('light').document.documentElement.getAttribute('data-theme'), 'swiss');
+  assert.equal(themed('dark').document.documentElement.getAttribute('data-theme'), 'obsidian');
+  assert.equal(themed(null).document.documentElement.getAttribute('data-theme'), 'obsidian');
 });
 
-test('клик по переключателю меняет тему, метку, aria-pressed и сохраняет выбор', async () => {
-  const w = await loaded(themed('dark'));
+test('клик по переключателям меняет все 3 темы (obsidian/swiss/carbon) и сохраняет выбор', async () => {
+  const w = await loaded(themed('obsidian'));
   const d = w.document;
-  const btn = d.getElementById('theme-toggle');
-  assert.equal(d.getElementById('theme-toggle-label').textContent, 'Тёмная тема');
-  btn.click();
-  assert.equal(d.documentElement.getAttribute('data-theme'), 'light');
-  assert.equal(w.localStorage.getItem('jarvis-theme'), 'light');
+  const swissBtn = d.querySelector('.theme-btn[data-theme-set="swiss"]');
+  const carbonBtn = d.querySelector('.theme-btn[data-theme-set="carbon"]');
+  const obsidianBtn = d.querySelector('.theme-btn[data-theme-set="obsidian"]');
+  assert.ok(swissBtn && carbonBtn && obsidianBtn, 'все 3 кнопки тем на месте');
+
+  swissBtn.click();
+  assert.equal(d.documentElement.getAttribute('data-theme'), 'swiss');
+  assert.equal(w.localStorage.getItem('jarvis-theme'), 'swiss');
   assert.equal(d.getElementById('theme-toggle-label').textContent, 'Светлая тема');
-  assert.equal(btn.getAttribute('aria-pressed'), 'true');
-  btn.click();
-  assert.equal(d.documentElement.getAttribute('data-theme'), 'dark');
-  assert.equal(w.localStorage.getItem('jarvis-theme'), 'dark');
+  assert.equal(d.getElementById('theme-toggle').getAttribute('aria-pressed'), 'true');
+
+  carbonBtn.click();
+  assert.equal(d.documentElement.getAttribute('data-theme'), 'carbon');
+  assert.equal(w.localStorage.getItem('jarvis-theme'), 'carbon');
+
+  obsidianBtn.click();
+  assert.equal(d.documentElement.getAttribute('data-theme'), 'obsidian');
+  assert.equal(w.localStorage.getItem('jarvis-theme'), 'obsidian');
+
+  // Legacy #theme-toggle тоже циклически переключает темы
+  d.getElementById('theme-toggle').click();
+  assert.equal(d.documentElement.getAttribute('data-theme'), 'swiss');
 });
 
-test('стили: tokens → base → layout → clear, шрифт Outfit с системным запасным', () => {
+test('плавающий верхний док: 5 главных разделов, подвкладки, 3 темы и кнопка JARVIS', () => {
+  const d = doc();
+  assert.ok(d.querySelector('.ambient-mesh .blob-1'), 'фоновый ambient-mesh');
+  const mainTabs = [...d.querySelectorAll('#top-dock .pill-tab[data-dock-group]')];
+  assert.equal(mainTabs.length, 5);
+  assert.ok(d.getElementById('dock-subnav'), 'панель подвкладок');
+  assert.ok(d.getElementById('dock-jarvis-btn'), 'кнопка открытия JARVIS в доке');
+  assert.ok(d.getElementById('screen-bot-v2'), 'экран Бот v2');
+});
+
+test('стили: tokens → base → layout → clear → redesign-glass, шрифты Inter + JetBrains Mono', () => {
   const hrefs = [...doc().querySelectorAll('link[rel="stylesheet"]')].map(l => l.getAttribute('href'));
   const idx = name => hrefs.findIndex(h => h.includes(name));
   assert.ok(idx('family=Outfit') >= 0, 'Outfit подключён');
+  assert.ok(idx('family=Inter') >= 0, 'Inter подключён');
+  assert.ok(idx('JetBrains+Mono') >= 0, 'JetBrains Mono подключён');
   assert.ok(idx('tokens.css') < idx('base.css'));
   assert.ok(idx('base.css') < idx('layout.css'));
   assert.ok(idx('layout.css') < idx('components/clear.css'));
+  assert.ok(idx('redesign-glass.css?v=20261227i') > idx('components/trade-screens.css'));
   assert.equal(idx('refinement.css'), -1);
   const tokens = fs.readFileSync(path.join(STATIC, 'css/tokens.css'), 'utf8');
   assert.match(tokens, /--font:\s*"Outfit",[^;]*system-ui/);
@@ -154,4 +182,21 @@ test('в app/static нет захардкоженных цифр из макет
   for (const needle of ['1,455.20', '12,840', '3965.16']) {
     assert.deepEqual(files.filter(f => fs.readFileSync(f, 'utf8').includes(needle)), [], needle);
   }
+});
+
+test('redesign-glass.css: скрывает [hidden] подвкладки и дублирующий #jarvis-fab', () => {
+  const glass = fs.readFileSync(path.join(STATIC, 'css/redesign-glass.css'), 'utf8');
+  assert.match(glass, /\.dock-subnav-bar\s+\[hidden\][\s\S]*?display:\s*none\s*!important/);
+  assert.match(glass, /\.pill-tabs\[hidden\][\s\S]*?display:\s*none\s*!important/);
+  assert.match(glass, /#jarvis-fab\s*\{[\s\S]*?display:\s*none\s*!important/);
+  const d = doc();
+  assert.ok(d.getElementById('dock-jarvis-btn'), '#dock-jarvis-btn на месте');
+  assert.ok(d.getElementById('jarvis-fab'), '#jarvis-fab сохранён в DOM');
+  assert.match(glass, /\.clear\s+\.q\s+h2\s+\.n\s*\{[\s\S]*?display:\s*none\s*!important/);
+  assert.match(glass, /invert\(0\.92\)\s+hue-rotate\(180deg\)/);
+  const tradesSections = [...d.querySelectorAll('#screen-trades > .grid > section.q')];
+  assert.deepEqual(tradesSections.map(s => s.className), ['q s12', 'q s6', 'q s6']);
+  assert.ok(d.getElementById('hist-filter-tabs'), 'капсульные фильтры #hist-filter-tabs на месте');
+  assert.match(glass, /\.glass-ribbon\s*\{/);
+  assert.match(glass, /\.duel-bar\s*\{/);
 });

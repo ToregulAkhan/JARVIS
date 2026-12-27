@@ -228,7 +228,7 @@ def render_zone_signal_chart(
     dir_tag = "BUY" if is_buy else "SELL"
     ax.set_title(
         f"{asset} ({tf_label}) — Zone-to-Zone {dir_tag} | Trigger: {signal.trigger_type.upper()} | "
-        f"RR 1:{signal.rr:.2f} | Lot: {signal.lot_size:.2f}",
+        f"RR 1:{signal.rr:.2f}",
         color=_TEXT_COLOR,
         fontsize=11,
         fontweight="bold",

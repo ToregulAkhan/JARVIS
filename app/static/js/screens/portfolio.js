@@ -163,13 +163,31 @@
     var losses = closed.filter(function (t) { return t.result_kind === "loss"; }).length;
     var winRate = closed.length ? (wins / closed.length * 100) : (p.win_rate_pct || 0);
 
-    // ── 1 Сколько на счёте: баланс с сервера + фраза из результата/доходности ──
+    // ── 1 Сколько на счёте: hero-баланс + стеклянные капсулы + фраза ──
     var nowEl = document.getElementById("pf-now");
     if (nowEl) {
       nowEl.innerHTML = "";
-      var price = mkEl("div", "price", currentBalance !== null ? ("$" + money(currentBalance)) : "—");
+      var price = mkEl("div", "price mono", currentBalance !== null ? ("$" + money(currentBalance)) : "—");
       price.appendChild(mkEl("small", null, "текущий баланс · " + MENU_ASSET));
       nowEl.appendChild(price);
+
+      var pills = mkEl("div", "pf-hero-pills");
+      if (b.today_pnl !== undefined && b.today_pnl !== null && isFinite(b.today_pnl)) {
+        var dayVal = Number(b.today_pnl);
+        var dayCls = dayVal > 0 ? "tag-profit" : (dayVal < 0 ? "tag-loss" : "tag-accent");
+        pills.appendChild(mkEl("span", "pill-tag " + dayCls, "За день: " + pct(dayVal)));
+      }
+      if (startBalance !== null && currentBalance !== null && isFinite(startBalance) && isFinite(currentBalance)) {
+        var diffStart = currentBalance - startBalance;
+        var diffCls = diffStart > 0 ? "tag-profit" : (diffStart < 0 ? "tag-loss" : "tag-accent");
+        pills.appendChild(mkEl("span", "pill-tag " + diffCls,
+          (diffStart >= 0 ? "Выше стартового: " : "Ниже стартового: ") + pfUsd(diffStart)));
+      } else if (overallPct !== null && isFinite(overallPct)) {
+        var retCls = overallPct > 0 ? "tag-profit" : (overallPct < 0 ? "tag-loss" : "tag-accent");
+        pills.appendChild(mkEl("span", "pill-tag " + retCls, "Доходность: " + pct(overallPct)));
+      }
+      if (pills.children.length) nowEl.appendChild(pills);
+
       var say = mkEl("p", "say");
       if (closed.length) {
         say.appendChild(document.createTextNode("Результат торговли "));
@@ -270,28 +288,72 @@
     svg.setAttribute("viewBox", "0 0 " + W + " " + H);
     svg.setAttribute("preserveAspectRatio", "none");
 
-    var pts = "";
-    for (var j = 0; j < n; j++) pts += x(j).toFixed(1) + "," + y(series[j]).toFixed(1) + " ";
-    var area = document.createElementNS(NS, "polygon");
-    area.setAttribute("points", PADX + "," + (H - PADY) + " " + pts + (W - PADX) + "," + (H - PADY));
-    area.setAttribute("class", "chart-area");
+    // Мягкий акцентный градиент заливки вниз (золото в obsidian/swiss, изумруд в carbon)
+    var defs = document.createElementNS(NS, "defs");
+    var grad = document.createElementNS(NS, "linearGradient");
+    grad.setAttribute("id", "pf-eq-grad");
+    grad.setAttribute("x1", "0");
+    grad.setAttribute("y1", "0");
+    grad.setAttribute("x2", "0");
+    grad.setAttribute("y2", "1");
+    var s1 = document.createElementNS(NS, "stop");
+    s1.setAttribute("offset", "0%");
+    s1.setAttribute("stop-color", "var(--accent)");
+    s1.setAttribute("stop-opacity", "0.28");
+    var s2 = document.createElementNS(NS, "stop");
+    s2.setAttribute("offset", "100%");
+    s2.setAttribute("stop-color", "var(--accent)");
+    s2.setAttribute("stop-opacity", "0");
+    grad.appendChild(s1);
+    grad.appendChild(s2);
+    defs.appendChild(grad);
+    svg.appendChild(defs);
+
+    // Едва заметные горизонтальные линии сетки
+    [PADY, H / 2, H - PADY].forEach(function (gy) {
+      var gl = document.createElementNS(NS, "line");
+      gl.setAttribute("x1", String(PADX));
+      gl.setAttribute("x2", String(W - PADX));
+      gl.setAttribute("y1", gy.toFixed(1));
+      gl.setAttribute("y2", gy.toFixed(1));
+      gl.setAttribute("class", "pf-grid-line");
+      svg.appendChild(gl);
+    });
+
+    // Плавная кривая капитала через кубические Безье
+    var coords = [];
+    for (var j = 0; j < n; j++) coords.push([x(j), y(series[j])]);
+    var lineD = "M " + coords[0][0].toFixed(1) + " " + coords[0][1].toFixed(1);
+    for (var m = 0; m < coords.length - 1; m++) {
+      var p0 = coords[m];
+      var p1 = coords[m + 1];
+      var cx = ((p0[0] + p1[0]) / 2).toFixed(1);
+      lineD += " C " + cx + " " + p0[1].toFixed(1) + ", " + cx + " " + p1[1].toFixed(1) + ", " + p1[0].toFixed(1) + " " + p1[1].toFixed(1);
+    }
+    var areaD = lineD + " L " + coords[coords.length - 1][0].toFixed(1) + " " + (H - PADY) +
+      " L " + coords[0][0].toFixed(1) + " " + (H - PADY) + " Z";
+
+    var area = document.createElementNS(NS, "path");
+    area.setAttribute("d", areaD);
+    area.setAttribute("class", "chart-area pf-area-grad");
+    area.setAttribute("fill", "url(#pf-eq-grad)");
     svg.appendChild(area);
 
-    var line = document.createElementNS(NS, "polyline");
-    line.setAttribute("points", pts.trim());
+    var line = document.createElementNS(NS, "path");
+    line.setAttribute("d", lineD);
     line.setAttribute("fill", "none");
     line.setAttribute("class", "chart-line");
-    line.setAttribute("stroke-width", "2");
+    line.setAttribute("stroke-width", "2.4");
     svg.appendChild(line);
 
     // Точки
     for (var k = 0; k < n; k++) {
       var dot = document.createElementNS(NS, "circle");
-      dot.setAttribute("cx", x(k).toFixed(1));
-      dot.setAttribute("cy", y(series[k]).toFixed(1));
-      dot.setAttribute("r", "2.5");
-      dot.setAttribute("class", "chart-line");
-      dot.setAttribute("fill", "var(--bg)");
+      dot.setAttribute("cx", coords[k][0].toFixed(1));
+      dot.setAttribute("cy", coords[k][1].toFixed(1));
+      dot.setAttribute("r", k === n - 1 ? "3.5" : "2.2");
+      dot.setAttribute("class", "chart-line pf-chart-dot");
+      dot.setAttribute("fill", k === n - 1 ? "var(--accent)" : "var(--bg-canvas, var(--bg))");
       svg.appendChild(dot);
     }
 
@@ -325,14 +387,14 @@
       return;
     }
     var svg = pfDonutSvg([
-      { value: wins, colorVar: "var(--green)" },
-      { value: losses, colorVar: "var(--red)" }
+      { value: wins, colorVar: "var(--profit, var(--green))" },
+      { value: losses, colorVar: "var(--loss, var(--red))" }
     ]);
     var wrap = mkEl("div", "donut-wrap");
     wrap.appendChild(svg);
     var legend = mkEl("div", "legend");
-    legend.appendChild(pfLegendRow("var(--green)", "Прибыльные", wins, total));
-    legend.appendChild(pfLegendRow("var(--red)", "Убыточные", losses, total));
+    legend.appendChild(pfLegendRow("var(--profit, var(--green))", "Прибыльные", wins, total));
+    legend.appendChild(pfLegendRow("var(--loss, var(--red))", "Убыточные", losses, total));
     wrap.appendChild(legend);
     container.appendChild(wrap);
   }
@@ -479,15 +541,42 @@
       ["Best Hour (UTC)", bestHour, ""]
     ];
 
-    var wrap = mkEl("div", "pf-dualstats");
+    var wrap = mkEl("div", "pf-stats-v3");
+
+    // Визуальная полоса соотношения побед и убытков (.duel-bar)
+    var winsCnt = closed.filter(function (t) { return t.result_kind === "win"; }).length;
+    var lossesCnt = closed.filter(function (t) { return t.result_kind === "loss"; }).length;
+    var decided = winsCnt + lossesCnt;
+    var winPctBar = decided ? Math.round((winsCnt / decided) * 100) : 50;
+    var lossPctBar = decided ? (100 - winPctBar) : 50;
+
+    var duelBox = mkEl("div", "pf-duel-box");
+    var duelHead = mkEl("div", "pf-duel-head mono");
+    duelHead.appendChild(mkEl("span", "pos", "Средняя прибыль " + (avgProfit !== null ? pct(avgProfit) : "—")));
+    duelHead.appendChild(mkEl("span", "neg", "Средний убыток " + (avgLoss !== null ? pct(avgLoss) : "—")));
+    duelBox.appendChild(duelHead);
+
+    var duelBar = mkEl("div", "duel-bar");
+    var dWin = mkEl("div", "duel-win");
+    dWin.style.width = winPctBar + "%";
+    var dLoss = mkEl("div", "duel-loss");
+    dLoss.style.width = lossPctBar + "%";
+    duelBar.appendChild(dWin);
+    duelBar.appendChild(dLoss);
+    duelBox.appendChild(duelBar);
+    wrap.appendChild(duelBox);
+
+    // Однослойный hairline-список (.metric-list) без вложенных коробок
+    var dual = mkEl("div", "pf-dualstats metric-list");
     [colA, colB].forEach(function (rows) {
       var grid = mkEl("div", "stats-block");
       rows.forEach(function (r) {
         grid.appendChild(mkEl("div", "sb-k", r[0]));
-        grid.appendChild(mkEl("div", "sb-v " + r[2], r[1]));
+        grid.appendChild(mkEl("div", "sb-v mono " + r[2], r[1]));
       });
-      wrap.appendChild(grid);
+      dual.appendChild(grid);
     });
+    wrap.appendChild(dual);
     container.appendChild(wrap);
     container.appendChild(mkEl("p", "foot",
       "Проценты сделок — по движению цены. Profit Factor и Recovery Factor — в долларах, просадка — от баланса."));

@@ -27,6 +27,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -77,8 +78,8 @@ SYSTEM_PROMPT = (
     f"{_build_asset_hint()}\n"
     "Вызывай торговые инструменты (get_portfolio, get_trade_stats, "
     "get_news_analysis, get_asset_report, get_sentiment, get_price_chart, "
-    "get_similar_situations, propose_new_trade) ТОЛЬКО когда вопрос "
-    "пользователя действительно про торговлю, рынок, портфель или сделки. "
+    "get_similar_situations, propose_new_trade, get_zone_signal_bot_data) ТОЛЬКО когда вопрос "
+    "пользователя действительно про торговлю, рынок, портфель, сигнальный бот или сделки. "
     "Если вопрос не связан с торговлей (например, погода, общие вопросы, "
     "или речь пользователя нечёткая/непонятная) — НЕ вызывай никакой "
     "инструмент. Ответь по существу вопроса, если можешь, или честно скажи, "
@@ -108,6 +109,21 @@ SYSTEM_PROMPT = (
     "Инструмент создаёт только черновик с confirmed=false. Перечисли параметры "
     "и попроси подтвердить их отдельной кнопкой интерфейса. Никогда не вызывай "
     "confirmed=true: модель не имеет права записывать сделку, даже после ответа да.\n"
+    "Сигнальный бот золота XAUUSD (стратегия «От зоны до зоны по тренду» v2): "
+    "при ЛЮБЫХ вопросах про сигнальный бот золота, версию v2, зоны, последний сигнал, "
+    "причины входа, почему сделка закрылась по TP или SL, статистику бота, ошибки "
+    "Post-Mortem (MARKET_STOP / ANALYSIS_ERROR), уроки zone_lessons или новости "
+    "News Guard ты ОБЯЗАН вызвать инструмент get_zone_signal_bot_data и опираться "
+    "строго на реальные цифры и поля из него (не выдумывая уровни). "
+    "Инструмент get_zone_signal_bot_data УЖЕ содержит и активную стратегию (v2), "
+    "и статистику/сигналы/уроки, и ближайшие новости USD / статус News Guard — "
+    "не вызывай дополнительные инструменты календаря или новостей по кругу, "
+    "если достаточно одного вызова get_zone_signal_bot_data.\n"
+    "Формат аналитического ответа в поле detail: сначала короткий блок "
+    "**Ход анализа** (2–3 буллита по реальным фактам из БД: активная стратегия, "
+    "тренд/зона/уровни, статистика или статус новостей USD), затем блок **Вывод** "
+    "(1–2 конкретных предложения). На простые односложные вопросы отвечай кратко "
+    "без лишней воды.\n"
     "\n"
     "Твой финальный ответ — JSON с двумя полями:\n"
     "- speech: краткая голосовая сводка (4-7 предложений) связным разговорным "
@@ -341,6 +357,38 @@ TOOLS: list[dict] = [
                             "с ретестом»). Если пользователь не описал ситуацию явно, "
                             "оставь пустым — тогда используем последний доступный анализ актива."
                         ),
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_zone_signal_bot_data",
+            "description": (
+                "Получить данные сигнального бота XAUUSD (стратегия «От зоны до зоны по тренду» v2) "
+                "строго из локальной БД без сетевых запросов: активную версию стратегии и параметры, "
+                "сводную статистику (OPEN/TP/SL/BE/EXPIRED, Win Rate, суммарный R, MARKET_STOP и "
+                "ANALYSIS_ERROR), последние 10 сигналов (Entry/SL/TP/RR, статус, exit_price, "
+                "r_multiple, MFE/MAE, post_mortem_tag, post_mortem_note, контекст зоны/тренда), "
+                "уроки ошибок zone_lessons и статус News Guard по ближайшим важным новостям USD. "
+                "Обязательно вызывай при любых вопросах про сигнальный бот золота, v2, зоны, "
+                "последний сигнал, причины TP/SL, ошибки или News Guard."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "asset": {
+                        "type": "string",
+                        "default": "XAUUSD",
+                        "description": "Инструмент сигнального бота (по умолчанию XAUUSD).",
+                    },
+                    "signals_limit": {
+                        "type": "integer",
+                        "default": 10,
+                        "description": "Количество последних сигналов (по умолчанию 10).",
                     },
                 },
                 "required": [],
@@ -645,6 +693,207 @@ async def _handle_propose_trade(
     return {"status": "confirmation_required", "message": "Подтвердите предложение кнопкой в интерфейсе."}
 
 
+def _get_zone_signal_bot_data_sync(
+    db: Session,
+    asset: str = "XAUUSD",
+    signals_limit: int = 10,
+) -> dict:
+    """Strictly DB-only snapshot of the XAUUSD Zone Signal Bot (no network calls)."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.models import ZoneLesson, ZoneSignal, ZoneStrategyVersion
+    from app.zone_news_guard import ALMATY_TZ, check_news_blackout
+    from app.zone_signal_engine import (
+        _load_db_usd_events_for_news_guard,
+        build_zone_bot_ai_context,
+    )
+
+    norm_asset = str(asset or "XAUUSD").upper().replace("/", "").strip() or "XAUUSD"
+    limit = max(1, min(int(signals_limit or 10), 20))
+    now_utc = datetime.now(timezone.utc)
+
+    context_text = build_zone_bot_ai_context(
+        db,
+        asset=norm_asset,
+        now_utc=now_utc,
+        signals_limit=limit,
+        lessons_limit=10,
+        max_chars=4000,
+    )
+
+    active_strategy: dict[str, Any] = {
+        "version_name": "v1",
+        "mode": "intraday",
+        "params": {},
+    }
+    try:
+        active_ver = (
+            db.query(ZoneStrategyVersion)
+            .filter(ZoneStrategyVersion.status == "ACTIVE")
+            .order_by(ZoneStrategyVersion.id.desc())
+            .first()
+        )
+        if active_ver is not None:
+            try:
+                params = json.loads(active_ver.params_json or "{}")
+                if not isinstance(params, dict):
+                    params = {}
+            except (ValueError, TypeError):
+                params = {}
+            active_strategy = {
+                "version_name": active_ver.version_name,
+                "mode": params.get("mode", "intraday"),
+                "params": params,
+            }
+    except SQLAlchemyError:
+        pass
+
+    recent_signals: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {
+        "total": 0,
+        "open": 0,
+        "tp": 0,
+        "sl": 0,
+        "be": 0,
+        "expired": 0,
+        "win_rate_pct": None,
+        "total_r": 0.0,
+        "market_stop": 0,
+        "analysis_error": 0,
+    }
+    try:
+        all_signals = (
+            db.query(ZoneSignal)
+            .filter(ZoneSignal.asset == norm_asset)
+            .order_by(ZoneSignal.bar_timestamp.desc(), ZoneSignal.id.desc())
+            .all()
+        )
+        if all_signals:
+            open_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "OPEN")
+            tp_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "TP")
+            sl_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "SL")
+            be_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "BE")
+            exp_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "EXPIRED")
+            closed = [s for s in all_signals if (s.status or "").upper() != "OPEN"]
+            decided = tp_cnt + sl_cnt
+            wr = round(tp_cnt / decided * 100.0, 1) if decided > 0 else None
+            total_r = round(
+                sum(float(s.r_multiple) for s in closed if s.r_multiple is not None), 2
+            )
+            summary = {
+                "total": len(all_signals),
+                "open": open_cnt,
+                "tp": tp_cnt,
+                "sl": sl_cnt,
+                "be": be_cnt,
+                "expired": exp_cnt,
+                "win_rate_pct": wr,
+                "total_r": total_r,
+                "market_stop": sum(1 for s in all_signals if s.post_mortem_tag == "MARKET_STOP"),
+                "analysis_error": sum(1 for s in all_signals if s.post_mortem_tag == "ANALYSIS_ERROR"),
+            }
+            for s in all_signals[:limit]:
+                snap = None
+                if s.context_snapshot_json:
+                    try:
+                        snap = json.loads(s.context_snapshot_json)
+                    except (ValueError, TypeError):
+                        snap = None
+                recent_signals.append(
+                    {
+                        "id": s.id,
+                        "strategy_version": s.strategy_version or "v1",
+                        "direction": s.direction,
+                        "bar_timestamp": s.bar_timestamp.strftime("%Y-%m-%d %H:%M UTC")
+                        if s.bar_timestamp
+                        else None,
+                        "entry_price": s.entry_price,
+                        "stop_loss": s.stop_loss,
+                        "take_profit": s.take_profit,
+                        "rr": s.rr,
+                        "status": s.status,
+                        "exit_price": s.exit_price,
+                        "r_multiple": s.r_multiple,
+                        "mfe_r": s.mfe_r,
+                        "mae_r": s.mae_r,
+                        "post_mortem_tag": s.post_mortem_tag,
+                        "post_mortem_note": s.post_mortem_note,
+                        "reason": s.reason,
+                        "context_snapshot": snap,
+                    }
+                )
+    except SQLAlchemyError:
+        pass
+
+    lessons: list[dict[str, Any]] = []
+    try:
+        lesson_rows = (
+            db.query(ZoneLesson)
+            .order_by(ZoneLesson.created_at.desc(), ZoneLesson.id.desc())
+            .limit(10)
+            .all()
+        )
+        for row in lesson_rows:
+            lessons.append(
+                {
+                    "id": row.id,
+                    "zone_signal_id": row.zone_signal_id,
+                    "strategy_version": row.strategy_version,
+                    "error_code": row.error_code,
+                    "lesson_text": row.lesson_text,
+                }
+            )
+    except SQLAlchemyError:
+        pass
+
+    news_guard: dict[str, Any] = {
+        "in_blackout": False,
+        "status_label": "Нет данных календаря",
+        "blackout_reason": None,
+        "upcoming_usd_events": [],
+    }
+    try:
+        db_events = _load_db_usd_events_for_news_guard(db, now_utc)
+        guard = check_news_blackout(
+            now_utc=now_utc,
+            db=db,
+            blackout_minutes=settings.NEWS_GUARD_BLACKOUT_MINUTES,
+            events=db_events,
+            check_rss=True,
+            use_llm_for_rss=False,
+        )
+        news_guard = {
+            "in_blackout": bool(guard.blocked),
+            "status_label": guard.status_label,
+            "blackout_reason": guard.reason if guard.blocked else None,
+            "upcoming_usd_events": [
+                {
+                    "event": ev.get("event") or "",
+                    "time_almaty": ev["time_utc"].astimezone(ALMATY_TZ).strftime("%Y-%m-%d %H:%M UTC+5")
+                    if ev.get("time_utc")
+                    else None,
+                    "importance": ev.get("importance") or "",
+                }
+                for ev in (guard.upcoming_events or [])[:5]
+            ],
+        }
+    except Exception:
+        pass
+
+    return {
+        "status": "ok",
+        "asset": norm_asset,
+        "active_strategy": active_strategy,
+        "summary": summary,
+        "recent_signals": recent_signals,
+        "lessons": lessons,
+        "news_guard": news_guard,
+        "context": context_text,
+    }
+
+
 async def _execute_tool(
     db: Session,
     session: dict[str, Any],
@@ -654,6 +903,13 @@ async def _execute_tool(
     chart_holder: dict[str, str] | None = None,
 ) -> dict:
     try:
+        if name == "get_zone_signal_bot_data":
+            return await run_blocking(
+                _get_zone_signal_bot_data_sync,
+                db,
+                str(args.get("asset") or "XAUUSD"),
+                int(args.get("signals_limit") or 10),
+            )
         if name == "get_portfolio":
             return await api_service.get_portfolio_service(
                 db, args.get("asset", "XAUUSD"), int(args.get("days", 30))
@@ -846,12 +1102,117 @@ def _maybe_retry_visual(
     return None
 
 
+_TOOL_STEP_TEXTS: dict[str, str] = {
+    "get_zone_signal_bot_data": "Читаю данные сигнального бота…",
+    "get_portfolio": "Проверяю портфель и баланс…",
+    "get_trade_stats": "Анализирую статистику сделок…",
+    "get_recent_trades": "Смотрю историю сделок…",
+    "get_news_analysis": "Читаю свежие новости…",
+    "get_news": "Читаю свежие новости…",
+    "get_calendar": "Проверяю экономический календарь…",
+    "get_asset_report": "Собираю отчёт по активу…",
+    "get_sentiment": "Оцениваю рыночный сентимент…",
+    "get_price_chart": "Строю свечной график цены…",
+    "get_similar_situations": "Ищу похожие ситуации в истории…",
+    "propose_new_trade": "Готовлю черновик сделки…",
+}
+
+
+def _tool_step_text(name: str) -> str:
+    return _TOOL_STEP_TEXTS.get(name, f"Выполняю инструмент {name}…")
+
+
+# Паттерны очистки дегенеративных повторов и битых HTML-обрывков в ответах LLM.
+# Совпадает с >=3 подряд идущими повторами короткого текстового фрагмента (с буквами),
+# например "end listend listend list..." или "итого итого итого...".
+_RE_GLUED_REPEAT = re.compile(
+    r"([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 _/\-<>]{2,39}?)(?:\1){2,}",
+    re.IGNORECASE,
+)
+_RE_SPACED_REPEAT = re.compile(
+    r"\b([A-Za-zА-Яа-яЁё][^\n]{2,39}?)(?:[\s,;]+\1){2,}",
+    re.IGNORECASE,
+)
+# Битые/лишние HTML-теги и обрывки без открывающей '<' вроде "sup>", "</list>", "<list>", "br>".
+_RE_STRAY_HTML_TAG = re.compile(
+    r"</?(?:list|endlist|sup|sub|span|div|font|p|ul|ol|li|br)\b[^>]*>",
+    re.IGNORECASE,
+)
+_RE_BROKEN_HTML_TAIL = re.compile(
+    r"(?<![A-Za-z0-9_])/?(?:list|endlist|sup|sub|span|div|font|br|li|ul|ol|p)>",
+    re.IGNORECASE,
+)
+
+
+def _trim_repeat_run(text: str, pattern: re.Pattern[str]) -> str:
+    """Remove >=3 consecutive repeats of a short fragment (and truncated tail echo)."""
+    while True:
+        match = pattern.search(text)
+        if not match:
+            break
+        unit = match.group(1)
+        start, end = match.start(), match.end()
+        # Если в самом конце строки после повтора остался обрезанный кусок того же фрагмента
+        # (например "end listend listend listend"), тоже подчищаем его.
+        tail = text[end:]
+        tail_stripped = tail.strip()
+        if tail_stripped and len(tail_stripped) < len(unit) and unit.lower().startswith(tail_stripped.lower()):
+            end = len(text)
+        before = text[:start].rstrip(" \t")
+        after = text[end:].lstrip(" \t")
+        if before and after and not before.endswith("\n") and not after.startswith("\n"):
+            text = before + " " + after
+        else:
+            text = before + after
+    return text
+
+
+def _sanitize_llm_text(text: str) -> str:
+    """Clean degenerative token loops and broken HTML fragments while preserving Markdown."""
+    if not text:
+        return ""
+    cleaned = str(text)
+    cleaned = _trim_repeat_run(cleaned, _RE_GLUED_REPEAT)
+    cleaned = _trim_repeat_run(cleaned, _RE_SPACED_REPEAT)
+    cleaned = _RE_STRAY_HTML_TAG.sub("", cleaned)
+    cleaned = _RE_BROKEN_HTML_TAIL.sub("", cleaned)
+    # Схлопываем 3+ пустых строк и хвостовые пробелы на строках, сохраняя Markdown-структуру.
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _extract_reasoning_text(msg: Any) -> str:
+    """Safely extract reasoning / reasoning_content from an LLM message if present."""
+    if msg is None:
+        return ""
+    for attr in ("reasoning_content", "reasoning"):
+        val = getattr(msg, attr, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    extra = getattr(msg, "model_extra", None)
+    if isinstance(extra, dict):
+        for key in ("reasoning_content", "reasoning"):
+            val = extra.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
 async def _run_tool_loop(
     session: dict[str, Any],
     history: list[dict],
     db: Session,
     user_text: str = "",
+    on_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> tuple[str, list[str], list[dict], list[dict], str | None]:
+    async def _emit(event: dict[str, Any]) -> None:
+        if on_event is not None:
+            try:
+                await on_event(event)
+            except Exception as exc:
+                logger.debug("on_event callback failed: %s", exc)
+
     tool_calls: list[str] = []
     tool_results: list[dict] = []
     similar_images: list[dict] = []
@@ -866,13 +1227,15 @@ async def _run_tool_loop(
     models = _get_model_candidates(ModelTask.TEXT)
     model = models[0] if models else settings.OPENROUTER_TEXT_MODEL
 
-    for _round in range(settings.VOICE_MAX_TOOL_ROUNDS + 1):
+    max_rounds = max(1, int(settings.VOICE_MAX_TOOL_ROUNDS))
+    for _round in range(max_rounds):
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *history],
             "tools": TOOLS,
             "tool_choice": "auto",
             "max_tokens": 1500,
+            "frequency_penalty": 0.2,
         }
         # response_format (strict json_schema) включаем ТОЛЬКО после того,
         # как модель уже вызвала инструмент(ы). На первом раунде strict
@@ -890,13 +1253,14 @@ async def _run_tool_loop(
         try:
             response = await run_blocking(limited_completion, client.chat.completions.create, **kwargs)
         except Exception as exc:
-            # response_format с json_schema может не поддерживаться моделью —
-            # повторяем без него (fallback на текстовый парсинг).
+            # response_format или frequency_penalty могут не поддерживаться провайдером —
+            # повторяем без них (безопасный фолбэк).
             logger.warning(
-                f"LLM call with response_format failed ({exc}); "
-                f"retrying without structured output"
+                f"LLM call with structured output / frequency_penalty failed ({exc}); "
+                f"retrying without optional params"
             )
             kwargs.pop("response_format", None)
+            kwargs.pop("frequency_penalty", None)
             try:
                 t_llm = time.monotonic()
                 response = await run_blocking(
@@ -914,6 +1278,9 @@ async def _run_tool_loop(
         logger.info(f"[timing]   LLM round {_round}: {(time.monotonic() - t_llm):.1f}s")
 
         msg = response.choices[0].message
+        reasoning_delta = _extract_reasoning_text(msg)
+        if reasoning_delta:
+            await _emit({"type": "thinking", "delta": reasoning_delta})
 
         if not getattr(msg, "tool_calls", None):
             content = (msg.content or "").strip()
@@ -995,16 +1362,19 @@ async def _run_tool_loop(
                 args = {}
             name = tc.function.name
             tool_calls.append(name)
+            await _emit({"type": "step", "tool": name, "text": _tool_step_text(name)})
             t_tool = time.monotonic()
             result = await _execute_tool(
                 db, session, name, args, similar_images, chart_holder
             )
             logger.info(f"[timing]   tool {name}: {(time.monotonic() - t_tool):.1f}s")
             tool_results.append({"name": name, "data": result})
-            # Для get_portfolio возвращаем pre-formatted текст (не сырой JSON),
-            # чтобы LLM не галлюцинировала цифры — числа уже в читаемом виде.
+            # Для get_portfolio и get_zone_signal_bot_data возвращаем
+            # pre-formatted текст из БД, чтобы LLM не галлюцинировала цифры.
             if name == "get_portfolio":
                 content = format_portfolio_for_telegram(result)
+            elif name == "get_zone_signal_bot_data" and isinstance(result, dict) and result.get("context"):
+                content = str(result["context"])
             else:
                 content = _serialize_tool_result(result)
             history.append(
@@ -1014,6 +1384,76 @@ async def _run_tool_loop(
                     "content": content,
                 }
             )
+
+    # Если лимит раундов tool-calling исчерпан, но инструменты уже вызывались
+    # и данные лежат в history — делаем один финальный вызов LLM БЕЗ tools,
+    # чтобы гарантированно синтезировать ответ вместо заглушки.
+    if tool_calls:
+        await _emit({"type": "status", "text": "Формирую итоговый ответ…"})
+        synth_messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            *history,
+            {
+                "role": "system",
+                "content": (
+                    "Данные уже получены, сразу сформулируй итоговый ответ "
+                    "пользователю на основе собранных результатов инструментов."
+                ),
+            },
+        ]
+        synth_kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": synth_messages,
+            "max_tokens": 1500,
+            "frequency_penalty": 0.2,
+            "response_format": _RESPONSE_FORMAT_SCHEMA,
+        }
+        if model.startswith("deepseek/"):
+            synth_kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
+
+        logger.info(
+            "[tool_loop] Reached max tool rounds (%d) with %d tool calls; "
+            "running final synthesis without tools",
+            max_rounds,
+            len(tool_calls),
+        )
+        t_synth = time.monotonic()
+        synth_resp = None
+        try:
+            synth_resp = await run_blocking(
+                limited_completion, client.chat.completions.create, **synth_kwargs
+            )
+        except Exception as exc:
+            logger.warning(
+                f"Final synthesis with response_format / frequency_penalty failed ({exc}); "
+                "retrying without optional params"
+            )
+            synth_kwargs.pop("response_format", None)
+            synth_kwargs.pop("frequency_penalty", None)
+            try:
+                synth_resp = await run_blocking(
+                    limited_completion, client.chat.completions.create, **synth_kwargs
+                )
+            except Exception as exc2:
+                logger.warning(f"Final synthesis LLM call failed: {exc2}")
+
+        if synth_resp is not None:
+            logger.info(
+                f"[timing]   LLM final synthesis: {(time.monotonic() - t_synth):.1f}s"
+            )
+            final_msg = synth_resp.choices[0].message
+            synth_reasoning = _extract_reasoning_text(final_msg)
+            if synth_reasoning:
+                await _emit({"type": "thinking", "delta": synth_reasoning})
+            final_content = (getattr(final_msg, "content", None) or "").strip()
+            if final_content:
+                return (
+                    final_content,
+                    tool_calls,
+                    tool_results,
+                    similar_images,
+                    chart_holder.get("b64"),
+                )
 
     return (
         "Не смог собрать ответ — слишком много шагов. Попробуйте переформулировать.",
@@ -1059,6 +1499,8 @@ async def handle_voice_audio(
     audio_bytes: bytes | None,
     transcript: str | None,
     session_id: str | None,
+    *,
+    include_tts: bool = True,
 ) -> dict:
     """Полный конвейер реплики. Либо audio_bytes, либо transcript уже задан."""
     if transcript is None:
@@ -1092,6 +1534,7 @@ async def handle_voice_audio(
             "audio_b64": None,
             "audio_format": None,
             "tool_calls": [],
+            "tools_used": [],
             "tool_results": [],
             "similar_situations_images": [],
             "chart_b64": None,
@@ -1099,7 +1542,11 @@ async def handle_voice_audio(
             "error": None,
         }
 
-    return await _handle_text(db, transcript, session_id)
+    token = _voice_include_tts.set(bool(include_tts))
+    try:
+        return await _handle_text(db, transcript, session_id)
+    finally:
+        _voice_include_tts.reset(token)
 
 
 def _parse_structured_response(content: str) -> tuple[str, str]:
@@ -1122,8 +1569,18 @@ def _parse_structured_response(content: str) -> tuple[str, str]:
     return content, content
 
 
+_LLM_ERROR_FALLBACK = "Не удалось связаться с моделью. Попробуйте ещё раз."
+_TTS_TIMEOUT_SEC = 15.0
+_voice_include_tts: ContextVar[bool] = ContextVar("voice_include_tts", default=True)
+_voice_event_sink: ContextVar[
+    Callable[[dict[str, Any]], Awaitable[None]] | None
+] = ContextVar("voice_event_sink", default=None)
+
+
 @_serialize_voice
 async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
+    include_tts = _voice_include_tts.get()
+    on_event = _voice_event_sink.get()
     t0 = time.monotonic()
 
     session_id, session = _get_session(session_id)
@@ -1144,28 +1601,42 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         tool_results,
         similar_images,
         chart_b64,
-    ) = await _run_tool_loop(session, history, db, user_text=text)
+    ) = await _run_tool_loop(session, history, db, user_text=text, on_event=on_event)
     logger.info(f"[timing] tool_loop: {(time.monotonic() - t0):.1f}s")
+
+    if not (raw_answer or "").strip():
+        raw_answer = _LLM_ERROR_FALLBACK
+
+    llm_failed = raw_answer.strip() == _LLM_ERROR_FALLBACK
 
     # Парсим JSON-ответ модели (response_format с json_schema).
     # Если модель вернула валидный JSON — speech для озвучки, detail для экрана.
     # Fallback: невалидный JSON → speech = detail = raw_answer.
     speech_text, detail_text = _parse_structured_response(raw_answer)
+    speech_text = _sanitize_llm_text(speech_text) or speech_text
+    detail_text = _sanitize_llm_text(detail_text) or detail_text
 
     # В историю кладём detail (полный ответ), чтобы модель видела контекст.
-    history.append({"role": "assistant", "content": detail_text})
+    if not llm_failed:
+        history.append({"role": "assistant", "content": detail_text})
     _append_turn(session, [])  # тримминг после реплики
 
     audio_b64: str | None = None
     audio_format: str | None = None
-    if speech_text:
+    if include_tts and speech_text and not llm_failed:
         try:
             # Озвучиваем КРАТКО-часть (1-3 предложения сутью);
             # всё равно прогоняем через _strip_markdown_for_speech на случай,
             # если модель добавила туда markdown.
             speak = _strip_markdown_for_speech(speech_text)
-            audio = await run_blocking(_tts_sync, speak)
+            audio = await asyncio.wait_for(
+                run_blocking(_tts_sync, speak),
+                timeout=_TTS_TIMEOUT_SEC,
+            )
             logger.info(f"[timing] tts ({len(speak)} chars): {(time.monotonic() - t0):.1f}s")
+        except asyncio.TimeoutError:
+            logger.warning(f"TTS timed out after {_TTS_TIMEOUT_SEC}s; returning text only")
+            audio = b""
         except Exception as exc:
             logger.warning(f"TTS failed: {exc}")
             audio = b""
@@ -1185,10 +1656,133 @@ async def _handle_text(db: Session, text: str, session_id: str | None) -> dict:
         "audio_b64": audio_b64,
         "audio_format": audio_format,
         "tool_calls": tool_calls,
+        "tools_used": list(tool_calls),
         "tool_results": tool_results,
         "similar_situations_images": similar_images,
         "chart_b64": chart_b64,
         "pending_confirmation": session.get("pending_trade") is not None,
         "pending_proposal_id": (session.get("pending_trade") or {}).get("id"),
-        "error": None,
+        "error": _LLM_ERROR_FALLBACK if llm_failed else None,
     }
+
+
+async def stream_voice_text(
+    db: Session,
+    transcript: str | None,
+    session_id: str | None,
+    *,
+    public_session_id: str | None = None,
+) -> AsyncGenerator[dict[str, Any], None]:
+    """Stream real tool-calling progress and reasoning events for web chat SSE."""
+    resolved_public_sid = public_session_id or (
+        session_id.split(":", 1)[1] if session_id and ":" in session_id else (session_id or uuid.uuid4().hex)
+    )
+    cleaned = str(transcript or "").strip()
+    if not cleaned:
+        err = "Пустой текстовый запрос."
+        yield {
+            "type": "final",
+            "payload": {
+                "session_id": resolved_public_sid,
+                "transcript": "",
+                "answer": err,
+                "detail": err,
+                "tools_used": [],
+                "tool_calls": [],
+                "tool_results": [],
+                "similar_situations_images": [],
+                "chart_b64": None,
+                "pending_confirmation": False,
+                "pending_proposal_id": None,
+                "error": err,
+            },
+        }
+        return
+
+    if len(cleaned) > 10000:
+        err = "Реплика слишком длинная (максимум 10000 символов)."
+        yield {
+            "type": "final",
+            "payload": {
+                "session_id": resolved_public_sid,
+                "transcript": cleaned[:100],
+                "answer": err,
+                "detail": err,
+                "tools_used": [],
+                "tool_calls": [],
+                "tool_results": [],
+                "similar_situations_images": [],
+                "chart_b64": None,
+                "pending_confirmation": False,
+                "pending_proposal_id": None,
+                "error": err,
+            },
+        }
+        return
+
+    yield {"type": "status", "text": "Анализирую запрос…"}
+
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    sentinel = object()
+
+    async def _push(ev: dict[str, Any]) -> None:
+        await queue.put(ev)
+
+    async def _worker() -> dict[str, Any]:
+        sink_token = _voice_event_sink.set(_push)
+        try:
+            return await handle_voice_audio(
+                db,
+                None,
+                cleaned,
+                session_id,
+                include_tts=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("stream_voice_text worker failed: %s", exc)
+            return {
+                "session_id": resolved_public_sid,
+                "transcript": cleaned,
+                "answer": _LLM_ERROR_FALLBACK,
+                "detail": _LLM_ERROR_FALLBACK,
+                "tools_used": [],
+                "tool_calls": [],
+                "tool_results": [],
+                "similar_situations_images": [],
+                "chart_b64": None,
+                "pending_confirmation": False,
+                "pending_proposal_id": None,
+                "error": _LLM_ERROR_FALLBACK,
+            }
+        finally:
+            _voice_event_sink.reset(sink_token)
+            await queue.put(sentinel)
+
+    task = asyncio.create_task(_worker())
+    try:
+        while True:
+            item = await queue.get()
+            if item is sentinel:
+                break
+            yield item
+
+        result = await task
+        result["session_id"] = resolved_public_sid
+        result.setdefault("transcript", cleaned)
+        result.setdefault("answer", result.get("error") or "")
+        result.setdefault("detail", result.get("answer") or "")
+        result.setdefault("tool_calls", [])
+        result.setdefault("tools_used", list(result.get("tool_calls") or []))
+        result.setdefault("tool_results", [])
+        result.setdefault("similar_situations_images", [])
+        result.setdefault("chart_b64", None)
+        result.setdefault("pending_confirmation", False)
+        result.setdefault("pending_proposal_id", None)
+        yield {"type": "final", "payload": result}
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass

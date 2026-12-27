@@ -16,11 +16,12 @@ import html
 import logging
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import json
 from typing import Mapping
 
 import pandas as pd
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.backtest.config import ExecutionConfig, StrategyConfig
@@ -34,7 +35,7 @@ from app.backtest.strategy import (
 from app.config import settings
 from app.journal_engine import log_trade
 from app.market_analysis import _closed_candles, _is_closed_market_time
-from app.models import Trade, ZoneSignal
+from app.models import EconomicEvent, Trade, ZoneLesson, ZoneSignal, ZoneStrategyVersion
 from app.telegram_bot import send_telegram_message, send_telegram_photo
 from app.twelvedata_data import (
     _DAILY_QUOTA,
@@ -174,31 +175,21 @@ def format_zone_signal_caption(
     candidate: SignalCandidate,
     zone_signal_id: int,
     news_status: NewsGuardStatus | None = None,
-    account_balance: float | None = None,
-    risk_pct: float | None = None,
     asset: str = "XAUUSD",
 ) -> str:
     """Format concise Telegram photo caption (<= 1000 chars) for a Zone-to-Zone signal."""
-    balance = settings.SIGNAL_ACCOUNT_BALANCE if account_balance is None else float(account_balance)
-    r_pct = settings.SIGNAL_RISK_PCT if risk_pct is None else float(risk_pct)
-    lot_calc = calculate_lot_size(
-        account_balance=balance,
-        risk_pct=r_pct,
-        entry_price=candidate.entry_price,
-        stop_loss=candidate.stop_loss,
-    )
-
+    del news_status  # News Guard still blocks dangerous windows; keep alert text focused on setup geometry.
+    stop_distance = abs(float(candidate.entry_price) - float(candidate.stop_loss))
     dir_emoji = "🟢" if candidate.direction == "BUY" else "🔴"
     tf_label = "15M (Intraday)" if candidate.mode == "intraday" else "1H (Swing)"
     trig_ru = {
-        "pinbar": "Pin-bar (тень ≥ 60%)",
+        "pinbar": "Pin-bar",
         "engulfing": "Поглощение (Engulfing)",
         "choch": "Слом микроструктуры (CHoCH)",
     }.get(candidate.trigger_type, candidate.trigger_type)
 
     confl_str = ", ".join(candidate.entry_zone.confluences) if candidate.entry_zone.confluences else "структура HTF"
     pd_zone_ru = "Дисконт" if candidate.premium_discount_pct < 0.5 else "Премиум"
-    news_line = html.escape(news_status.status_label) if news_status else "🟢 Окно чистое"
 
     bar_ts = pd.Timestamp(candidate.timestamp)
     if bar_ts.tzinfo is None:
@@ -210,18 +201,15 @@ def format_zone_signal_caption(
         f"⏱ Режим: <b>{tf_label}</b> · Свеча: {almaty_str} (UTC+5)",
         "━━━━━━━━━━━━━━",
         f"💰 <b>Entry:</b> <code>{candidate.entry_price:.2f}</code>",
-        f"🛑 <b>SL:</b> <code>{candidate.stop_loss:.2f}</code> (−${lot_calc.stop_distance:.2f})",
+        f"🛑 <b>SL:</b> <code>{candidate.stop_loss:.2f}</code> (−${stop_distance:.2f})",
         f"🎯 <b>TP:</b> <code>{candidate.take_profit:.2f}</code>",
         f"📐 <b>RR:</b> <b>1 : {candidate.rr:.2f}</b>",
-        f"⚖️ <b>Лот:</b> <b>{lot_calc.lot_size:.2f}</b> "
-        f"(риск ${lot_calc.risk_usd_actual:.0f} · {r_pct:.1f}% от ${balance:,.0f})",
         "━━━━━━━━━━━━━━",
         f"📍 <b>Зона входа:</b> {candidate.entry_zone.low:.2f}–{candidate.entry_zone.high:.2f} "
         f"({candidate.entry_zone.strength}, касание #{candidate.zone_touch_number})",
         f"🏁 <b>Целевая зона:</b> {candidate.target_zone.low:.2f}–{candidate.target_zone.high:.2f}",
         f"🔎 <b>Причина:</b> тренд HTF {candidate.htf_bias}, {pd_zone_ru} ({candidate.premium_discount_pct * 100:.0f}%), "
         f"{html.escape(confl_str)}, триггер: {html.escape(trig_ru)}",
-        f"🛡 <b>Новости:</b> {news_line}",
     ]
     return "\n".join(lines)
 
@@ -389,23 +377,20 @@ def scan_and_dispatch_zone_signal(
         db.rollback()
         return ScanOutcome(status="duplicate", candidate=candidate, news_status=news_status)
 
-    # 7. Render chart + deliver to existing JARVIS Telegram bot with inline button
+    # 7. Render chart + deliver to existing JARVIS Telegram bot (no inline buttons)
     if send_telegram:
         caption = format_zone_signal_caption(
             candidate=candidate,
             zone_signal_id=row.id,
             news_status=news_status,
-            account_balance=e_cfg.initial_balance,
-            risk_pct=e_cfg.risk_pct,
             asset=asset,
         )
-        markup = build_enter_trade_markup(row.id)
         try:
             chart_png = render_zone_signal_chart(work_df, candidate, asset=asset)
-            sent = send_telegram_photo(chart_png, caption=caption, reply_markup=markup)
+            sent = send_telegram_photo(chart_png, caption=caption)
         except Exception as exc:
             logger.exception("ZoneScanner: chart render failed, falling back to text: %s", exc)
-            sent = send_telegram_message(caption, reply_markup=markup)
+            sent = send_telegram_message(caption)
 
         if sent:
             row.sent_to_telegram = True
@@ -501,6 +486,241 @@ def record_zone_signal_trade(
     return trade, True, msg
 
 
+def _truncate_str(value: str | None, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    return text[: max(1, limit - 1)].rstrip() + "…"
+
+
+def _load_db_usd_events_for_news_guard(db: Session, now_utc: datetime) -> list[dict]:
+    """Load recent/upcoming USD events strictly from the local EconomicEvent table (no network)."""
+    offset_hours = int(getattr(settings, "USER_TIMEZONE_OFFSET_HOURS", 5))
+    target_tz = timezone(timedelta(hours=offset_hours))
+    now_local_naive = now_utc.astimezone(target_tz).replace(tzinfo=None)
+    window_start = now_local_naive - timedelta(hours=2)
+    window_end = now_local_naive + timedelta(hours=24)
+
+    rows = (
+        db.query(EconomicEvent)
+        .filter(
+            EconomicEvent.currency == "USD",
+            EconomicEvent.event_date >= window_start,
+            EconomicEvent.event_date <= window_end,
+        )
+        .order_by(EconomicEvent.event_date.asc())
+        .limit(30)
+        .all()
+    )
+    events: list[dict] = []
+    for row in rows:
+        if row.event_date is None:
+            continue
+        ev_utc = row.event_date.replace(tzinfo=target_tz).astimezone(timezone.utc)
+        events.append(
+            {
+                "currency": row.currency,
+                "importance": row.importance or "",
+                "event": row.title or "",
+                "time_utc": ev_utc,
+                "forecast": row.forecast or "",
+                "previous": row.previous or "",
+                "actual": row.actual or "",
+            }
+        )
+    return events
+
+
+def build_zone_bot_ai_context(
+    db: Session,
+    *,
+    asset: str = "XAUUSD",
+    now_utc: datetime | None = None,
+    signals_limit: int = 10,
+    lessons_limit: int = 7,
+    max_chars: int = 3200,
+) -> str:
+    """Build a compact, DB-only context block of the XAUUSD Zone Signal Bot for AI chat.
+
+    Strictly offline (zero network calls) and resilient to empty or legacy schemas.
+    """
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+
+    lines: list[str] = ["=== ZONE SIGNAL BOT DATA ==="]
+
+    # 1. Active strategy version
+    try:
+        active_ver = (
+            db.query(ZoneStrategyVersion)
+            .filter(ZoneStrategyVersion.status == "ACTIVE")
+            .order_by(ZoneStrategyVersion.id.desc())
+            .first()
+        )
+    except SQLAlchemyError:
+        active_ver = None
+
+    if active_ver is not None:
+        try:
+            params = json.loads(active_ver.params_json or "{}")
+        except (ValueError, TypeError):
+            params = {}
+        mode = params.get("mode", "intraday")
+        trig = params.get("trigger_mode", "candlestick")
+        min_rr = params.get("min_rr", 2.0)
+        use_pd = params.get("use_premium_discount", True)
+        tp_mode = params.get("tp_fallback_mode", "strong_only")
+        pin_ratio = params.get("pinbar_wick_ratio", 0.60)
+        max_touches = params.get("max_zone_touches", 3)
+        pd_desc = (
+            f"P/D<{int(params.get('discount_threshold', 0.5) * 100)}%"
+            if use_pd
+            else "P/D=off"
+        )
+        lines.append(
+            f"Active strategy: {active_ver.version_name} (mode={mode}, trigger={trig}, "
+            f"min_rr={min_rr}, {pd_desc}, tp_mode={tp_mode}, pin_wick>={pin_ratio}, max_touches={max_touches})"
+        )
+    else:
+        lines.append("Active strategy: v1 (default; no active row in zone_strategy_versions)")
+
+    # 2. Summary statistics + last 10 signals
+    try:
+        all_signals = (
+            db.query(ZoneSignal)
+            .filter(ZoneSignal.asset == asset)
+            .order_by(ZoneSignal.bar_timestamp.desc(), ZoneSignal.id.desc())
+            .all()
+        )
+    except SQLAlchemyError:
+        all_signals = []
+
+    total_cnt = len(all_signals)
+    if total_cnt == 0:
+        lines.append(f"Signals summary ({asset}): 0 signals yet.")
+    else:
+        open_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "OPEN")
+        tp_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "TP")
+        sl_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "SL")
+        be_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "BE")
+        exp_cnt = sum(1 for s in all_signals if (s.status or "").upper() == "EXPIRED")
+        closed_signals = [s for s in all_signals if (s.status or "").upper() != "OPEN"]
+        decided = tp_cnt + sl_cnt
+        wr_str = f"{(tp_cnt / decided * 100.0):.1f}%" if decided > 0 else "N/A"
+        total_r = sum(float(s.r_multiple) for s in closed_signals if s.r_multiple is not None)
+        ms_cnt = sum(1 for s in all_signals if s.post_mortem_tag == "MARKET_STOP")
+        ae_cnt = sum(1 for s in all_signals if s.post_mortem_tag == "ANALYSIS_ERROR")
+
+        lines.append(
+            f"Signals summary ({asset}): total={total_cnt}, OPEN={open_cnt}, "
+            f"TP={tp_cnt}, SL={sl_cnt}, BE={be_cnt}, EXPIRED={exp_cnt}, "
+            f"WinRate(TP/SL)={wr_str}, total_R={total_r:+.2f}R, "
+            f"MARKET_STOP={ms_cnt}, ANALYSIS_ERROR={ae_cnt}"
+        )
+
+        # 3. Last N signals (newest first)
+        lines.append(f"Recent zone signals (newest first, up to {signals_limit}):")
+        for idx, s in enumerate(all_signals[:signals_limit]):
+            ts_str = s.bar_timestamp.strftime("%Y-%m-%d %H:%M UTC") if s.bar_timestamp else "—"
+            exit_str = f"{s.exit_price:.2f}" if s.exit_price is not None else "—"
+            r_str = f"{s.r_multiple:+.2f}R" if s.r_multiple is not None else "—"
+            mfe_str = f"+{s.mfe_r:.2f}R" if s.mfe_r is not None else "—"
+            mae_str = f"-{s.mae_r:.2f}R" if s.mae_r is not None else "—"
+            pm_tag = s.post_mortem_tag or "—"
+            pm_note = _truncate_str(s.post_mortem_note, 110) if s.post_mortem_note else "—"
+
+            sig_line = (
+                f"  #{s.id} [{s.strategy_version or 'v1'}] {s.direction} @ {ts_str} | "
+                f"entry={s.entry_price:.2f} sl={s.stop_loss:.2f} tp={s.take_profit:.2f} RR=1:{s.rr:.2f} | "
+                f"status={s.status} exit={exit_str} R={r_str} MFE={mfe_str} MAE={mae_str} | "
+                f"pm={pm_tag} ({pm_note})"
+            )
+            lines.append(sig_line)
+
+            # Freshest 1-3 signals: compact context snapshot summary
+            if idx < 3:
+                snap: dict = {}
+                if s.context_snapshot_json:
+                    try:
+                        parsed = json.loads(s.context_snapshot_json)
+                        if isinstance(parsed, dict):
+                            snap = parsed
+                    except (ValueError, TypeError):
+                        snap = {}
+                htf = snap.get("htf_bias") or s.htf_bias or "—"
+                ez = snap.get("entry_zone")
+                if isinstance(ez, list) and len(ez) == 2 and ez[0] is not None and ez[1] is not None:
+                    ez_str = f"{float(ez[0]):.2f}-{float(ez[1]):.2f}"
+                elif s.entry_zone_low is not None and s.entry_zone_high is not None:
+                    ez_str = f"{s.entry_zone_low:.2f}-{s.entry_zone_high:.2f}"
+                else:
+                    ez_str = "—"
+                touch_n = snap.get("zone_touch_number") or s.zone_touch_number or "—"
+                trig_t = snap.get("trigger_type") or s.trigger_type or "—"
+                pd_val = snap.get("premium_discount_pct")
+                if pd_val is None:
+                    pd_val = s.premium_discount_pct
+                pd_str = f"{float(pd_val) * 100:.0f}%" if pd_val is not None else "—"
+                reason_short = _truncate_str(s.reason, 110) if s.reason else ""
+                ctx_extra = f" | reason={reason_short}" if reason_short else ""
+                lines.append(
+                    f"    context: HTF={htf}, zone={ez_str} (touch #{touch_n}), "
+                    f"trigger={trig_t}, P/D={pd_str}{ctx_extra}"
+                )
+
+    # 4. Recent lessons (Hermes long-term error memory)
+    try:
+        lessons = (
+            db.query(ZoneLesson)
+            .order_by(ZoneLesson.created_at.desc(), ZoneLesson.id.desc())
+            .limit(lessons_limit)
+            .all()
+        )
+    except SQLAlchemyError:
+        lessons = []
+
+    if lessons:
+        lines.append(f"Recent error lessons (zone_lessons, last {len(lessons)}):")
+        for les in lessons:
+            sig_ref = f"sig#{les.zone_signal_id}" if les.zone_signal_id else "general"
+            lines.append(
+                f"  - [{les.error_code}] ({les.strategy_version}, {sig_ref}): "
+                f"{_truncate_str(les.lesson_text, 120)}"
+            )
+    else:
+        lines.append("Recent error lessons (zone_lessons): none yet.")
+
+    # 5. News Guard status strictly from local DB (zero network requests)
+    try:
+        db_events = _load_db_usd_events_for_news_guard(db, now)
+        guard = check_news_blackout(
+            now_utc=now,
+            db=db,
+            blackout_minutes=settings.NEWS_GUARD_BLACKOUT_MINUTES,
+            events=db_events,
+            check_rss=True,
+            use_llm_for_rss=False,
+        )
+        lines.append(f"News Guard (USD, DB-only): {guard.status_label}")
+        if guard.upcoming_events:
+            up_parts = []
+            for ev in guard.upcoming_events[:3]:
+                t_almaty = ev["time_utc"].astimezone(ALMATY_TZ).strftime("%H:%M")
+                up_parts.append(f"{t_almaty} UTC+5 {ev['event']}")
+            lines.append("Upcoming High-Impact USD: " + "; ".join(up_parts))
+    except Exception as exc:
+        logger.debug("build_zone_bot_ai_context: DB news guard skipped: %s", exc)
+        lines.append("News Guard (USD, DB-only): unavailable (no calendar data in DB)")
+
+    block = "\n".join(lines)
+    if len(block) > max_chars:
+        block = block[: max_chars - 1].rstrip() + "…"
+    return block
+
+
 __all__ = [
     "ALMATY_TZ",
     "NEW_YORK_TZ",
@@ -508,6 +728,7 @@ __all__ = [
     "NewsGuardStatus",
     "ScanOutcome",
     "build_enter_trade_markup",
+    "build_zone_bot_ai_context",
     "check_news_blackout",
     "compute_pre_ny_almaty_time",
     "fetch_closed_xauusd_frames_for_scanner",

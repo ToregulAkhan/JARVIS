@@ -551,6 +551,7 @@ class VoiceResponse(BaseModel):
     audio_b64: Optional[str] = None
     audio_format: Optional[str] = None
     tool_calls: list[str] = []
+    tools_used: list[str] = []
     tool_results: list[dict] = []
     similar_situations_images: list[SimilarSituationImage] = []
     chart_b64: Optional[str] = None

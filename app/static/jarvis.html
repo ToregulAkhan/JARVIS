@@ -6,16 +6,22 @@
 <title>JARVIS — Trading AI Assistant</title>
 <script>
   /* Ставим тему ДО отрисовки страницы, чтобы не было мигания
-     (сначала тёмная, потом светлая) при перезагрузке. */
+     (obsidian / swiss / carbon + совместимость с dark / light). */
   (function () {
     try {
       var saved = localStorage.getItem("jarvis-theme");
-      var theme = saved === "light" || saved === "dark"
-        ? saved
-        : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+      var map = {
+        obsidian: "obsidian",
+        swiss: "swiss",
+        carbon: "carbon",
+        dark: "obsidian",
+        light: "swiss",
+      };
+      var theme = map[saved]
+        || (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "swiss" : "obsidian");
       document.documentElement.setAttribute("data-theme", theme);
     } catch (e) {
-      document.documentElement.setAttribute("data-theme", "dark");
+      document.documentElement.setAttribute("data-theme", "obsidian");
     }
     /* Свёрнутое меню — тоже до отрисовки, чтобы меню не «прыгало». */
     try {
@@ -31,6 +37,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="/static/css/tokens.css?v=20261104d">
   <link rel="stylesheet" href="/static/css/base.css?v=20261103a">
   <link rel="stylesheet" href="/static/css/layout.css?v=20261104c">
@@ -39,7 +46,7 @@
   <link rel="stylesheet" href="/static/css/components/ptt-button.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/answer.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/tool-cards.css?v=20260811d">
-  <link rel="stylesheet" href="/static/css/components/jarvis-widget.css?v=20260821e">
+  <link rel="stylesheet" href="/static/css/components/jarvis-widget.css?v=20261227c">
   <link rel="stylesheet" href="/static/css/components/trade-card.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/menu-card.css?v=20260811d">
   <link rel="stylesheet" href="/static/css/components/dash-board.css?v=20260813e">
@@ -64,10 +71,92 @@
   <link rel="stylesheet" href="/static/css/components/info-screens.css?v=20261104c">
   <!-- Сделки / Новая сделка / Скриншоты / Похожие / подэкраны: вид по макету (этап 5) -->
   <link rel="stylesheet" href="/static/css/components/trade-screens.css?v=20261104c">
+  <!-- Эталонный стеклянный редизайн (3 темы obsidian/swiss/carbon, верхний док, правый чат) -->
+  <link rel="stylesheet" href="/static/css/redesign-glass.css?v=20261227i">
 
 </head>
 <body>
+<div class="ambient-mesh" aria-hidden="true">
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+  <div class="blob blob-3"></div>
+</div>
 <div class="app">
+
+  <!-- ══ Плавающий стеклянный верхний док (5 главных разделов + 3 темы + JARVIS) ══ -->
+  <header id="top-dock" class="floating-nav">
+    <div class="nav-left">
+      <button type="button" class="brand-orb" data-dock-nav="main" title="На главную">
+        <span class="orb-icon" aria-hidden="true">J</span>
+        <span>JARVIS</span>
+      </button>
+
+      <nav class="pill-tabs" aria-label="Главные разделы">
+        <button type="button" class="pill-tab active" data-dock-group="overview" data-dock-nav="main" title="Обзор">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+          <span>Обзор</span>
+        </button>
+        <button type="button" class="pill-tab" data-dock-group="bot" data-dock-nav="bot-v2" title="Бот v2">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6a6 6 0 1 0 6 6"/><circle cx="12" cy="12" r="2"/><path d="M12 12 19 5"/></svg>
+          <span>Бот v2</span>
+        </button>
+        <button type="button" class="pill-tab" data-dock-group="trading" data-dock-nav="trades" title="Сделки и Портфель">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 11h18"/><path d="M15 15h3"/></svg>
+          <span>Сделки и Портфель</span>
+        </button>
+        <button type="button" class="pill-tab" data-dock-group="market" data-dock-nav="news" title="Рынок и Новости">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+          <span>Рынок и Новости</span>
+        </button>
+        <button type="button" class="pill-tab" data-dock-group="media" data-dock-nav="screenshots" title="Скриншоты">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="14" rx="2"/><circle cx="8.3" cy="9.3" r="1.5" fill="currentColor" stroke="none"/><path d="m21 15.5-5.3-5-4.2 4-2.7-2.5L3 16.5"/></svg>
+          <span>Скриншоты</span>
+        </button>
+      </nav>
+    </div>
+
+    <div class="nav-right">
+      <div class="theme-pills" role="group" aria-label="Выбор темы">
+        <button type="button" class="theme-btn active" data-theme-set="obsidian" aria-pressed="true" title="Gold Dark">
+          <span class="swatch-dot" style="background:#07080B; border-color:#E8BE63;"></span><span>Gold Dark</span>
+        </button>
+        <button type="button" class="theme-btn" data-theme-set="swiss" aria-pressed="false" title="Silk Light">
+          <span class="swatch-dot" style="background:#F5F3EE; border-color:#B8860B;"></span><span>Silk Light</span>
+        </button>
+        <button type="button" class="theme-btn" data-theme-set="carbon" aria-pressed="false" title="Carbon">
+          <span class="swatch-dot" style="background:#060708; border-color:#10B981;"></span><span>Carbon</span>
+        </button>
+      </div>
+
+      <button type="button" class="jarvis-orb-btn" id="dock-jarvis-btn" title="Открыть чат JARVIS">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+        <span>JARVIS</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ══ Капсульные подвкладки для многоэкранных разделов ══ -->
+  <div id="dock-subnav" class="dock-subnav-bar" aria-label="Подразделы">
+    <div class="pill-tabs" data-subnav-group="trading" hidden>
+      <button type="button" class="pill-tab" data-dock-nav="trades">Сделки</button>
+      <button type="button" class="pill-tab" data-dock-nav="trades-new">+ Новая сделка</button>
+      <button type="button" class="pill-tab" data-dock-nav="trades-history">История</button>
+      <button type="button" class="pill-tab" data-dock-nav="trades-stats">Статистика</button>
+      <button type="button" class="pill-tab" data-dock-nav="portfolio">Портфель</button>
+      <button type="button" class="pill-tab" data-dock-nav="calendar-pnl">Календарь P&amp;L</button>
+    </div>
+    <div class="pill-tabs" data-subnav-group="market" hidden>
+      <button type="button" class="pill-tab" data-dock-nav="news">Новости</button>
+      <button type="button" class="pill-tab" data-dock-nav="analysis">Аналитика XAUUSD</button>
+      <button type="button" class="pill-tab" data-dock-nav="cot">COT Позиции</button>
+      <button type="button" class="pill-tab" data-dock-nav="calendar">Экон. календарь</button>
+    </div>
+    <div class="pill-tabs" data-subnav-group="media" hidden>
+      <button type="button" class="pill-tab" data-dock-nav="screenshots">Галерея скриншотов</button>
+      <button type="button" class="pill-tab" data-dock-nav="similar">Похожие ситуации</button>
+      <button type="button" class="pill-tab" data-dock-nav="trades-screenshot">Анализ скриншота</button>
+    </div>
+  </div>
 
   <!-- ══ Sidebar: навигация по разделам (как трейдинг-дневник) ══ -->
   <aside id="sidebar">
@@ -124,6 +213,67 @@
       </div>
       <!-- Виджеты, которых нет в макете: JS их по-прежнему рендерит, но они скрыты. -->
       <div hidden><div id="dash-radar"></div><div id="dash-donut"></div><div id="dash-stats-block"></div></div>
+    </div>
+
+    <!-- ══ 🎯 Сигнальный бот XAUUSD · v2 ══ -->
+    <div id="screen-bot-v2" class="screen clear">
+      <header class="top">
+        <div>
+          <h1>Сигнальный бот XAUUSD · v2</h1>
+          <p>Стратегия «От зоны до зоны по тренду» · пресет <span class="mono">no_pd_tp_med2.5R_pin45</span></p>
+        </div>
+        <div class="tools">
+          <button type="button" class="btn gold" data-jarvis-ask="Покажи статистику сигнального бота XAUUSD v2: сколько сигналов, TP/SL, общий R и ошибки">Спросить JARVIS про v2</button>
+        </div>
+      </header>
+
+      <div class="live-strip" style="margin-bottom: 18px;">
+        <span class="glass-pill"><span class="pulse-dot"></span>XAUUSD · 4H/1H → <strong class="mono">15M</strong></span>
+        <span class="glass-pill">Триггер: <strong class="mono">Pin ≥ 45% / Engulfing</strong></span>
+        <span class="glass-pill">Мин. RR: <strong class="mono">≥ 2.0</strong></span>
+        <span class="glass-pill">Свежесть: <strong class="mono">1–3 касания</strong></span>
+        <span class="glass-pill">News Guard: <strong>Blackout ±30м USD</strong></span>
+      </div>
+
+      <div class="grid">
+        <section class="q now s6">
+          <h2><span class="n">1</span>Геометрия сетапа · SL → Entry → TP</h2>
+          <p class="sub">Консервативная модель риска: стоп за внешней границей зоны + ATR-буфер, цель — противоположная сильная/средняя зона или структурный таргет <span class="mono">2.5R</span>.</p>
+          <div class="price-track-wrap" style="margin-top: 12px;">
+            <div class="track-bar"><div class="track-marker" style="left: 28%;"></div></div>
+            <div class="track-labels mono">
+              <div><span>Stop Loss</span><strong style="color:var(--loss);">-1.0R</strong></div>
+              <div style="text-align:center;"><span>Entry (реакция)</span><strong>0.0R</strong></div>
+              <div style="text-align:right;"><span>Take Profit</span><strong style="color:var(--profit);">≥ +2.0R … +2.5R</strong></div>
+            </div>
+          </div>
+          <div class="bot-v2-actions">
+            <button type="button" class="btn" data-jarvis-ask="Разбери последний сигнал бота XAUUSD v2: почему вход, уровни и какой итог?">🔎 Последний сигнал</button>
+            <button type="button" class="btn" data-jarvis-ask="Какие ближайшие важные новости USD и есть ли сейчас пауза News Guard?">📰 Статус News Guard</button>
+          </div>
+        </section>
+
+        <section class="q s6">
+          <h2><span class="n">2</span>Память уроков Hermes и эволюция</h2>
+          <div class="timeline">
+            <div class="tl-item">
+              <span class="tl-dot ok"></span>
+              <div class="mono" style="font-size:12px; color:var(--text-muted);">Shadow-трекер исходов</div>
+              <div style="font-size:13.5px; color:var(--text-secondary);">Каждый сигнал автоматически сопровождается по закрытым свечам до TP/SL с расчётом MFE/MAE и R-множителя.</div>
+            </div>
+            <div class="tl-item">
+              <span class="tl-dot"></span>
+              <div class="mono" style="font-size:12px; color:var(--text-muted);">Post-Mortem классификатор</div>
+              <div style="font-size:13.5px; color:var(--text-secondary);">Разделяет убытки на нормальные <span class="mono">MARKET_STOP</span> и системные <span class="mono">ANALYSIS_ERROR</span> (сохраняются в <span class="mono">zone_lessons</span>).</div>
+            </div>
+            <div class="tl-item">
+              <span class="tl-dot ok"></span>
+              <div class="mono" style="font-size:12px; color:var(--text-muted);">Экзамен Champion vs Challenger</div>
+              <div style="font-size:13.5px; color:var(--text-secondary);">Кандидат предлагается к активации в Telegram только при росте OOS Profit Factor и контроле просадки.</div>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
 
     <!-- ══ 📰 AI News Analysis ══ -->
@@ -298,7 +448,7 @@
         <div class="tools"><button type="button" class="btn dark" data-screen="trades-new">+ Новая сделка</button></div>
       </header>
       <div class="grid">
-        <section class="q s6"><h2><span class="n">1</span>Итог сделок</h2>
+        <section class="q s12"><h2><span class="n">1</span>Итог сделок</h2>
           <div id="trades-summary" class="trades-summary-strip"></div>
         </section>
         <section class="q s6"><h2><span class="n">2</span>Что сделать</h2>
@@ -310,7 +460,7 @@
             <button type="button" class="act trades-menu-card" data-screen="trades-screenshot"><b>Анализ скриншота</b><small>разбор графика по фото</small></button>
           </div>
         </section>
-        <section class="q s12"><h2><span class="n">3</span>Открытые сделки</h2>
+        <section class="q s6"><h2><span class="n">3</span>Открытые сделки</h2>
           <div id="trades-content"></div>
         </section>
       </div>
@@ -358,7 +508,14 @@
     <div id="screen-trades-history" class="screen clear">
       <header class="top">
         <div><h1>История сделок</h1><p>Все сделки по XAUUSD, по страницам</p></div>
-        <div class="tools"><button type="button" class="btn" data-back="trades">← Назад</button></div>
+        <div class="tools">
+          <div class="pill-tabs" id="hist-filter-tabs" role="group" aria-label="Фильтр истории сделок">
+            <button type="button" class="pill-tab active" data-hf="all">Все</button>
+            <button type="button" class="pill-tab" data-hf="win">Прибыльные</button>
+            <button type="button" class="pill-tab" data-hf="loss">Убыточные</button>
+          </div>
+          <button type="button" class="btn" data-back="trades">← Назад</button>
+        </div>
       </header>
       <section class="q s12"><h2><span class="n">1</span>Все сделки</h2>
         <div id="trade-history-content" class="answer">Загрузка…</div>
@@ -495,19 +652,24 @@
       </div>
       <div class="jw-empty-hint" id="jw-empty-hint">Зажмите микрофон и говорите, или напишите вопрос ниже</div>
 
-      <div id="user-msg" class="user-msg">
+      <div id="jw-chat-feed" class="jw-chat-feed" aria-live="polite"></div>
+
+      <div id="user-msg" class="user-msg jw-legacy-hidden" style="display:none">
         <div class="label">Вы</div>
         <div id="user-text"></div>
       </div>
 
-      <div id="answer" class="answer"></div>
-      <div id="error" class="error" style="display:none"></div>
+      <div id="answer" class="answer jw-legacy-hidden" style="display:none"></div>
+      <div id="error" class="error jw-legacy-hidden" style="display:none"></div>
 
-      <div id="tools" class="tools"></div>
+      <div id="tools" class="tools jw-legacy-hidden" style="display:none"></div>
     </div>
 
     <div class="jw-footer">
       <div class="jw-chips">
+        <button type="button" class="jw-chip jw-chip-zone" data-q="Разбери последний сигнал бота XAUUSD v2: почему вход, уровни и какой итог?">🔎 Последний сигнал</button>
+        <button type="button" class="jw-chip jw-chip-zone" data-q="Покажи статистику сигнального бота XAUUSD v2: сколько сигналов, TP/SL, общий R и ошибки">📊 Статистика v2</button>
+        <button type="button" class="jw-chip jw-chip-zone" data-q="Какие ближайшие важные новости USD и есть ли сейчас пауза News Guard?">📰 Новости USD</button>
         <button type="button" class="jw-chip" data-q="Есть что-то важное сегодня?">Есть что-то важное?</button>
         <button type="button" class="jw-chip" data-q="Похожая ситуация была раньше?">Похожая ситуация была?</button>
         <button type="button" class="jw-chip" data-q="Как мои показатели за неделю?">Показатели за неделю</button>
@@ -515,8 +677,8 @@
       <div class="chat-form jw-input-row">
         <button id="jw-attach-btn" type="button" class="jw-icon-btn" title="Отправить скриншот графика">📷</button>
         <input id="jw-attach-file" type="file" accept="image/*" style="display:none">
-        <input id="text-input" type="text" placeholder="Введите сообщение для JARVIS…">
-        <button id="text-send" type="button">→</button>
+        <input id="text-input" type="text" autocomplete="off" placeholder="Введите сообщение для JARVIS…">
+        <button id="text-send" type="button" aria-label="Отправить">→</button>
       </div>
     </div>
   </div>
@@ -524,22 +686,22 @@
 </div>
 
 
-<script src="/static/js/core/theme.js?v=20260829a"></script>
-<script src="/static/js/core/sidebar.js?v=20261104c"></script>
+<script src="/static/js/core/theme.js?v=20261227d"></script>
+<script src="/static/js/core/sidebar.js?v=20261227d"></script>
 <script src="/static/js/core/dom-helpers.js?v=20261104a"></script>
 <script src="/static/js/core/sanitize.js"></script>
 <script src="/static/js/core/api.js?v=20260811d"></script>
-<script src="/static/js/screens/trades.js?v=20261104a"></script>
+<script src="/static/js/screens/trades.js?v=20261227i"></script>
 <script src="/static/js/screens/dashboard.js?v=20261103d"></script>
-<script src="/static/js/voice.js?v=20260821c"></script>
-<script src="/static/js/screens/analysis.js?v=20261104e"></script>
-<script src="/static/js/screens/news.js?v=20261103a"></script>
+<script src="/static/js/voice.js?v=20261227c"></script>
+<script src="/static/js/screens/analysis.js?v=20261227g"></script>
+<script src="/static/js/screens/news.js?v=20261227g"></script>
 <script src="/static/js/screens/calendar.js?v=20261103a"></script>
-<script src="/static/js/screens/portfolio.js?v=20261104a"></script>
+<script src="/static/js/screens/portfolio.js?v=20261227i"></script>
 <script src="/static/js/screens/similar.js?v=20260811d"></script>
 <script src="/static/js/screens/screenshots.js?v=20260811d"></script>
 <script src="/static/js/screens/cot.js?v=20261103c"></script>
-<script src="/static/js/core/navigation.js?v=20260918a"></script>
+<script src="/static/js/core/navigation.js?v=20261227e"></script>
 <script src="/static/js/main.js?v=20260811d"></script>
 <script>
   (function () {

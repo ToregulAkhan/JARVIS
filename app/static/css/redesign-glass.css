@@ -1,0 +1,3586 @@
+/* ==========================================================================
+ * JARVIS — Эталонный стеклянный редизайн (1-в-1 из jarvis_redesign_mockup.html)
+ * 3 темы: obsidian (Gold Dark), swiss (Silk Light), carbon (Emerald Dark)
+ * Подключается последним в <head>, поверх легаси-стилей, сохраняя 100% DOM ID.
+ * ========================================================================== */
+
+:root {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font: var(--font-sans);
+  --r-pill: 999px;
+  --r-xl: 28px;
+  --r-card: 26px;
+  --r-lg: 20px;
+  --r-md: 14px;
+  --radius-lg: 24px;
+  --radius-md: 14px;
+  --radius-sm: 10px;
+  --ease: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── Тема 1: Obsidian (Gold Dark — по умолчанию) ── */
+:root,
+:root[data-theme="obsidian"],
+:root[data-theme="dark"] {
+  --bg-canvas: #07080B;
+  --mesh-1: rgba(229, 185, 92, 0.14);
+  --mesh-2: rgba(56, 189, 248, 0.08);
+  --mesh-3: rgba(34, 197, 94, 0.07);
+  --glass-bg: rgba(18, 20, 27, 0.68);
+  --glass-strong: rgba(20, 22, 30, 0.90);
+  --glass-hover: rgba(30, 33, 45, 0.82);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-border-hi: rgba(229, 185, 92, 0.34);
+  --text-primary: #F6F7FA;
+  --text-secondary: #9CA3B5;
+  --text-muted: #656D80;
+  --accent: #E8BE63;
+  --accent-2: #F6D88C;
+  --accent-soft: rgba(232, 190, 99, 0.13);
+  --accent-fg: #090A0D;
+  --accent-rgb: 232, 190, 99;
+  --accent-strong: #C99A3B;
+  --profit: #22C55E;
+  --profit-soft: rgba(34, 197, 94, 0.14);
+  --loss: #F43F5E;
+  --loss-soft: rgba(244, 63, 94, 0.14);
+  --warn: #F59E0B;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --shadow-float: 0 20px 60px rgba(0, 0, 0, 0.48);
+
+  /* Мост к существующим экранам JARVIS */
+  --bg: var(--bg-canvas);
+  --bg-elevated: #12141B;
+  --panel: var(--glass-bg);
+  --panel-2: rgba(255, 255, 255, 0.045);
+  --panel-hover: var(--glass-hover);
+  --soft: rgba(255, 255, 255, 0.045);
+  --line: var(--glass-border);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --border: var(--glass-border);
+  --border-hover: var(--glass-border-hi);
+  --text: var(--text-primary);
+  --text-2: var(--text-secondary);
+  --text-tertiary: var(--text-muted);
+  --muted: var(--text-secondary);
+  --ink: #171A24;
+  --ink-t: #F6F7FA;
+  --ink-t-dim: rgba(246, 247, 250, 0.72);
+  --now-accent: var(--accent-2);
+  --ink-lines: radial-gradient(120% 140% at 100% 0%, rgba(232, 190, 99, 0.14), transparent 65%);
+  --ink-glow: radial-gradient(120% 140% at 100% 0%, rgba(232, 190, 99, 0.18), transparent 60%);
+  --gold: var(--accent);
+  --gold-t: var(--accent-fg);
+  --gold-soft: var(--accent-soft);
+  --gold-deep: var(--accent-2);
+  --gold-fill: var(--accent);
+  --gold-rgb: 232, 190, 99;
+  --green: var(--profit);
+  --green-soft: var(--profit-soft);
+  --green-deep: var(--profit);
+  --green-rgb: 34, 197, 94;
+  --red: var(--loss);
+  --red-soft: var(--loss-soft);
+  --red-deep: var(--loss);
+  --red-rgb: 244, 63, 94;
+  --on-fill: #090A0D;
+  --shadow-sm: 0 6px 24px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 12px 36px rgba(0, 0, 0, 0.38);
+  --shadow-lg: var(--shadow-float);
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.24);
+  --shadow-accent-glow: 0 0 0 3px rgba(232, 190, 99, 0.22);
+  --row-hover: rgba(255, 255, 255, 0.035);
+  --row-alt: rgba(255, 255, 255, 0.018);
+  --tile-glass: rgba(255, 255, 255, 0.032);
+  --chart-inset: rgba(255, 255, 255, 0.025);
+  --chart-grid: rgba(255, 255, 255, 0.06);
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --profit-border: rgba(34, 197, 94, 0.30);
+  --loss-border: rgba(244, 63, 94, 0.32);
+  color-scheme: dark;
+}
+
+/* ── Тема 2: Swiss (Silk Light) ── */
+:root[data-theme="swiss"],
+:root[data-theme="light"] {
+  --bg-canvas: #F5F3EE;
+  --mesh-1: rgba(201, 151, 44, 0.15);
+  --mesh-2: rgba(21, 128, 61, 0.07);
+  --mesh-3: rgba(180, 160, 120, 0.12);
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-strong: rgba(255, 255, 255, 0.95);
+  --glass-hover: rgba(255, 255, 255, 0.98);
+  --glass-border: rgba(17, 19, 23, 0.08);
+  --glass-border-hi: rgba(184, 134, 11, 0.34);
+  --text-primary: #111317;
+  --text-secondary: #505664;
+  --text-muted: #7C828F;
+  --accent: #B8860B;
+  --accent-2: #D4A12A;
+  --accent-soft: rgba(184, 134, 11, 0.11);
+  --accent-fg: #FFFFFF;
+  --accent-rgb: 184, 134, 11;
+  --accent-strong: #9A6F06;
+  --profit: #15803D;
+  --profit-soft: rgba(21, 128, 61, 0.11);
+  --loss: #DC2626;
+  --loss-soft: rgba(220, 38, 38, 0.11);
+  --warn: #B45309;
+  --warn-soft: rgba(180, 83, 9, 0.11);
+  --shadow-float: 0 20px 50px rgba(17, 19, 23, 0.08);
+
+  /* Мост к существующим экранам JARVIS */
+  --bg: var(--bg-canvas);
+  --bg-elevated: #FFFFFF;
+  --panel: var(--glass-bg);
+  --panel-2: rgba(17, 19, 23, 0.04);
+  --panel-hover: var(--glass-hover);
+  --soft: rgba(17, 19, 23, 0.04);
+  --line: var(--glass-border);
+  --line-strong: rgba(17, 19, 23, 0.15);
+  --border: var(--glass-border);
+  --border-hover: var(--glass-border-hi);
+  --text: var(--text-primary);
+  --text-2: var(--text-secondary);
+  --text-tertiary: var(--text-muted);
+  --muted: var(--text-secondary);
+  --ink: #1C1F26;
+  --ink-t: #FFFFFF;
+  --ink-t-dim: rgba(255, 255, 255, 0.78);
+  --now-accent: #F6D88C;
+  --ink-lines: radial-gradient(120% 140% at 100% 0%, rgba(212, 161, 42, 0.22), transparent 65%);
+  --ink-glow: radial-gradient(120% 140% at 100% 0%, rgba(212, 161, 42, 0.25), transparent 60%);
+  --gold: var(--accent);
+  --gold-t: var(--accent-fg);
+  --gold-soft: var(--accent-soft);
+  --gold-deep: #8C6505;
+  --gold-fill: var(--accent);
+  --gold-rgb: 184, 134, 11;
+  --green: var(--profit);
+  --green-soft: var(--profit-soft);
+  --green-deep: var(--profit);
+  --green-rgb: 21, 128, 61;
+  --red: var(--loss);
+  --red-soft: var(--loss-soft);
+  --red-deep: var(--loss);
+  --red-rgb: 220, 38, 38;
+  --on-fill: #FFFFFF;
+  --shadow-sm: 0 4px 16px rgba(17, 19, 23, 0.04);
+  --shadow-md: 0 10px 30px rgba(17, 19, 23, 0.07);
+  --shadow-lg: var(--shadow-float);
+  --shadow-card: 0 6px 24px rgba(17, 19, 23, 0.05);
+  --shadow-accent-glow: 0 0 0 3px rgba(184, 134, 11, 0.20);
+  --row-hover: rgba(17, 19, 23, 0.03);
+  --row-alt: rgba(17, 19, 23, 0.015);
+  --tile-glass: rgba(17, 19, 23, 0.032);
+  --chart-inset: rgba(17, 19, 23, 0.025);
+  --chart-grid: rgba(17, 19, 23, 0.07);
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+  --profit-border: rgba(21, 128, 61, 0.28);
+  --loss-border: rgba(220, 38, 38, 0.28);
+  color-scheme: light;
+}
+
+/* ── Тема 3: Carbon (Emerald Monochrome Dark) ── */
+:root[data-theme="carbon"] {
+  --bg-canvas: #060708;
+  --mesh-1: rgba(16, 185, 129, 0.13);
+  --mesh-2: rgba(255, 255, 255, 0.06);
+  --mesh-3: rgba(52, 211, 153, 0.07);
+  --glass-bg: rgba(17, 17, 20, 0.72);
+  --glass-strong: rgba(20, 20, 24, 0.92);
+  --glass-hover: rgba(28, 28, 34, 0.84);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-border-hi: rgba(16, 185, 129, 0.36);
+  --text-primary: #FAFAFA;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --accent: #FAFAFA;
+  --accent-2: #10B981;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-fg: #09090B;
+  --accent-rgb: 16, 185, 129;
+  --accent-strong: #059669;
+  --profit: #10B981;
+  --profit-soft: rgba(16, 185, 129, 0.14);
+  --loss: #F43F5E;
+  --loss-soft: rgba(244, 63, 94, 0.14);
+  --warn: #F59E0B;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --shadow-float: 0 20px 60px rgba(0, 0, 0, 0.55);
+
+  /* Мост к существующим экранам JARVIS */
+  --bg: var(--bg-canvas);
+  --bg-elevated: #111114;
+  --panel: var(--glass-bg);
+  --panel-2: rgba(255, 255, 255, 0.05);
+  --panel-hover: var(--glass-hover);
+  --soft: rgba(255, 255, 255, 0.05);
+  --line: var(--glass-border);
+  --line-strong: rgba(255, 255, 255, 0.15);
+  --border: var(--glass-border);
+  --border-hover: var(--glass-border-hi);
+  --text: var(--text-primary);
+  --text-2: var(--text-secondary);
+  --text-tertiary: var(--text-muted);
+  --muted: var(--text-secondary);
+  --ink: #141418;
+  --ink-t: #FAFAFA;
+  --ink-t-dim: rgba(250, 250, 250, 0.72);
+  --now-accent: #34D399;
+  --ink-lines: radial-gradient(120% 140% at 100% 0%, rgba(16, 185, 129, 0.16), transparent 65%);
+  --ink-glow: radial-gradient(120% 140% at 100% 0%, rgba(16, 185, 129, 0.22), transparent 60%);
+  --gold: #10B981;
+  --gold-t: #09090B;
+  --gold-soft: rgba(16, 185, 129, 0.14);
+  --gold-deep: #34D399;
+  --gold-fill: #10B981;
+  --gold-rgb: 16, 185, 129;
+  --green: var(--profit);
+  --green-soft: var(--profit-soft);
+  --green-deep: var(--profit);
+  --green-rgb: 16, 185, 129;
+  --red: var(--loss);
+  --red-soft: var(--loss-soft);
+  --red-deep: var(--loss);
+  --red-rgb: 244, 63, 94;
+  --on-fill: #09090B;
+  --shadow-sm: 0 6px 24px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --shadow-lg: var(--shadow-float);
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.3);
+  --shadow-accent-glow: 0 0 0 3px rgba(16, 185, 129, 0.24);
+  --row-hover: rgba(255, 255, 255, 0.035);
+  --row-alt: rgba(255, 255, 255, 0.02);
+  --tile-glass: rgba(255, 255, 255, 0.032);
+  --chart-inset: rgba(255, 255, 255, 0.025);
+  --chart-grid: rgba(255, 255, 255, 0.06);
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --profit-border: rgba(16, 185, 129, 0.32);
+  --loss-border: rgba(244, 63, 94, 0.32);
+  color-scheme: dark;
+}
+
+/* ── База + Ambient Mesh ── */
+body {
+  font-family: var(--font-sans) !important;
+  background: var(--bg-canvas) !important;
+  color: var(--text-primary) !important;
+  min-height: 100vh;
+  overflow-x: hidden;
+  transition: background var(--ease), color var(--ease);
+}
+
+.ambient-mesh {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.ambient-mesh .blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(115px);
+  opacity: 0.9;
+  transition: background 400ms ease;
+}
+
+.ambient-mesh .blob-1 { width: 560px; height: 560px; top: -180px; left: -120px; background: var(--mesh-1); }
+.ambient-mesh .blob-2 { width: 480px; height: 480px; top: 140px; right: -140px; background: var(--mesh-2); }
+.ambient-mesh .blob-3 { width: 440px; height: 440px; bottom: -160px; left: 32%; background: var(--mesh-3); }
+
+.mono {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Оболочка (центрированный .shell вместо левого сайдбара) ── */
+.app {
+  position: relative;
+  z-index: 1;
+  display: flex !important;
+  flex-direction: column !important;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 18px 22px 72px;
+  gap: 20px;
+  min-height: 100vh;
+}
+
+/* Старый левый сайдбар скрываем визуально — ID и DOM сохранены для совместимости */
+#sidebar {
+  display: none !important;
+}
+
+#content,
+html.sb-collapsed #content {
+  margin-left: 0 !important;
+  padding: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  flex: 1 1 auto;
+}
+
+/* ── Плавающий стеклянный верхний док ── */
+.floating-nav {
+  position: sticky;
+  top: 14px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: var(--r-pill);
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: var(--shadow-float);
+  flex-wrap: wrap;
+}
+
+.floating-nav .nav-left,
+.floating-nav .nav-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.brand-orb {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 700;
+  font-size: 14.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-sans);
+}
+
+.orb-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-fg);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.pill-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: rgba(128, 128, 128, 0.08);
+  flex-wrap: wrap;
+}
+
+.pill-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.8px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--ease);
+  white-space: nowrap;
+}
+
+.pill-tab svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.pill-tab:hover {
+  color: var(--text-primary);
+}
+
+.pill-tab.active {
+  background: var(--glass-hover);
+  color: var(--text-primary);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+}
+
+.pill-tab.active svg {
+  color: var(--accent);
+}
+
+.theme-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--ease);
+  white-space: nowrap;
+}
+
+.theme-btn:hover {
+  color: var(--text-primary);
+}
+
+.theme-btn.active {
+  background: var(--glass-hover);
+  color: var(--text-primary);
+}
+
+.swatch-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  flex-shrink: 0;
+}
+
+.jarvis-orb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform var(--ease), opacity var(--ease);
+  white-space: nowrap;
+}
+
+.jarvis-orb-btn:hover {
+  transform: translateY(-1px);
+  opacity: 0.94;
+}
+
+/* Панель подвкладок для разделов с несколькими экранами */
+.dock-subnav-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dock-subnav-bar.visible {
+  display: flex;
+}
+
+.dock-subnav-bar [hidden],
+.pill-tabs[hidden] {
+  display: none !important;
+}
+
+.dock-subnav-bar .pill-tabs {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 4px;
+}
+
+/* На широком десктопе держим верхний док в одну ровную строку без переносов */
+@media (min-width: 1100px) {
+  .floating-nav {
+    flex-wrap: nowrap;
+    padding: 6px 8px 6px 12px;
+    gap: 8px;
+  }
+  .floating-nav .nav-left,
+  .floating-nav .nav-right {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .floating-nav .pill-tabs {
+    flex-wrap: nowrap;
+  }
+  .floating-nav .pill-tab {
+    padding: 6px 10px;
+    font-size: 12.2px;
+    gap: 5px;
+  }
+  .floating-nav .theme-btn {
+    padding: 5px 8px;
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  .floating-nav .jarvis-orb-btn {
+    padding: 7px 13px;
+    font-size: 12.5px;
+  }
+}
+
+/* ── Стеклянные карточки (24–28px) и типографика на всех экранах ── */
+.clear {
+  max-width: 100% !important;
+  padding: 0 !important;
+}
+
+.clear .top {
+  margin-bottom: 20px !important;
+  padding: 2px 4px;
+}
+
+.clear .top h1 {
+  font-family: var(--font-sans) !important;
+  font-size: 24px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em !important;
+  color: var(--text-primary) !important;
+}
+
+.clear .top p {
+  color: var(--text-secondary) !important;
+  font-size: 13.5px !important;
+}
+
+.clear .grid {
+  gap: 18px !important;
+}
+
+.clear .q,
+.glass-panel,
+.nt-side-card,
+.shot-card {
+  background: var(--glass-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 24px !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: var(--glass-inset), var(--shadow-card) !important;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+.clear .q {
+  padding: 22px !important;
+}
+
+/* Убираем декоративный legacy водяной знак J из карточек clear.css */
+.clear .grid > .q:not(.now):not(.s12)::after,
+.clear .grid > details.more[open]:not(.s12)::after,
+.clear .cot-grid > #cot-content > .q:not(.now):not(.s12)::after {
+  display: none !important;
+  content: none !important;
+}
+
+/* Стеклянный блок загрузки внутри экранов и глобально */
+.clear .menu-loading,
+#menu-loading {
+  border-radius: 20px !important;
+  padding: 20px 24px !important;
+  background: var(--glass-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--shadow-card) !important;
+  color: var(--text-secondary) !important;
+}
+
+.clear .q:hover,
+.glass-panel:hover {
+  border-color: var(--glass-border-hi) !important;
+}
+
+.clear .q h2 {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--text-muted) !important;
+  margin-bottom: 14px !important;
+}
+
+/* Убираем старые нумерованные кружки 1/2/3/4 (остаются в DOM для тестов),
+   заменяя на аккуратную акцентную точку eyebrow::before. */
+.clear .q h2 .n {
+  display: none !important;
+}
+
+.clear .q h2::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 8px;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.clear .q.now {
+  background: linear-gradient(155deg, var(--glass-strong) 0%, var(--glass-bg) 100%) !important;
+  border: 1px solid var(--glass-border-hi) !important;
+  color: var(--text-primary) !important;
+}
+
+.clear .q.now::before,
+.clear .q.now::after {
+  opacity: 0.55;
+}
+
+.clear .q.now h2 {
+  color: var(--accent-2) !important;
+}
+
+.clear .q.now .now-num,
+.clear .q.now .big,
+.clear .q.now b,
+.clear .q.now strong {
+  color: var(--text-primary);
+}
+
+.clear .q.now .sub,
+.clear .q.now p,
+.clear .q.now .now-sub {
+  color: var(--text-secondary) !important;
+}
+
+/* Табличные моноширинные цифры на всех метриках, ценах и таблицах */
+.clear .stat b,
+.clear .now-num,
+.clear .big,
+.clear .val,
+.clear .num,
+.clear td,
+.clear .cal-full .day .v,
+.clear .cal-full .day .d,
+.clear .dash-cal .day,
+.clear .nt-price strong,
+.clear .nt-change,
+.clear .tr-pnl,
+.clear .tr-price,
+.price-track-wrap .track-labels,
+.pill-tag {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Сетка «Итог сделок»: 5-колоночная KPI-лента сверху (s12), ниже «Что сделать» (s6) + «Открытые сделки» (s6) */
+#screen-trades .acts4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+}
+
+.clear .trades-summary-strip {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+
+@media (max-width: 980px) {
+  .clear .trades-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .clear .trades-summary-strip > *:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 560px) {
+  #screen-trades .acts4 {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* Плитки внутри карточек */
+.clear .trades-summary-strip > *,
+.clear .ts-tile,
+.clear .stat,
+.clear .split > div,
+.clear .act {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 18px !important;
+  box-shadow: none !important;
+  transition: border-color var(--ease), background var(--ease), transform var(--ease);
+}
+
+.clear .act:hover {
+  outline: none !important;
+  border-color: var(--glass-border-hi) !important;
+  background: var(--glass-hover) !important;
+  transform: translateY(-1px);
+}
+
+.clear .act.dark {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)) !important;
+  border-color: transparent !important;
+  color: var(--accent-fg) !important;
+}
+
+.clear .act.dark b,
+.clear .act.dark small {
+  color: var(--accent-fg) !important;
+}
+
+/* Капсульные кнопки и сегменты */
+.clear .btn {
+  border-radius: var(--r-pill) !important;
+  border: 1px solid var(--glass-border) !important;
+  background: var(--glass-bg) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-sans) !important;
+  font-weight: 500 !important;
+  backdrop-filter: blur(14px);
+  transition: all var(--ease) !important;
+}
+
+.clear .btn:hover {
+  border-color: var(--glass-border-hi) !important;
+  background: var(--glass-hover) !important;
+  transform: translateY(-1px);
+}
+
+.clear .btn.dark,
+.clear .btn.gold,
+.clear .btn.primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)) !important;
+  color: var(--accent-fg) !important;
+  border-color: transparent !important;
+  font-weight: 600 !important;
+}
+
+.clear .seg {
+  border-radius: var(--r-pill) !important;
+  background: rgba(128, 128, 128, 0.08) !important;
+  border: 1px solid var(--glass-border) !important;
+  padding: 3px !important;
+}
+
+.clear .seg button {
+  border-radius: var(--r-pill) !important;
+  font-family: var(--font-sans) !important;
+  color: var(--text-secondary) !important;
+  transition: all var(--ease);
+}
+
+.clear .seg button.active,
+.clear .seg button.primary,
+.clear .seg button[aria-pressed="true"] {
+  background: var(--glass-hover) !important;
+  color: var(--text-primary) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+}
+
+/* Поля ввода */
+.clear .inp,
+.clear .form-field,
+.clear .shots-select,
+.clear input[type="text"],
+.clear input[type="number"],
+.clear select,
+.clear textarea {
+  border-radius: var(--r-md) !important;
+  border: 1px solid var(--glass-border) !important;
+  background: rgba(128, 128, 128, 0.07) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-sans);
+}
+
+.clear .inp:focus,
+.clear .form-field:focus,
+.clear select:focus,
+.clear textarea:focus {
+  border-color: var(--accent) !important;
+  box-shadow: var(--shadow-accent-glow) !important;
+}
+
+/* Таблицы и P&L Календарь */
+.clear table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.clear th {
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted) !important;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--glass-border) !important;
+}
+
+.clear td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--glass-border) !important;
+}
+
+.clear .cal-full .day,
+.clear .dash-cal .day {
+  border-radius: 14px !important;
+  border: 1px solid var(--glass-border) !important;
+  background: rgba(128, 128, 128, 0.05);
+}
+
+.clear .cal-full .day.pos,
+.clear .cal-full .day.win,
+.clear .dash-cal .day.pos,
+.clear .dash-cal .day.win {
+  background: var(--profit-soft) !important;
+  border-color: rgba(var(--green-rgb), 0.28) !important;
+}
+
+.clear .cal-full .day.neg,
+.clear .cal-full .day.loss,
+.clear .dash-cal .day.neg,
+.clear .dash-cal .day.loss {
+  background: var(--loss-soft) !important;
+  border-color: rgba(var(--red-rgb), 0.28) !important;
+}
+
+/* ── Компоненты экрана Бот v2 + визуальная шкала SL → Entry → TP ── */
+.live-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.glass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: var(--r-pill);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--profit);
+  box-shadow: 0 0 0 4px var(--profit-soft);
+}
+
+.pill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.tag-profit { background: var(--profit-soft); color: var(--profit); }
+.tag-loss { background: var(--loss-soft); color: var(--loss); }
+.tag-accent { background: var(--accent-soft); color: var(--accent); }
+.tag-warn { background: var(--warn-soft); color: var(--warn); }
+
+.price-track-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: rgba(128, 128, 128, 0.06);
+  border: 1px solid var(--glass-border);
+}
+
+.track-bar {
+  position: relative;
+  height: 10px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, var(--loss-soft) 0%, var(--loss) 26%, var(--accent) 28%, var(--profit) 100%);
+}
+
+.track-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 3px solid var(--bg-canvas);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.track-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  gap: 8px;
+}
+
+.track-labels div span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+}
+
+.bot-v2-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: relative;
+  padding-left: 16px;
+}
+
+.timeline::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--glass-border);
+}
+
+.tl-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tl-dot {
+  position: absolute;
+  left: -16px;
+  top: 5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-canvas);
+}
+
+.tl-dot.ok { background: var(--profit); }
+.tl-dot.crit { background: var(--loss); }
+
+/* ── Плавающая стеклянная панель чата #jarvis-panel справа ── */
+#jarvis-backdrop {
+  background: rgba(0, 0, 0, 0.35) !important;
+  backdrop-filter: blur(4px) !important;
+  -webkit-backdrop-filter: blur(4px) !important;
+  z-index: 1500;
+}
+
+/* Старая круглая кнопка скрыта визуально (заменена на #dock-jarvis-btn в верхнем доке),
+   но сам элемент остаётся в DOM для обратной совместимости и тестов. */
+#jarvis-fab {
+  display: none !important;
+}
+
+#jarvis-panel {
+  display: flex !important;
+  position: fixed !important;
+  top: 12px !important;
+  right: 12px !important;
+  bottom: 12px !important;
+  left: auto !important;
+  width: min(440px, calc(100vw - 24px)) !important;
+  max-width: calc(100vw - 24px) !important;
+  height: auto !important;
+  border-radius: var(--r-xl) !important;
+  background: var(--glass-strong) !important;
+  border: 1px solid var(--glass-border) !important;
+  backdrop-filter: blur(28px) !important;
+  -webkit-backdrop-filter: blur(28px) !important;
+  box-shadow: var(--shadow-float) !important;
+  transform: translateX(calc(100% + 28px)) !important;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease !important;
+  z-index: 1501;
+}
+
+#jarvis-panel.open {
+  transform: translateX(0) !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+#jarvis-panel .jw-head {
+  padding: 16px 20px !important;
+  background: transparent !important;
+  border-bottom: 1px solid var(--glass-border) !important;
+}
+
+#jarvis-panel .jw-title {
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  color: var(--text-primary) !important;
+}
+
+#jarvis-panel .jw-close {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 50% !important;
+  border: 1px solid var(--glass-border) !important;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  display: grid;
+  place-items: center;
+}
+
+#jarvis-panel .jw-close:hover {
+  border-color: var(--glass-border-hi) !important;
+  color: var(--text-primary) !important;
+  background: var(--glass-hover) !important;
+}
+
+#jarvis-panel .jw-body {
+  padding: 16px 18px !important;
+}
+
+#jarvis-panel .jw-msg-user {
+  background: var(--accent-soft) !important;
+  border: 1px solid var(--glass-border-hi) !important;
+  border-radius: 20px 20px 6px 20px !important;
+  color: var(--text-primary) !important;
+}
+
+#jarvis-panel .jw-msg-assistant {
+  background: rgba(128, 128, 128, 0.06) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-left: 2px solid var(--accent) !important;
+  border-radius: 18px !important;
+  box-shadow: none !important;
+}
+
+#jarvis-panel .jw-think-box.jw-think-collapsed,
+#jarvis-panel .jw-sources-details {
+  border-radius: 14px !important;
+  background: rgba(128, 128, 128, 0.08) !important;
+  border: 1px solid var(--glass-border) !important;
+}
+
+#jarvis-panel .jw-footer {
+  padding: 12px 16px 16px !important;
+  border-top: 1px solid var(--glass-border) !important;
+  background: transparent !important;
+}
+
+#jarvis-panel .jw-chip {
+  background: transparent !important;
+  border: 1px solid var(--glass-border) !important;
+  color: var(--text-secondary) !important;
+  border-radius: var(--r-pill) !important;
+  padding: 5px 12px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+}
+
+#jarvis-panel .jw-chip:hover {
+  border-color: var(--glass-border-hi) !important;
+  color: var(--text-primary) !important;
+  background: var(--accent-soft) !important;
+}
+
+#jarvis-panel .jw-chip-zone {
+  border-color: var(--glass-border-hi) !important;
+  color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+}
+
+/* Капсульное поле ввода в #jarvis-panel */
+#jarvis-panel .chat-form.jw-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px !important;
+  border-radius: var(--r-pill) !important;
+  border: 1px solid var(--glass-border) !important;
+  background: rgba(128, 128, 128, 0.07) !important;
+  margin-top: 4px !important;
+}
+
+#jarvis-panel .chat-form.jw-input-row:focus-within {
+  border-color: var(--glass-border-hi) !important;
+}
+
+#jarvis-panel #text-input {
+  flex: 1 1 auto;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 8px 6px !important;
+  font-size: 13.5px !important;
+  color: var(--text-primary) !important;
+}
+
+#jarvis-panel #jw-attach-btn {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 50% !important;
+  border: none !important;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  box-shadow: none !important;
+}
+
+#jarvis-panel #jw-attach-btn:hover {
+  background: rgba(128, 128, 128, 0.12) !important;
+  color: var(--text-primary) !important;
+}
+
+#jarvis-panel #text-send {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 50% !important;
+  border: none !important;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)) !important;
+  color: var(--accent-fg) !important;
+  box-shadow: none !important;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+#jarvis-panel #text-send:hover {
+  transform: scale(1.04);
+}
+
+/* ==========================================================================
+ * FLUID GLASS v2 — ВСЕ ВНУТРЕННИЕ ЭКРАНЫ
+ * (Новости, Аналитика XAUUSD, Сделки/История/Статистика/Новая сделка,
+ *  Портфель, Календарь P&L, COT, Экон. календарь, Скриншоты, Похожие)
+ * ========================================================================== */
+
+/* ── Контрастные кнопки CTA (включая «+ Создать первую сделку») ── */
+.clear .empty-card {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 20px !important;
+  padding: 28px 24px !important;
+}
+
+.clear .empty-card .form-btn,
+.clear .form-btn:not(.secondary) {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)) !important;
+  color: var(--accent-fg) !important;
+  border: none !important;
+  border-radius: var(--r-pill) !important;
+  font-weight: 600 !important;
+  padding: 10px 20px !important;
+  cursor: pointer;
+  transition: transform var(--ease), opacity var(--ease);
+}
+
+.clear .empty-card .form-btn:hover,
+.clear .form-btn:not(.secondary):hover {
+  transform: translateY(-1px);
+  opacity: 0.94;
+}
+
+.clear .form-btn.secondary {
+  background: var(--glass-bg) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: var(--r-pill) !important;
+}
+
+.clear .form-btn.secondary:hover {
+  border-color: var(--glass-border-hi) !important;
+  background: var(--glass-hover) !important;
+}
+
+/* ── 1. ЭКРАН «НОВОСТИ · ЗОЛОТО» (#screen-news, #screen-news-result) ── */
+.news-grid .sentiment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.news-grid .meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.news-grid .meta-chips .chip,
+.news-grid .meta-chips > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px !important;
+  border-radius: var(--r-pill) !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  font-size: 12px !important;
+  color: var(--text-secondary) !important;
+}
+
+.news-grid .sentiment-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.news-grid .sentiment-hero-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.news-grid .sentiment-orb {
+  width: 60px;
+  height: 60px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.news-grid .sentiment-orb.bull {
+  background: var(--profit-soft);
+  color: var(--profit);
+  border: 1px solid var(--profit-border);
+  box-shadow: 0 0 28px var(--profit-soft);
+}
+
+.news-grid .sentiment-orb.bear {
+  background: var(--loss-soft);
+  color: var(--loss);
+  border: 1px solid var(--loss-border);
+  box-shadow: 0 0 28px var(--loss-soft);
+}
+
+.news-grid .sentiment-orb.neut {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.news-grid .sentiment-title {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  line-height: 1.15;
+}
+
+.news-grid .sentiment-sub {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+.news-grid .news-feed-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.news-grid .news-reaction-pill {
+  display: inline-block;
+  margin-top: 6px !important;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: rgba(128, 128, 128, 0.09);
+  border: 1px solid var(--glass-border);
+  font-size: 11.5px !important;
+}
+
+/* Источники — стеклянные капсулы */
+.news-grid .src-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.news-grid .src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px !important;
+  border-radius: var(--r-pill) !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  font-size: 12px !important;
+  color: var(--text-secondary) !important;
+  transition: border-color var(--ease), color var(--ease);
+}
+
+.news-grid .src-chip:hover {
+  border-color: var(--glass-border-hi) !important;
+  color: var(--text-primary) !important;
+}
+
+.news-grid .src-chip a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Другие рынки — горизонтальная сетка тикеров (.ticker-ribbon) */
+.ticker-ribbon {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.ticker-pill {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: border-color var(--ease);
+}
+
+.ticker-pill:hover {
+  border-color: var(--glass-border-hi);
+}
+
+.ticker-pill .tp-line {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ticker-pill.pos {
+  border-color: var(--profit-border);
+  background: linear-gradient(135deg, var(--profit-soft), var(--tile-glass));
+}
+.ticker-pill.pos .tp-line { color: var(--profit); }
+
+.ticker-pill.neg {
+  border-color: var(--loss-border);
+  background: linear-gradient(135deg, var(--loss-soft), var(--tile-glass));
+}
+.ticker-pill.neg .tp-line { color: var(--loss); }
+
+.ticker-pill.muted .tp-line {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.gc-period-box {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gc-period-box .sb-title {
+  font-size: 12px !important;
+  font-weight: 600;
+  color: var(--accent) !important;
+  margin: 0 0 2px !important;
+}
+
+.gc-period-line {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Факторы по влиянию + Позитивные / Негативные */
+.factor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.factor-row {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.factor-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.factor-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+
+.factor-text {
+  margin: 0 !important;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.factor-score-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.factor-score-txt {
+  margin: 0 !important;
+  font-size: 12px !important;
+  color: var(--accent) !important;
+  white-space: nowrap;
+}
+
+.impact-bar {
+  width: 72px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--glass-border);
+  overflow: hidden;
+}
+
+.impact-fill {
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+
+.news-grid .factor-block .why {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.news-grid .factor-block .why li {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 10px 14px !important;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.news-grid .factor-block.green .why li::before {
+  background: var(--profit) !important;
+}
+
+.news-grid .factor-block.red .why li::before {
+  background: var(--loss) !important;
+}
+
+/* Отобранные новости */
+.news-grid .news-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.news-grid .news-item {
+  display: flex !important;
+  align-items: flex-start !important;
+  gap: 14px !important;
+  padding: 14px 16px !important;
+  border-radius: 18px !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  transition: border-color var(--ease);
+}
+
+.news-grid .news-item:hover {
+  border-color: var(--glass-border-hi) !important;
+}
+
+.news-grid .news-item .tag.n-sev {
+  border-radius: var(--r-pill) !important;
+  padding: 4px 10px !important;
+  font-family: var(--font-mono) !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  flex-shrink: 0;
+}
+
+.news-grid .news-item .n-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.news-grid .news-item .n-source {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+/* ── 2. ЭКРАН «АНАЛИТИКА РЫНКА · ЗОЛОТО» (#screen-analysis) ── */
+#screen-analysis .q.now .price {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(32px, 4vw, 44px) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+#screen-analysis .q.now .price small {
+  display: block;
+  font-size: 12px !important;
+  color: var(--text-secondary) !important;
+  margin-top: 6px;
+}
+
+#screen-analysis .q.now .closed {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: var(--r-pill);
+  background: var(--warn-soft);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: var(--warn);
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+#screen-analysis .todo {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#screen-analysis .todo .badge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px !important;
+  border-radius: var(--r-pill) !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+}
+
+#screen-analysis .todo .badge.good {
+  background: var(--profit-soft) !important;
+  color: var(--profit) !important;
+  border: 1px solid var(--profit-border) !important;
+}
+
+#screen-analysis .todo .badge.caution,
+#screen-analysis .todo .badge.warn {
+  background: var(--warn-soft) !important;
+  color: var(--warn) !important;
+  border: 1px solid rgba(245, 158, 11, 0.32) !important;
+}
+
+#screen-analysis .todo .why {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+#screen-analysis .todo .why li {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-pill);
+  padding: 6px 12px !important;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Карта уровней (.lad) — тонкая цветная полоска слева + золотая строка цены */
+#screen-analysis .lad {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+#screen-analysis .lad-h {
+  font-size: 11px !important;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-top: 4px;
+}
+
+#screen-analysis .lv {
+  position: relative;
+  overflow: hidden;
+  display: grid !important;
+  grid-template-columns: 148px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px 11px 16px !important;
+  border-radius: 14px !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+}
+
+#screen-analysis .lv::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 4px;
+}
+
+#screen-analysis .lv.res::before { background: var(--loss); }
+#screen-analysis .lv.sup::before { background: var(--profit); }
+
+#screen-analysis .lv.here {
+  background: linear-gradient(90deg, var(--accent-soft), rgba(255, 255, 255, 0.02)) !important;
+  border-color: var(--glass-border-hi) !important;
+}
+
+#screen-analysis .lv.here::before {
+  background: var(--accent);
+  top: 0;
+  bottom: 0;
+  width: 4px;
+}
+
+#screen-analysis .lv .p {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+#screen-analysis .lv .w {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+#screen-analysis .lv .d {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: rgba(128, 128, 128, 0.10);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+#screen-analysis .lv.res .d { background: var(--loss-soft); color: var(--loss); }
+#screen-analysis .lv.sup .d { background: var(--profit-soft); color: var(--profit); }
+#screen-analysis .lv.here .d:empty { display: none; }
+
+/* 4 сценария — 2x2 Bento */
+#screen-analysis .ifs {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+  margin-top: 10px;
+}
+
+#screen-analysis .if {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 18px !important;
+  padding: 16px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#screen-analysis .if.lead {
+  border-color: var(--glass-border-hi) !important;
+  background: linear-gradient(155deg, var(--accent-soft) 0%, var(--tile-glass) 70%) !important;
+}
+
+#screen-analysis .if.lead.bull {
+  border-color: var(--profit-border) !important;
+  background: linear-gradient(155deg, var(--profit-soft) 0%, var(--tile-glass) 70%) !important;
+}
+
+#screen-analysis .if.lead.bear {
+  border-color: var(--loss-border) !important;
+  background: linear-gradient(155deg, var(--loss-soft) 0%, var(--tile-glass) 70%) !important;
+}
+
+#screen-analysis .if .h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#screen-analysis .if .h span {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  background: rgba(128, 128, 128, 0.12);
+}
+
+#screen-analysis .if .meter {
+  height: 6px !important;
+  border-radius: var(--r-pill) !important;
+  background: var(--glass-border) !important;
+  overflow: hidden;
+}
+
+#screen-analysis .if .meter i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill) !important;
+  background: var(--accent);
+}
+
+#screen-analysis .if.bull .meter i { background: var(--profit) !important; }
+#screen-analysis .if.bear .meter i { background: var(--loss) !important; }
+#screen-analysis .if.flat .meter i { background: var(--warn) !important; }
+
+#screen-analysis .if p {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+#screen-analysis .if p b {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* Структура по таймфреймам — реальная 5-колоночная полоса карточек .tf-strip -> .tf-pill */
+#screen-analysis details.more {
+  background: var(--glass-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 24px !important;
+  padding: 20px 22px !important;
+  box-shadow: var(--glass-inset), var(--shadow-card) !important;
+  backdrop-filter: blur(18px);
+}
+
+#screen-analysis .tf-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#screen-analysis .tf-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 10px 11px;
+  transition: border-color var(--ease);
+}
+
+#screen-analysis .tf-pill:hover {
+  border-color: var(--glass-border-hi);
+}
+
+#screen-analysis .tf-pill .tf-name {
+  font-family: var(--font-mono) !important;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+#screen-analysis .tf-pill .tf-dir {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+#screen-analysis .tf-pill .tf-dir.up { color: var(--profit); }
+#screen-analysis .tf-pill .tf-dir.dn { color: var(--loss); }
+
+#screen-analysis .tf-pill .tf-rec {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Графики PNG с бэкенда: тёмная адаптация для obsidian/carbon, без инверсии в swiss */
+#screen-analysis .chart-grid figure.chart {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 12px;
+}
+
+:root:not([data-theme="swiss"]):not([data-theme="light"]) #screen-analysis img {
+  filter: invert(0.92) hue-rotate(180deg) contrast(1.06) saturate(1.12);
+  border-radius: 18px !important;
+  border: 1px solid var(--glass-border) !important;
+}
+
+:root[data-theme="swiss"] #screen-analysis img,
+:root[data-theme="light"] #screen-analysis img {
+  filter: none;
+  border-radius: 18px !important;
+  border: 1px solid var(--glass-border) !important;
+}
+
+/* ── 3. ИСТОРИЯ СДЕЛОК, СТАТИСТИКА, НОВАЯ СДЕЛКА ── */
+/* Чистые стеклянные строки сделок (без толстой 5px неоновой полосы слева) */
+.clear .trade-card {
+  border: 1px solid var(--glass-border) !important;
+  border-left: 1px solid var(--glass-border) !important;
+  border-radius: 18px !important;
+  background: var(--tile-glass) !important;
+  padding: 14px 16px !important;
+  gap: 14px !important;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+.clear .trade-card:hover {
+  border-color: var(--glass-border-hi) !important;
+  background: var(--glass-hover) !important;
+}
+
+.clear .trade-card .tc-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.clear .trade-card .tc-dir {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: var(--r-pill);
+  font-family: var(--font-mono) !important;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.clear .trade-card.win .tc-dir {
+  background: var(--profit-soft);
+  color: var(--profit);
+  border: 1px solid var(--profit-border);
+}
+
+.clear .trade-card.loss .tc-dir {
+  background: var(--loss-soft);
+  color: var(--loss);
+  border: 1px solid var(--loss-border);
+}
+
+.clear .trade-card .tc-status {
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: rgba(128, 128, 128, 0.10);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.clear .trade-card .tc-date {
+  font-family: var(--font-mono) !important;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.clear .trade-card .tc-kv {
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: 16px !important;
+}
+
+.clear .trade-card .tc-kv .k {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.clear .trade-card .tc-kv .v {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.clear .trade-card .tc-pnl {
+  text-align: right;
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.clear .trade-card .tc-pnl .p {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.clear .trade-card .tc-pnl .p.pos { color: var(--profit); }
+.clear .trade-card .tc-pnl .p.neg { color: var(--loss); }
+
+.clear .trade-card .tc-pnl .a {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.clear .trade-card .tc-del {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 50% !important;
+  border: 1px solid var(--glass-border) !important;
+  background: transparent !important;
+  color: var(--text-muted) !important;
+  display: grid !important;
+  place-items: center;
+  transition: all var(--ease);
+}
+
+.clear .trade-card .tc-del:hover {
+  color: var(--loss) !important;
+  border-color: var(--loss-border) !important;
+  background: var(--loss-soft) !important;
+}
+
+/* Пагинация истории */
+.clear .pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.clear .pager .back-btn {
+  border-radius: var(--r-pill) !important;
+  border: 1px solid var(--glass-border) !important;
+  background: var(--glass-bg) !important;
+  color: var(--text-primary) !important;
+  padding: 7px 14px !important;
+  cursor: pointer;
+}
+
+.clear .pager .back-btn:hover {
+  border-color: var(--glass-border-hi) !important;
+}
+
+.clear .pager .page-info {
+  font-family: var(--font-mono) !important;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* Статистика (#screen-trades-stats): Bento с SVG-кольцом Win Rate + симметричной сеткой 3×2 */
+.stats-bento {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  gap: 16px;
+}
+
+.stats-hero-card,
+.stats-kpi-panel {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stats-hero-card {
+  background: linear-gradient(150deg, var(--accent-soft) 0%, var(--tile-glass) 75%);
+  border-color: var(--glass-border-hi);
+  justify-content: center;
+}
+
+.stats-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.stats-hero-body {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.ring-wrap {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ring-wrap svg {
+  width: 120px;
+  height: 120px;
+  transform: rotate(-90deg);
+}
+
+.ring-center {
+  position: absolute;
+  text-align: center;
+}
+
+.ring-val {
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+
+.ring-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.stats-hero-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.stats-streak-badge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+}
+
+.stats-streak-badge.pos {
+  background: var(--profit-soft);
+  border-color: var(--profit-border);
+  color: var(--profit);
+}
+
+.stats-streak-badge.neg {
+  background: var(--loss-soft);
+  border-color: var(--loss-border);
+  color: var(--loss);
+}
+
+.stats-hero-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.stats-hero-count {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#screen-trades-stats .stat-grid,
+.stats-kpi-grid {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+}
+
+#screen-trades-stats .stat-tile {
+  background: var(--glass-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 16px !important;
+  padding: 14px 16px !important;
+  box-shadow: none !important;
+}
+
+#screen-trades-stats .stat-tile .val,
+#screen-trades-stats .stat-tile b {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+#screen-trades-stats .panel {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 20px !important;
+  padding: 18px !important;
+  margin-top: 14px;
+}
+
+/* Новая сделка (#screen-trades-new) */
+#screen-trades-new .nt-form-card {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+
+#screen-trades-new .nt-asset-main {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 18px !important;
+  padding: 14px 16px !important;
+}
+
+#screen-trades-new .nt-direction,
+#screen-trades-new .pl-toggle {
+  padding: 4px !important;
+  border-radius: var(--r-pill) !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+}
+
+#screen-trades-new .nt-direction button,
+#screen-trades-new .pl-tab {
+  border-radius: var(--r-pill) !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  font-weight: 600 !important;
+}
+
+#screen-trades-new .nt-direction button[data-direction="BUY"][aria-pressed="true"],
+#screen-trades-new .pl-tab[data-pl="profit"].active {
+  background: var(--profit-soft) !important;
+  color: var(--profit) !important;
+  border-color: var(--profit-border) !important;
+}
+
+#screen-trades-new .nt-direction button[data-direction="SELL"][aria-pressed="true"],
+#screen-trades-new .pl-tab[data-pl="loss"].active {
+  background: var(--loss-soft) !important;
+  color: var(--loss) !important;
+  border-color: var(--loss-border) !important;
+}
+
+#screen-trades-new .nt-upload,
+#screen-similar .drop {
+  border: 1.5px dashed var(--glass-border-hi) !important;
+  border-radius: 18px !important;
+  background: var(--tile-glass) !important;
+  transition: background var(--ease), border-color var(--ease);
+}
+
+#screen-trades-new .nt-upload:hover,
+#screen-similar .drop:hover {
+  background: var(--accent-soft) !important;
+}
+
+/* ── 4. ПОРТФЕЛЬ, ПОПОЛНИТЬ/СНЯТЬ, КАЛЕНДАРЬ P&L, СДЕЛКИ (ДОШЛИФОВКА) ── */
+/* Контрастная кнопка «+ Создать первую сделку» на #screen-trades и в пустых карточках */
+#screen-trades .form-btn,
+#trades-content .form-btn,
+.clear .empty-card .form-btn {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)) !important;
+  color: var(--accent-fg) !important;
+  font-weight: 600 !important;
+  border: none !important;
+  border-radius: 999px !important;
+  padding: 10px 20px !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+/* Карточка «Что сделать» на #screen-trades: плитки заполняют высоту без пустой дыры */
+#screen-trades .grid > section.q {
+  display: flex;
+  flex-direction: column;
+}
+
+#screen-trades .acts4 {
+  flex: 1 1 auto;
+  align-content: stretch;
+}
+
+#screen-trades .acts4 .act {
+  min-height: 78px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+#screen-trades #trades-content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* Бейдж «Серия» на #screen-trades-stats с чистой точкой без эмодзи */
+.stats-streak-badge {
+  gap: 7px;
+}
+
+.stats-streak-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.stats-streak-badge.pos .stats-streak-dot {
+  background: var(--profit);
+  box-shadow: 0 0 0 3px var(--profit-soft);
+}
+
+.stats-streak-badge.neg .stats-streak-dot {
+  background: var(--loss);
+  box-shadow: 0 0 0 3px var(--loss-soft);
+}
+
+/* Спокойная рамка карточек (без лишней яркой жёлтой обводки в покое — только на :hover и hero) */
+#screen-portfolio .q:not(.now),
+#screen-calendar-pnl .q:not(.now),
+#screen-trades .q:not(.now),
+#screen-trades-stats .q:not(.now),
+#screen-trades-history .q:not(.now) {
+  border-color: var(--glass-border) !important;
+}
+
+/* ── Экран «Портфель» (#screen-portfolio) ── */
+#screen-portfolio #pf-now .price {
+  font-size: 38px !important;
+  font-weight: 800 !important;
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em !important;
+  line-height: 1.08 !important;
+  border: none !important;
+  border-bottom: none !important;
+  text-decoration: none !important;
+  padding-bottom: 0 !important;
+  box-shadow: none !important;
+}
+
+#screen-portfolio #pf-now .price::after {
+  display: none !important;
+  content: none !important;
+}
+
+#screen-portfolio #pf-now .price small {
+  display: block;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: var(--text-secondary) !important;
+  margin-top: 6px;
+}
+
+.pf-hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+
+.pf-hero-pills .pill-tag {
+  border-radius: 999px !important;
+  padding: 5px 12px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  border: 1px solid var(--glass-border);
+}
+
+.pf-hero-pills .pill-tag.tag-profit {
+  border-color: var(--profit-border);
+}
+
+.pf-hero-pills .pill-tag.tag-loss {
+  border-color: var(--loss-border);
+}
+
+.pf-hero-pills .pill-tag.tag-accent {
+  border-color: var(--glass-border-hi);
+}
+
+/* Плитки «Главные цифры» (#pf-stats) */
+#screen-portfolio #pf-stats {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+
+#screen-portfolio #pf-stats > div {
+  border-radius: 18px !important;
+  padding: 16px !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+#screen-portfolio #pf-stats > div:hover {
+  border-color: var(--glass-border-hi) !important;
+}
+
+#screen-portfolio #pf-stats > div > span {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+#screen-portfolio #pf-stats > div > b {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 22px !important;
+  font-weight: 700 !important;
+  line-height: 1.15;
+}
+
+#screen-portfolio #pf-stats > div > small {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* «Статистика торговли» (#pf-statsblock) */
+#screen-portfolio #pf-statsblock .pf-dualstats {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+  margin-top: 4px !important;
+}
+
+#screen-portfolio #pf-statsblock .stats-block {
+  border-radius: 18px !important;
+  padding: 12px 16px !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  transition: border-color var(--ease);
+}
+
+#screen-portfolio #pf-statsblock .stats-block:hover {
+  border-color: var(--glass-border-hi) !important;
+}
+
+#screen-portfolio #pf-statsblock .sb-k,
+#screen-portfolio #pf-statsblock .sb-v {
+  border-top: 1px solid var(--glass-border) !important;
+  padding: 8px 0 !important;
+  font-size: 12.5px;
+}
+
+#screen-portfolio #pf-statsblock .sb-k:first-child,
+#screen-portfolio #pf-statsblock .sb-k:first-child + .sb-v {
+  border-top: none !important;
+}
+
+#screen-portfolio #pf-statsblock .sb-v {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700 !important;
+}
+
+/* График «Как менялся капитал» (#pf-cumulative) */
+#screen-portfolio #pf-cumulative {
+  border-radius: 18px !important;
+  background: var(--chart-inset) !important;
+  border: 1px solid var(--glass-border) !important;
+  padding: 14px !important;
+  margin-top: 8px;
+}
+
+#screen-portfolio #pf-cumulative .chart-line-sum {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  margin-bottom: 10px !important;
+}
+
+#screen-portfolio #pf-cumulative .pf-grid-line {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+#screen-portfolio #pf-cumulative .chart-line {
+  stroke: var(--accent) !important;
+}
+
+:root[data-theme="carbon"] #screen-portfolio #pf-cumulative .chart-line {
+  stroke: var(--profit) !important;
+}
+
+#screen-portfolio #pf-cumulative .pf-area-grad {
+  fill: url(#pf-eq-grad) !important;
+}
+
+#screen-portfolio #pf-cumulative .pf-chart-yaxis,
+#screen-portfolio #pf-cumulative .pf-chart-xaxis {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px !important;
+  color: var(--text-muted) !important;
+}
+
+/* «Последние сделки» (#pf-recent) + кнопка «Все сделки →» */
+#screen-portfolio #pf-recent {
+  overflow-x: auto;
+}
+
+#screen-portfolio #pf-recent table.tbl {
+  border-collapse: separate !important;
+  border-spacing: 0 6px !important;
+}
+
+#screen-portfolio #pf-recent table.tbl thead th {
+  border-bottom: none !important;
+  padding: 4px 10px 6px !important;
+  font-size: 11px !important;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+#screen-portfolio #pf-recent table.tbl tbody td {
+  background: var(--tile-glass);
+  border-top: 1px solid var(--glass-border) !important;
+  border-bottom: 1px solid var(--glass-border) !important;
+  padding: 10px 10px !important;
+  font-size: 12.5px !important;
+}
+
+#screen-portfolio #pf-recent table.tbl tbody td:first-child {
+  border-left: 1px solid var(--glass-border) !important;
+  border-radius: 14px 0 0 14px;
+  font-weight: 600 !important;
+}
+
+#screen-portfolio #pf-recent table.tbl tbody td:last-child {
+  border-right: 1px solid var(--glass-border) !important;
+  border-radius: 0 14px 14px 0;
+  color: var(--text-muted);
+}
+
+#screen-portfolio #pf-recent table.tbl tbody tr:hover td {
+  background: var(--glass-hover);
+}
+
+#screen-portfolio .more-link {
+  margin-top: 12px !important;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 15px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--glass-border) !important;
+  background: var(--glass-bg) !important;
+  color: var(--text-primary) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: all var(--ease);
+}
+
+#screen-portfolio .more-link:hover {
+  border-color: var(--glass-border-hi) !important;
+  background: var(--glass-hover) !important;
+  transform: translateY(-1px);
+}
+
+/* «Распределение сделок» (#pf-donut-trades) */
+#screen-portfolio #pf-donut-trades .donut-wrap {
+  gap: 20px;
+  align-items: center;
+}
+
+#screen-portfolio #pf-donut-trades .legend {
+  flex: 1 1 180px;
+  display: flex !important;
+  flex-direction: column;
+  gap: 8px !important;
+}
+
+#screen-portfolio #pf-donut-trades .pf-legend-row {
+  background: var(--tile-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 10px 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#screen-portfolio #pf-donut-trades .pf-legend-label {
+  flex: 1;
+  font-size: 13px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+#screen-portfolio #pf-donut-trades .pf-legend-pct {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+#screen-portfolio #pf-donut-trades .pf-legend-count {
+  font-family: var(--font-mono) !important;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Экраны «Пополнить» (#screen-portfolio-deposit) и «Снять» (#screen-portfolio-withdraw) */
+#screen-portfolio-deposit .grid,
+#screen-portfolio-withdraw .grid {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+#screen-portfolio-deposit .q.s6,
+#screen-portfolio-withdraw .q.s6 {
+  grid-column: span 12 !important;
+  border-radius: 24px !important;
+}
+
+#deposit-amount,
+#withdraw-amount {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 22px !important;
+  font-weight: 700 !important;
+  padding: 14px 16px !important;
+  margin-top: 6px;
+}
+
+/* ── Экран «Календарь P&L» (#screen-calendar-pnl) ── */
+#screen-calendar-pnl .cal-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px !important;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+#screen-calendar-pnl .cal-toolbar .btn {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-height: 34px !important;
+  padding: 5px 12px !important;
+  transform: none !important;
+}
+
+#screen-calendar-pnl .cal-toolbar .btn:hover {
+  background: var(--glass-hover) !important;
+}
+
+#screen-calendar-pnl .cal-month-pill {
+  font-family: var(--font-mono) !important;
+  font-weight: 600 !important;
+  color: var(--text-primary) !important;
+}
+
+.clear .cal-full .cal-grid {
+  gap: 8px !important;
+}
+
+.clear .cal-full .cal-cell {
+  border-radius: 16px !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  min-height: 68px !important;
+  padding: 8px 10px !important;
+  transition: transform var(--ease), border-color var(--ease), background var(--ease) !important;
+}
+
+.clear .cal-full .cal-cell:empty {
+  background: transparent !important;
+  border-color: transparent !important;
+  pointer-events: none;
+}
+
+.clear .cal-full .cal-cell:not(:empty):hover {
+  transform: translateY(-2px) !important;
+  border-color: var(--glass-border-hi) !important;
+}
+
+.clear .cal-full .cal-cell.win,
+.clear .cal-full .cal-cell.win:hover {
+  background: var(--profit-soft) !important;
+  border-color: var(--profit-border) !important;
+}
+
+.clear .cal-full .cal-cell.loss,
+.clear .cal-full .cal-cell.loss:hover {
+  background: var(--loss-soft) !important;
+  border-color: var(--loss-border) !important;
+}
+
+.clear .cal-full .cal-cell .cc-day {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px !important;
+  color: var(--text-muted) !important;
+}
+
+.clear .cal-full .cal-cell .cc-pnl {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+}
+
+.clear .cal-full .cal-cell.win .cc-pnl { color: var(--profit) !important; }
+.clear .cal-full .cal-cell.loss .cc-pnl { color: var(--loss) !important; }
+
+.clear .cal-week-row {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 16px !important;
+  padding: 10px 14px !important;
+}
+
+.clear .cal-week-amount {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Общие теги и галерея скриншотов ── */
+.clear .tag {
+  border-radius: var(--r-pill) !important;
+  font-family: var(--font-mono) !important;
+  font-weight: 600 !important;
+}
+
+.clear .tag.green {
+  background: var(--profit-soft) !important;
+  color: var(--profit) !important;
+  border: 1px solid var(--profit-border);
+}
+
+.clear .tag.red {
+  background: var(--loss-soft) !important;
+  color: var(--loss) !important;
+  border: 1px solid var(--loss-border);
+}
+
+.clear .tag.gold {
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+  border: 1px solid var(--glass-border-hi);
+}
+
+#screen-screenshots .shot-item,
+#screen-screenshots .shot-tile {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 18px !important;
+  overflow: hidden;
+  transition: border-color var(--ease), transform var(--ease);
+}
+
+#screen-screenshots .shot-item:hover,
+#screen-screenshots .shot-tile:hover {
+  border-color: var(--glass-border-hi) !important;
+  transform: translateY(-2px);
+}
+
+/* Адаптив внутренних экранов */
+@media (max-width: 960px) {
+  .stats-bento {
+    grid-template-columns: 1fr;
+  }
+  #screen-analysis .ifs,
+  #screen-trades-stats .stat-grid,
+  .stats-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  #screen-analysis .tf-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #screen-analysis .lv {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   FLUID GLASS v3 — «СДЕЛКИ И ПОРТФЕЛЬ» (ZERO BOXES INSIDE BOXES)
+   Бесшовные hairline KPI-ленты, однослойные стеклянные панели,
+   Cinematic Equity Hero, duel-bar и чистый Linear/Mercury реестр сделок.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Общие v3 примитивы: .glass-ribbon, .ribbon-cell, .glass-panel, .duel-bar ── */
+.glass-ribbon {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-radius: 26px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-inset), var(--shadow-card);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  overflow: hidden;
+}
+
+.glass-ribbon.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+.glass-ribbon.cols-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+}
+
+.ribbon-cell {
+  padding: 20px 22px;
+  border-right: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  transition: background var(--ease);
+}
+
+.ribbon-cell:last-child {
+  border-right: none;
+}
+
+.ribbon-cell:hover {
+  background: var(--tile-glass);
+}
+
+.ribbon-cell .r-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ribbon-cell .r-val {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.ribbon-cell .r-val.pos { color: var(--profit); }
+.ribbon-cell .r-val.neg { color: var(--loss); }
+.ribbon-cell .r-val.text-accent { color: var(--accent); }
+
+.ribbon-cell .r-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.glass-panel {
+  border-radius: 26px;
+  padding: 24px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-inset), var(--shadow-card);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: border-color var(--ease);
+}
+
+.glass-panel:hover {
+  border-color: var(--glass-border-hi);
+}
+
+.glass-panel.hero {
+  background: linear-gradient(155deg, var(--glass-strong) 0%, var(--glass-bg) 100%);
+  border-color: var(--glass-border-hi);
+}
+
+.duel-bar {
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  gap: 3px;
+  background: var(--tile-glass);
+  width: 100%;
+}
+
+.duel-win {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--profit), #4ade80);
+  transition: width 0.35s ease;
+}
+
+.duel-loss {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fb7185, var(--loss));
+  transition: width 0.35s ease;
+}
+
+/* ── 1. ЭКРАН «ПОРТФЕЛЬ» (#screen-portfolio) — Cinematic Hero + Ribbon + Hairline Lists ── */
+#screen-portfolio #pf-board {
+  display: grid !important;
+  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+  gap: 18px !important;
+}
+
+/* Секция 1 (#pf-now) + Секция 3 (#pf-cumulative) слиты в единый Cinematic Equity Hero сверху */
+#screen-portfolio #pf-board > section.q:nth-child(1) {
+  order: 1;
+  grid-column: span 12 !important;
+  border-radius: 26px 26px 0 0 !important;
+  border-bottom: none !important;
+  padding: 26px 26px 12px !important;
+  background: linear-gradient(180deg, var(--glass-strong) 0%, var(--glass-bg) 100%) !important;
+  border-color: var(--glass-border-hi) !important;
+  box-shadow: var(--glass-inset) !important;
+}
+
+#screen-portfolio #pf-now .price {
+  font-size: 46px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.035em !important;
+  line-height: 1.05 !important;
+}
+
+#screen-portfolio #pf-board > section.q:nth-child(3) {
+  order: 2;
+  grid-column: span 12 !important;
+  margin-top: -18px !important;
+  border-radius: 0 0 26px 26px !important;
+  border-top: none !important;
+  padding: 6px 26px 24px !important;
+  background: var(--glass-bg) !important;
+  border-color: var(--glass-border-hi) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+#screen-portfolio #pf-board > section.q:nth-child(3) > h2 {
+  display: none !important;
+}
+
+#screen-portfolio #pf-cum-ans {
+  font-size: 13px !important;
+  color: var(--text-secondary) !important;
+  margin: 0 0 8px !important;
+}
+
+/* Убираем лишнюю внутреннюю коробку вокруг кривой капитала */
+#screen-portfolio #pf-cumulative {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 4px 0 0 !important;
+  margin-top: 2px !important;
+  box-shadow: none !important;
+}
+
+/* Секция 2 (#pf-stats) — бесшовная 4-колоночная лента прямо на фоне БЕЗ внешней обёртки */
+#screen-portfolio #pf-board > section.q:nth-child(2) {
+  order: 3;
+  grid-column: span 12 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+#screen-portfolio #pf-board > section.q:nth-child(2) > h2 {
+  display: none !important;
+}
+
+#screen-portfolio #pf-stats {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 0 !important;
+  border-radius: 26px !important;
+  background: var(--glass-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  box-shadow: var(--glass-inset), var(--shadow-card) !important;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  overflow: hidden;
+}
+
+#screen-portfolio #pf-stats > div {
+  border: none !important;
+  border-right: 1px solid var(--glass-border) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 20px 22px !important;
+  box-shadow: none !important;
+  gap: 6px;
+}
+
+#screen-portfolio #pf-stats > div:last-child {
+  border-right: none !important;
+}
+
+#screen-portfolio #pf-stats > div:hover {
+  background: var(--tile-glass) !important;
+  border-color: var(--glass-border) !important;
+}
+
+#screen-portfolio #pf-stats > div > b {
+  font-size: 25px !important;
+}
+
+/* Нижний ряд: Секция 4 (Статистика торговли, s6) + Секция 5 (Последние сделки, s6) */
+#screen-portfolio #pf-board > section.q:nth-child(4) {
+  order: 4;
+  grid-column: span 6 !important;
+}
+
+#screen-portfolio #pf-board > section.q:nth-child(5) {
+  order: 5;
+  grid-column: span 6 !important;
+  position: relative;
+}
+
+#screen-portfolio #pf-board > section.q:nth-child(6) {
+  order: 6;
+  grid-column: span 12 !important;
+}
+
+/* Статистика торговли: duel-bar + однослойный hairline список без вложенных коробок */
+.pf-stats-v3 {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pf-duel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.pf-duel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pf-duel-head .pos { color: var(--profit); }
+.pf-duel-head .neg { color: var(--loss); }
+
+#screen-portfolio #pf-statsblock .pf-dualstats {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 0 24px !important;
+  margin-top: 0 !important;
+}
+
+#screen-portfolio #pf-statsblock .stats-block {
+  border-radius: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+#screen-portfolio #pf-statsblock .stats-block:hover {
+  border-color: transparent !important;
+}
+
+#screen-portfolio #pf-statsblock .sb-k,
+#screen-portfolio #pf-statsblock .sb-v {
+  border-top: 1px solid var(--glass-border) !important;
+  padding: 10px 0 !important;
+  font-size: 13px !important;
+}
+
+#screen-portfolio #pf-statsblock .sb-k:first-child,
+#screen-portfolio #pf-statsblock .sb-k:first-child + .sb-v {
+  border-top: none !important;
+}
+
+/* Последние сделки: чистый hairline-реестр + кнопка «Все сделки →» в правом верхнем углу */
+#screen-portfolio #pf-board > section.q:nth-child(5) > .more-link {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  margin-top: 0 !important;
+  padding: 5px 13px !important;
+  font-size: 12px !important;
+}
+
+#screen-portfolio #pf-recent table.tbl {
+  border-collapse: collapse !important;
+  border-spacing: 0 !important;
+  width: 100%;
+}
+
+#screen-portfolio #pf-recent table.tbl thead th {
+  border-bottom: 1px solid var(--glass-border) !important;
+  padding: 6px 8px 10px !important;
+  color: var(--text-muted) !important;
+}
+
+#screen-portfolio #pf-recent table.tbl tbody td {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid var(--glass-border) !important;
+  border-radius: 0 !important;
+  padding: 11px 8px !important;
+  font-size: 12.5px !important;
+}
+
+#screen-portfolio #pf-recent table.tbl tbody td:first-child,
+#screen-portfolio #pf-recent table.tbl tbody td:last-child {
+  border-left: none !important;
+  border-right: none !important;
+  border-radius: 0 !important;
+}
+
+#screen-portfolio #pf-recent table.tbl tbody tr:last-child td {
+  border-bottom: none !important;
+}
+
+#screen-portfolio #pf-recent table.tbl tbody tr:hover td {
+  background: var(--tile-glass) !important;
+}
+
+/* Распределение сделок: однослойные hairline-строки легенды */
+#screen-portfolio #pf-donut-trades .legend {
+  gap: 0 !important;
+}
+
+#screen-portfolio #pf-donut-trades .pf-legend-row {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid var(--glass-border) !important;
+  border-radius: 0 !important;
+  padding: 12px 4px !important;
+}
+
+#screen-portfolio #pf-donut-trades .pf-legend-row:last-child {
+  border-bottom: none !important;
+}
+
+/* ── 2. ЭКРАН «СДЕЛКИ» (#screen-trades) — Бесшовная 5-колоночная лента прямо на фоне ── */
+#screen-trades > .grid > section.q:nth-child(1) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+#screen-trades > .grid > section.q:nth-child(1) > h2 {
+  display: none !important;
+}
+
+#screen-trades #trades-summary {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 0 !important;
+  border-radius: 26px !important;
+  background: var(--glass-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  box-shadow: var(--glass-inset), var(--shadow-card) !important;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  overflow: hidden;
+}
+
+#screen-trades #trades-summary > .ts-tile,
+#screen-trades #trades-summary > div {
+  border: none !important;
+  border-right: 1px solid var(--glass-border) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 20px 22px !important;
+  box-shadow: none !important;
+  transition: background var(--ease);
+}
+
+#screen-trades #trades-summary > .ts-tile:last-child,
+#screen-trades #trades-summary > div:last-child {
+  border-right: none !important;
+}
+
+#screen-trades #trades-summary > .ts-tile:hover,
+#screen-trades #trades-summary > div:hover {
+  background: var(--tile-glass) !important;
+}
+
+/* Убираем пустую фразу «Выберите действие.» в карточке «Что сделать» */
+#screen-trades > .grid > section.q:nth-child(2) > p.ans {
+  display: none !important;
+}
+
+/* Плитки быстрых действий в стиле .launch-item */
+#screen-trades .acts4 {
+  gap: 10px !important;
+}
+
+#screen-trades .acts4 .act {
+  border-radius: 18px !important;
+  padding: 16px 18px !important;
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  box-shadow: none !important;
+  transition: transform var(--ease), border-color var(--ease), background var(--ease) !important;
+}
+
+#screen-trades .acts4 .act:hover {
+  transform: translateY(-2px);
+  border-color: var(--glass-border-hi) !important;
+  background: var(--glass-hover) !important;
+}
+
+#screen-trades .acts4 .act.dark {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)) !important;
+  border-color: transparent !important;
+  color: var(--accent-fg) !important;
+}
+
+#screen-trades .acts4 .act.dark b,
+#screen-trades .acts4 .act.dark small {
+  color: var(--accent-fg) !important;
+}
+
+#screen-trades .acts4 .act.dark small {
+  opacity: 0.82;
+}
+
+/* Убираем внутреннюю коробку у пустого состояния «Открытые сделки» */
+#screen-trades #trades-content .empty-card {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 18px 10px !important;
+}
+
+/* ── 3. ЭКРАН «ИСТОРИЯ СДЕЛОК» (#screen-trades-history) — Однослойный Linear/Mercury Ledger ── */
+#screen-trades-history header.top .tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#hist-filter-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+#hist-filter-tabs .pill-tab {
+  padding: 6px 14px;
+  font-size: 12.5px;
+}
+
+#screen-trades-history .result-wrap {
+  gap: 0 !important;
+}
+
+#screen-trades-history .trade-card {
+  border: none !important;
+  border-left: none !important;
+  border-bottom: 1px solid var(--glass-border) !important;
+  border-radius: 12px !important;
+  background: transparent !important;
+  padding: 14px 12px !important;
+  box-shadow: none !important;
+  transition: background var(--ease);
+}
+
+#screen-trades-history .trade-card:last-child {
+  border-bottom: none !important;
+}
+
+#screen-trades-history .trade-card:hover {
+  background: var(--tile-glass) !important;
+}
+
+#screen-trades-history .trade-card[hidden] {
+  display: none !important;
+}
+
+#screen-trades-history .trade-del-btn,
+#screen-trades-history .tc-del {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  color: var(--text-muted) !important;
+  border-radius: 10px !important;
+  opacity: 0.72;
+  transition: color var(--ease), background var(--ease), border-color var(--ease), opacity var(--ease);
+}
+
+#screen-trades-history .trade-del-btn:hover,
+#screen-trades-history .tc-del:hover {
+  opacity: 1;
+  color: var(--loss) !important;
+  background: var(--loss-soft) !important;
+  border-color: var(--loss-border) !important;
+}
+
+/* ── 4. ЭКРАН «СТАТИСТИКА» (#screen-trades-stats) — 0 вложенных обёрток ── */
+#screen-trades-stats > section.q {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+#screen-trades-stats > section.q > h2 {
+  display: none !important;
+}
+
+.stats-v3-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.stats-bento-v3 {
+  display: grid !important;
+  grid-template-columns: 5fr 7fr !important;
+  gap: 18px !important;
+  align-items: stretch;
+}
+
+.stats-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.stats-kicker::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.stats-hero-body {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex: 1;
+}
+
+.stats-hero-card .ring-wrap {
+  position: relative;
+  width: 144px;
+  height: 144px;
+  flex-shrink: 0;
+}
+
+.stats-hero-card .ring-wrap svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.stats-hero-card .ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.stats-hero-card .ring-val {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+
+.stats-hero-card .ring-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.stats-hero-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.stats-hero-sub {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.stats-risk-card {
+  justify-content: space-between;
+}
+
+.duel-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.duel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.duel-head strong {
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.duel-head .pos { color: var(--profit); }
+.duel-head .neg { color: var(--loss); }
+
+.stats-risk-note {
+  margin: 4px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-border);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+#screen-trades-stats .glass-ribbon.cols-6 {
+  padding: 0 !important;
+  gap: 0 !important;
+}
+
+#screen-trades-stats .panel {
+  border-radius: 26px !important;
+  background: var(--glass-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  box-shadow: var(--glass-inset), var(--shadow-card) !important;
+  padding: 22px 24px !important;
+  margin-top: 0 !important;
+}
+
+/* ── 5. ЭКРАН «НОВАЯ СДЕЛКА» (#screen-trades-new) — Recessed Inputs + Clean Aside ── */
+#screen-trades-new .form-field,
+#screen-trades-new select.form-field {
+  background: var(--tile-glass) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  transition: border-color var(--ease), box-shadow var(--ease), background var(--ease);
+}
+
+#screen-trades-new .form-field:focus,
+#screen-trades-new select.form-field:focus {
+  outline: none !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft) !important;
+}
+
+#screen-trades-new .nt-side-card {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+#screen-trades-new .nt-quote-card {
+  background: linear-gradient(155deg, var(--glass-strong) 0%, var(--tile-glass) 100%) !important;
+  border: 1px solid var(--glass-border-hi) !important;
+  border-radius: 20px !important;
+  padding: 18px 20px !important;
+}
+
+#screen-trades-new .nt-tips {
+  padding-top: 16px !important;
+  border-top: 1px solid var(--glass-border) !important;
+}
+
+#screen-trades-new .nt-tips ul li {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+#screen-trades-new .nt-tips ul li:last-child {
+  border-bottom: none;
+}
+
+#screen-trades-new .nt-quote {
+  padding-top: 14px !important;
+  border-top: 1px solid var(--glass-border) !important;
+}
+
+/* ── Адаптив Fluid Glass v3 ── */
+@media (max-width: 1080px) {
+  #screen-portfolio #pf-stats,
+  #screen-trades #trades-summary,
+  .glass-ribbon.cols-4,
+  .glass-ribbon.cols-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  #screen-portfolio #pf-stats > div,
+  #screen-trades #trades-summary > .ts-tile,
+  #screen-trades #trades-summary > div,
+  .ribbon-cell {
+    border-bottom: 1px solid var(--glass-border) !important;
+  }
+
+  #screen-portfolio #pf-stats > div:nth-child(even),
+  #screen-trades #trades-summary > .ts-tile:nth-child(even),
+  #screen-trades #trades-summary > div:nth-child(even),
+  .ribbon-cell:nth-child(even) {
+    border-right: none !important;
+  }
+
+  #screen-trades #trades-summary > .ts-tile:last-child:nth-child(odd),
+  #screen-trades #trades-summary > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    border-right: none !important;
+    border-bottom: none !important;
+  }
+
+  #screen-portfolio #pf-board > section.q:nth-child(4),
+  #screen-portfolio #pf-board > section.q:nth-child(5),
+  .stats-bento-v3 {
+    grid-column: span 12 !important;
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* ── Адаптив ── */
+@media (max-width: 1020px) {
+  .floating-nav {
+    border-radius: var(--r-lg);
+  }
+}
+
+@media (max-width: 680px) {
+  .app {
+    padding: 12px 14px 56px;
+  }
+  .floating-nav .pill-tab span {
+    display: none;
+  }
+  .floating-nav .theme-btn span:not(.swatch-dot) {
+    display: none;
+  }
+  #screen-portfolio #pf-now .price {
+    font-size: 34px !important;
+  }
+  .stats-hero-body {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  #screen-portfolio #pf-statsblock .pf-dualstats {
+    grid-template-columns: 1fr !important;
+  }
+  #screen-portfolio #pf-board > section.q:nth-child(5) > .more-link {
+    position: static;
+    margin-top: 12px !important;
+  }
+}

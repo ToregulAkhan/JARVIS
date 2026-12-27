@@ -35,6 +35,36 @@ Statistics, удаление сделки, форматирование дат.
 
   var _historyPage = 0; // текущая страница Trade History — для перерисовки после удаления
   var _historyRequestSeq = 0; // отбрасываем запоздалый ответ страницы 0
+  var _historyFilter = "all"; // клиентский фильтр на текущей странице ("all" | "win" | "loss")
+
+  function applyHistoryFilter() {
+    var box = resultContainers["trade-history"];
+    if (!box || typeof box.querySelectorAll !== "function") return;
+    var cards = box.querySelectorAll(".trade-card");
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      var match = _historyFilter === "all" ||
+        (_historyFilter === "win" && c.classList.contains("win")) ||
+        (_historyFilter === "loss" && c.classList.contains("loss"));
+      c.hidden = !match;
+    }
+  }
+
+  function bindHistoryFilters() {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+    var btns = document.querySelectorAll("#hist-filter-tabs [data-hf]");
+    for (var i = 0; i < btns.length; i++) {
+      (function (b) {
+        b.addEventListener("click", function () {
+          _historyFilter = b.getAttribute("data-hf") || "all";
+          for (var j = 0; j < btns.length; j++) {
+            btns[j].classList.toggle("active", btns[j] === b);
+          }
+          applyHistoryFilter();
+        });
+      })(btns[i]);
+    }
+  }
 
 
 
@@ -251,6 +281,7 @@ Statistics, удаление сделки, форматирование дат.
       wrap.appendChild(pager);
 
       renderInto(el, wrap);
+      applyHistoryFilter();
     });
   }
 
@@ -546,7 +577,75 @@ Statistics, удаление сделки, форматирование дат.
 
 
 
-  // --- 📊 Statistics ---
+  // --- 📊 Statistics (Fluid Glass v3: Hero SVG Ring + Duel Bars + Seamless 6-col Hairline Ribbon) ---
+
+  function buildWinRateRing(winRatePct) {
+    var NS = "http://www.w3.org/2000/svg";
+    var hasWr = typeof winRatePct === "number" && isFinite(winRatePct);
+    var clamped = hasWr ? Math.max(0, Math.min(100, winRatePct)) : 0;
+    var circumference = 364;
+    var offset = Math.round(circumference * (1 - clamped / 100));
+
+    var wrap = mkEl("div", "ring-wrap");
+    if (document && typeof document.createElementNS === "function") {
+      var svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", "0 0 140 140");
+      svg.setAttribute("aria-hidden", "true");
+
+      var bg = document.createElementNS(NS, "circle");
+      bg.setAttribute("cx", "70");
+      bg.setAttribute("cy", "70");
+      bg.setAttribute("r", "58");
+      bg.setAttribute("fill", "none");
+      bg.setAttribute("stroke", "var(--glass-border)");
+      bg.setAttribute("stroke-width", "11");
+
+      var fg = document.createElementNS(NS, "circle");
+      fg.setAttribute("cx", "70");
+      fg.setAttribute("cy", "70");
+      fg.setAttribute("r", "58");
+      fg.setAttribute("fill", "none");
+      fg.setAttribute("stroke", clamped >= 50 ? "var(--profit)" : "var(--accent)");
+      fg.setAttribute("stroke-width", "11");
+      fg.setAttribute("stroke-linecap", "round");
+      fg.setAttribute("stroke-dasharray", String(circumference));
+      fg.setAttribute("stroke-dashoffset", String(offset));
+
+      svg.appendChild(bg);
+      svg.appendChild(fg);
+      wrap.appendChild(svg);
+    }
+
+    var center = mkEl("div", "ring-center");
+    center.appendChild(mkEl("div", "ring-val mono", hasWr ? (winRatePct.toFixed(1) + "%") : "—"));
+    center.appendChild(mkEl("div", "ring-lbl", "Win Rate"));
+    wrap.appendChild(center);
+    return wrap;
+  }
+
+  function makeRibbonCell(label, value, valueCls) {
+    var cell = mkEl("div", "ribbon-cell");
+    cell.appendChild(mkEl("span", "r-label", label));
+    cell.appendChild(mkEl("strong", "r-val mono" + (valueCls ? " " + valueCls : ""), value));
+    return cell;
+  }
+
+  function makeDuelRow(title, rightNode, winPct, lossPct) {
+    var box = mkEl("div", "duel-group");
+    var head = mkEl("div", "duel-head");
+    head.appendChild(mkEl("span", null, title));
+    head.appendChild(rightNode);
+    box.appendChild(head);
+    var bar = mkEl("div", "duel-bar");
+    var wEl = mkEl("div", "duel-win");
+    wEl.style.width = Math.max(0, Math.min(100, winPct)) + "%";
+    var lEl = mkEl("div", "duel-loss");
+    lEl.style.width = Math.max(0, Math.min(100, lossPct)) + "%";
+    bar.appendChild(wEl);
+    bar.appendChild(lEl);
+    box.appendChild(bar);
+    return box;
+  }
 
   function menuStats() {
     menuRun("trade-stats", function () { return menuRequest("/api/trades/stats?asset=" + MENU_ASSET); }, function (d) {
@@ -554,33 +653,88 @@ Statistics, удаление сделки, форматирование дат.
       if (!el0) return;
       var o = d.overall || {};
       var dd = d.drawdown || {};
-      var wrap = mkEl("div", "result-wrap");
+      var wrap = mkEl("div", "result-wrap stats-v3-wrap");
 
-      // Stat-плитки по ключевым метрикам
-      var grid = mkEl("div", "stat-grid");
-      grid.appendChild(statTile("Всего сделок", String(o.total_trades || 0)));
-      grid.appendChild(statTile("Win-rate", pct(o.win_rate_pct, 1)));
-      if (o.net_profit_pct !== undefined && o.net_profit_pct !== null) {
-        grid.appendChild(statTile("Чистый результат", pct(o.net_profit_pct), cls(o.net_profit_pct)));
-      }
-      grid.appendChild(statTile("Средний RR", (o.avg_rr === null || o.avg_rr === undefined) ? "—" : o.avg_rr.toFixed(2)));
-      if (o.avg_trade_pct !== undefined && o.avg_trade_pct !== null) {
-        grid.appendChild(statTile("Средняя сделка", pct(o.avg_trade_pct), cls(o.avg_trade_pct)));
-      }
-      if (o.current_streak) {
-        var st = formatStreak(o.current_streak);
-        grid.appendChild(statTile("Серия", st.text, st.cls));
-      }
-      if (dd.max_drawdown_pct !== undefined && dd.max_drawdown_pct !== null) {
-        grid.appendChild(statTile("Max просадка", pct(dd.max_drawdown_pct), "neg"));
-      }
-      wrap.appendChild(grid);
+      var wins = o.wins || 0;
+      var losses = o.losses || 0;
+      var total = o.total_trades || 0;
+      var decided = wins + losses;
+      var winShare = decided ? Math.round((wins / decided) * 100) : 50;
+      var lossShare = decided ? (100 - winShare) : 50;
 
-      // Разбивка по стратегиям — стилизованная таблица (не markdown)
+      var streakInfo = o.current_streak ? formatStreak(o.current_streak) : { text: "Нет серии", cls: "" };
+      var cleanStreakText = String(streakInfo.text || "Нет серии").replace(/^[^A-Za-zА-Яа-яЁё0-9+\-]+/, "").trim() || "Нет серии";
+
+      // Верхний ряд: 2 самостоятельные стеклянные карточки (s5 + s7) прямо на фоне
+      var bento = mkEl("div", "stats-bento stats-bento-v3");
+
+      // Левая: Hero SVG-кольцо Win Rate + бейдж серии
+      var hero = mkEl("div", "glass-panel hero stats-hero-card");
+      hero.appendChild(mkEl("div", "stats-kicker", "Точность входов"));
+      var heroBody = mkEl("div", "stats-hero-body");
+      heroBody.appendChild(buildWinRateRing(o.win_rate_pct));
+
+      var heroMeta = mkEl("div", "stats-hero-meta");
+      var streakBadge = mkEl("span", "stats-streak-badge " + (streakInfo.cls || ""));
+      streakBadge.appendChild(mkEl("span", "stats-streak-dot"));
+      streakBadge.appendChild(document.createTextNode(cleanStreakText));
+      heroMeta.appendChild(streakBadge);
+      heroMeta.appendChild(mkEl("div", "stats-hero-sub",
+        total > 0 ? (wins + " прибыльных и " + losses + " убыточных сделок за весь период.") : "Закрытых сделок пока нет."));
+      heroBody.appendChild(heroMeta);
+      hero.appendChild(heroBody);
+      bento.appendChild(hero);
+
+      // Правая: Профиль риска и доходности с 2 визуальными полосами .duel-bar
+      var riskCard = mkEl("div", "glass-panel stats-risk-card");
+      riskCard.appendChild(mkEl("div", "stats-kicker", "Профиль риска и доходности"));
+
+      var wlRight = mkEl("strong", "mono " + (wins >= losses ? "pos" : "neg"), wins + "W / " + losses + "L");
+      riskCard.appendChild(makeDuelRow("Соотношение побед и убытков", wlRight, winShare, lossShare));
+
+      var avgWinPct = (o.total_profit_pct != null && wins > 0) ? (Number(o.total_profit_pct) / wins) : null;
+      var avgLossPct = (o.total_loss_pct != null && losses > 0) ? (Number(o.total_loss_pct) / losses) : null;
+      var magWin = avgWinPct !== null ? Math.abs(avgWinPct) : 0;
+      var magLoss = avgLossPct !== null ? Math.abs(avgLossPct) : 0;
+      var magSum = magWin + magLoss;
+      var avgWinBar = magSum > 0 ? Math.round((magWin / magSum) * 100) : 50;
+      var avgLossBar = magSum > 0 ? (100 - avgWinBar) : 50;
+
+      var avgPair = mkEl("strong", "mono duel-pair");
+      avgPair.appendChild(mkEl("span", "pos", avgWinPct !== null ? pct(avgWinPct) : "—"));
+      avgPair.appendChild(document.createTextNode(" / "));
+      avgPair.appendChild(mkEl("span", "neg", avgLossPct !== null ? pct(avgLossPct) : "—"));
+      riskCard.appendChild(makeDuelRow("Средний плюс vs Средний минус", avgPair, avgWinBar, avgLossBar));
+
+      var tipText = (o.avg_rr != null && o.avg_rr >= 2.0)
+        ? "Средний RRR соответствует дисциплине ≥ 1:2.0."
+        : "Цель системы — держать средний стоп компактным и тянуть тейк к ≥ 2.0R по правилам Бота v2.";
+      riskCard.appendChild(mkEl("p", "stats-risk-note", tipText));
+      bento.appendChild(riskCard);
+      wrap.appendChild(bento);
+
+      // Нижний ряд: бесшовная 6-колоночная стеклянная лента (.glass-ribbon.cols-6) прямо на фоне
+      var ribbon = mkEl("div", "glass-ribbon cols-6 stat-grid");
+      ribbon.appendChild(makeRibbonCell("Всего сделок", String(total), null));
+      ribbon.appendChild(makeRibbonCell("Чистый итог",
+        (o.net_profit_pct !== undefined && o.net_profit_pct !== null) ? pct(o.net_profit_pct) : "—",
+        (o.net_profit_pct !== undefined && o.net_profit_pct !== null) ? cls(o.net_profit_pct) : null));
+      ribbon.appendChild(makeRibbonCell("Средняя сделка",
+        (o.avg_trade_pct !== undefined && o.avg_trade_pct !== null) ? pct(o.avg_trade_pct) : "—",
+        (o.avg_trade_pct !== undefined && o.avg_trade_pct !== null) ? cls(o.avg_trade_pct) : null));
+      ribbon.appendChild(makeRibbonCell("Средний RRR",
+        (o.avg_rr === null || o.avg_rr === undefined) ? "—" : ("1:" + o.avg_rr.toFixed(2)), "text-accent"));
+      ribbon.appendChild(makeRibbonCell("Max просадка",
+        (dd.max_drawdown_pct !== undefined && dd.max_drawdown_pct !== null) ? pct(dd.max_drawdown_pct) : "—",
+        (dd.max_drawdown_pct !== undefined && dd.max_drawdown_pct !== null) ? "neg" : null));
+      ribbon.appendChild(makeRibbonCell("Серия", cleanStreakText, streakInfo.cls || null));
+      wrap.appendChild(ribbon);
+
+      // Разбивка по стратегиям — однослойная стеклянная панель
       var wr = (d.by_strategy && d.by_strategy.win_rate) || [];
       if (wr.length) {
         var card = panelCard();
-        card.appendChild(mkEl("div", "sb-title", "📊 По стратегиям"));
+        card.appendChild(mkEl("div", "sb-title", "По стратегиям"));
         var table = document.createElement("table");
         table.className = "data-table";
         table.innerHTML = "<thead><tr><th>Стратегия</th><th class='num'>Сделок</th><th class='num'>Win-rate</th></tr></thead><tbody></tbody>";
@@ -590,10 +744,10 @@ Statistics, удаление сделки, форматирование дат.
           var td1 = document.createElement("td");
           td1.textContent = r.strategy_tag || "—";
           var td2 = document.createElement("td");
-          td2.className = "num";
+          td2.className = "num mono";
           td2.textContent = String(r.trades || 0);
           var td3 = document.createElement("td");
-          td3.className = "num";
+          td3.className = "num mono";
           td3.textContent = pct(r.win_rate_pct, 1);
           tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
           tbody.appendChild(tr);
@@ -605,6 +759,8 @@ Statistics, удаление сделки, форматирование дат.
       renderInto(el0, wrap);
     });
   }
+
+  bindHistoryFilters();
 
   /* --- экспорты для других модулей --- */
   Object.assign(J, {

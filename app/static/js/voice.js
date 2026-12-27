@@ -35,6 +35,8 @@
 
   var jwBody = document.getElementById("jw-body");
 
+  var chatFeed = document.getElementById("jw-chat-feed");
+
   var userMsg = document.getElementById("user-msg");
 
   var userText = document.getElementById("user-text");
@@ -52,6 +54,213 @@
   var attachBtn = document.getElementById("jw-attach-btn");
 
   var attachFile = document.getElementById("jw-attach-file");
+
+  var lastAssistantBubble = null;
+
+  var TOOL_LABELS = {
+    get_zone_signal_bot_data: "Сигнальный бот XAUUSD v2",
+    get_portfolio: "Портфель и баланс",
+    get_trade_stats: "Статистика сделок",
+    get_news_analysis: "Анализ новостей",
+    get_asset_report: "Отчёт по активу",
+    get_sentiment: "Сентимент рынка",
+    get_price_chart: "График цены",
+    get_similar_situations: "Похожие ситуации",
+    propose_new_trade: "Черновик сделки",
+  };
+
+  function getToolLabel(name) {
+    return TOOL_LABELS[name] || name;
+  }
+
+  function scrollFeedToBottom() {
+    if (!jwBody) return;
+    requestAnimationFrame(function () {
+      jwBody.scrollTop = jwBody.scrollHeight;
+    });
+  }
+
+  function setBusy(state) {
+    busy = !!state;
+    if (textSend) textSend.disabled = busy;
+    document.querySelectorAll("#jarvis-panel .jw-chip").forEach(function (chip) {
+      chip.disabled = busy;
+    });
+  }
+
+  function appendUserBubble(text) {
+    setOrbCenter(false);
+    markHasContent();
+    if (!chatFeed) return null;
+    var el = document.createElement("div");
+    el.className = "jw-msg jw-msg-user";
+    var lbl = document.createElement("div");
+    lbl.className = "jw-msg-label";
+    lbl.textContent = "Вы";
+    var body = document.createElement("div");
+    body.className = "jw-msg-body";
+    body.textContent = text;
+    el.appendChild(lbl);
+    el.appendChild(body);
+    chatFeed.appendChild(el);
+    scrollFeedToBottom();
+    return { el: el, body: body };
+  }
+
+  function createThinkingStreamBlock(initialStatus) {
+    setOrbCenter(false);
+    markHasContent();
+    var startedAt = Date.now();
+    var stepCount = 0;
+    var hasReasoning = false;
+    var activeRow = null;
+
+    var card = document.createElement("div");
+    card.className = "jw-msg jw-msg-thinking";
+
+    var details = document.createElement("details");
+    details.className = "jw-think-box";
+    details.open = true;
+
+    var summary = document.createElement("summary");
+    summary.className = "jw-think-summary";
+
+    var dot = document.createElement("span");
+    dot.className = "jw-thinking-dot";
+
+    var title = document.createElement("span");
+    title.textContent = "JARVIS думает…";
+
+    var timerEl = document.createElement("span");
+    timerEl.className = "jw-think-timer";
+    timerEl.textContent = "(0.0 сек)";
+
+    var chevron = document.createElement("span");
+    chevron.className = "jw-think-chevron";
+    chevron.textContent = "▸";
+
+    summary.appendChild(dot);
+    summary.appendChild(title);
+    summary.appendChild(timerEl);
+    summary.appendChild(chevron);
+    details.appendChild(summary);
+
+    var bodyWrap = document.createElement("div");
+    bodyWrap.className = "jw-think-body";
+
+    var stepsWrap = document.createElement("div");
+    stepsWrap.className = "jw-thinking-steps";
+    bodyWrap.appendChild(stepsWrap);
+
+    var reasoningEl = document.createElement("div");
+    reasoningEl.className = "jw-think-reasoning";
+    bodyWrap.appendChild(reasoningEl);
+
+    details.appendChild(bodyWrap);
+    card.appendChild(details);
+
+    if (chatFeed) {
+      chatFeed.appendChild(card);
+      scrollFeedToBottom();
+    }
+
+    function markPreviousDone() {
+      if (!activeRow) return;
+      activeRow.classList.remove("active");
+      activeRow.classList.add("done");
+      var baseText = activeRow.getAttribute("data-text") || activeRow.textContent;
+      activeRow.textContent = "✓ " + baseText;
+      activeRow = null;
+    }
+
+    function addStepRow(text) {
+      var clean = String(text || "").trim();
+      if (!clean) return;
+      // Не дублируем подряд одинаковый статус.
+      if (activeRow && activeRow.getAttribute("data-text") === clean) return;
+      markPreviousDone();
+      var row = document.createElement("div");
+      row.className = "jw-thinking-step active";
+      row.setAttribute("data-text", clean);
+      row.textContent = "• " + clean;
+      stepsWrap.appendChild(row);
+      activeRow = row;
+      stepCount += 1;
+      scrollFeedToBottom();
+    }
+
+    if (initialStatus) {
+      addStepRow(initialStatus);
+    }
+
+    var stopwatch = setInterval(function () {
+      var elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+      timerEl.textContent = "(" + elapsed + " сек)";
+    }, 100);
+
+    function stopClock() {
+      if (stopwatch) {
+        clearInterval(stopwatch);
+        stopwatch = null;
+      }
+    }
+
+    return {
+      el: card,
+      stop: stopClock,
+      pushStatus: function (text) {
+        addStepRow(text);
+      },
+      pushStep: function (tool, text) {
+        addStepRow(text || getToolLabel(tool));
+      },
+      pushThinking: function (delta) {
+        if (!delta) return;
+        hasReasoning = true;
+        reasoningEl.classList.add("has-text");
+        reasoningEl.textContent += (reasoningEl.textContent ? "\n" : "") + delta;
+        reasoningEl.scrollTop = reasoningEl.scrollHeight;
+        scrollFeedToBottom();
+      },
+      finishAndCollapse: function () {
+        stopClock();
+        markPreviousDone();
+        var elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+        if (stepCount === 0 && !hasReasoning) {
+          return null;
+        }
+        details.classList.add("jw-think-collapsed");
+        details.open = false;
+        title.textContent = "Рассуждение";
+        timerEl.textContent = "(" + elapsed + " сек)";
+        return details;
+      },
+      replaceWith: function (node) {
+        stopClock();
+        if (card.parentNode) card.parentNode.replaceChild(node, card);
+        else if (chatFeed) chatFeed.appendChild(node);
+        scrollFeedToBottom();
+      },
+      remove: function () {
+        stopClock();
+        if (card.parentNode) card.parentNode.removeChild(card);
+      },
+    };
+  }
+
+  function createErrorBubble(msg) {
+    var el = document.createElement("div");
+    el.className = "jw-msg jw-msg-error";
+    var lbl = document.createElement("div");
+    lbl.className = "jw-msg-label";
+    lbl.textContent = "⚠️ Ошибка";
+    var body = document.createElement("div");
+    body.className = "jw-msg-body";
+    body.textContent = msg || "Произошла ошибка. Попробуйте ещё раз.";
+    el.appendChild(lbl);
+    el.appendChild(body);
+    return el;
+  }
 
 
 
@@ -107,7 +316,7 @@
     if (currentRequestController) {
       currentRequestController.abort();
       currentRequestController = null;
-      busy = false;
+      setBusy(false);
     }
     _stopPlayback();
     // Плавно скроллимся к кнопке JARVIS — пользователь видит, что запись началась.
@@ -231,8 +440,14 @@
 
   // Обработчики на window — не блокируются фокусом на других элементах.
 
+  function isTypingInField(el) {
+    if (!el) return false;
+    var tag = (el.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || el.isContentEditable;
+  }
+
   window.addEventListener("keydown", function (e) {
-    if (e.code === "End" && !isRecording) {
+    if (e.code === "End" && !isRecording && !isTypingInField(document.activeElement)) {
       e.preventDefault(); // блокируем нативный scroll-to-bottom
       startRecording();
     }
@@ -250,11 +465,152 @@
 
 
 
-  function sendVoice(blob, text) {
+  function parseSseFrames(rawText, onEvent) {
+    var normalized = rawText.replace(/\r\n/g, "\n");
+    var parts = normalized.split("\n\n");
+    var remainder = parts.pop();
+    parts.forEach(function (frame) {
+      var dataLines = [];
+      frame.split("\n").forEach(function (line) {
+        if (line.indexOf("data:") === 0) {
+          dataLines.push(line.slice(5).trim());
+        }
+      });
+      if (!dataLines.length) return;
+      var payloadStr = dataLines.join("\n");
+      if (!payloadStr) return;
+      try {
+        var ev = JSON.parse(payloadStr);
+        if (ev && typeof ev === "object") onEvent(ev);
+      } catch (e) {
+        // Ignore malformed SSE fragment
+      }
+    });
+    return remainder;
+  }
+
+  function sendTextStream(text) {
     if (busy) return;
-    busy = true;
+    setBusy(true);
+    _stopPlayback();
+    hideError();
+    setStatus("Думаю…", "listening");
+
+    appendUserBubble(text);
+    var thinking = createThinkingStreamBlock("Анализирую запрос…");
+
+    if (currentRequestController) {
+      currentRequestController.abort();
+    }
+    var controller = new AbortController();
+    currentRequestController = controller;
+
+    var fd = new FormData();
+    fd.append("text", text);
+    fd.append("session_id", SESSION_ID);
+
+    var gotFinal = false;
+
+    function handleStreamEvent(ev) {
+      if (controller.signal.aborted) return;
+      if (ev.type === "status") {
+        thinking.pushStatus(ev.text);
+      } else if (ev.type === "step") {
+        thinking.pushStep(ev.tool, ev.text);
+      } else if (ev.type === "thinking") {
+        thinking.pushThinking(ev.delta);
+      } else if (ev.type === "final") {
+        gotFinal = true;
+        var d = ev.payload || {};
+        if (d.error) {
+          thinking.replaceWith(createErrorBubble(d.error));
+        } else {
+          var collapsed = thinking.finishAndCollapse();
+          render(d, thinking, collapsed);
+        }
+        setStatus("Готов. Зажмите кнопку и говорите");
+      }
+    }
+
+    J.authFetch("/api/voice/stream", { method: "POST", body: fd, signal: controller.signal })
+      .then(function (r) {
+        if (!r.ok) {
+          return r.text().then(function (raw) {
+            var d = null;
+            try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+            var errMsg = (d && (d.error || d.detail))
+              || ("Ошибка сервера" + (r.status ? " (" + r.status + ")" : "") + (r.statusText ? ": " + r.statusText : ""));
+            throw new Error(errMsg);
+          });
+        }
+        if (!r.body || typeof r.body.getReader !== "function") {
+          return r.text().then(function (fullText) {
+            parseSseFrames(fullText + "\n\n", handleStreamEvent);
+          });
+        }
+        var reader = r.body.getReader();
+        var decoder = new TextDecoder("utf-8");
+        var buffer = "";
+
+        function pump() {
+          return reader.read().then(function (chunk) {
+            if (chunk.done) {
+              buffer += decoder.decode();
+              if (buffer.trim()) {
+                parseSseFrames(buffer + "\n\n", handleStreamEvent);
+              }
+              return;
+            }
+            buffer += decoder.decode(chunk.value, { stream: true });
+            buffer = parseSseFrames(buffer, handleStreamEvent);
+            return pump();
+          });
+        }
+        return pump();
+      })
+      .then(function () {
+        if (controller.signal.aborted) {
+          thinking.remove();
+          setBusy(false);
+          return;
+        }
+        setBusy(false);
+        currentRequestController = null;
+        if (!gotFinal) {
+          thinking.replaceWith(createErrorBubble("Поток ответа прервался до завершения. Попробуйте ещё раз."));
+          setStatus("Готов. Зажмите кнопку и говорите");
+        }
+      })
+      .catch(function (err) {
+        thinking.stop();
+        setBusy(false);
+        currentRequestController = null;
+        if (err && err.name === "AbortError") {
+          thinking.remove();
+          return;
+        }
+        var msg = (err && err.message && err.message !== "Failed to fetch")
+          ? err.message
+          : "Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз.";
+        thinking.replaceWith(createErrorBubble(msg));
+        setStatus("Готов. Зажмите кнопку и говорите");
+      });
+  }
+
+  function sendVoice(blob, text) {
+    if (!blob && text) {
+      sendTextStream(text);
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    _stopPlayback();
+    hideError();
+
     setStatus("Слушаю…", "listening");
-    clearOld();
+
+    var userBubble = appendUserBubble("🎤 Голосовой запрос…");
+    var thinking = createThinkingStreamBlock("Распознаю речь и анализирую запрос…");
 
     // AbortController для прерывания запроса при новом нажатии на круг.
     if (currentRequestController) {
@@ -269,32 +625,48 @@
     fd.append("session_id", SESSION_ID);
 
     J.authFetch("/api/voice", { method: "POST", body: fd, signal: controller.signal })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (r) {
+        return r.text().then(function (raw) {
+          var d = null;
+          try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+          return { ok: r.ok, status: r.status, statusText: r.statusText, d: d, raw: raw };
+        });
+      })
       .then(function (res) {
-        // Если запрос был прерван пользователем — тихо выходим.
-        if (controller.signal.aborted) return;
-        busy = false;
+        // Если запрос был прерван пользователем — тихо убираем карточку ожидания.
+        if (controller.signal.aborted) {
+          thinking.remove();
+          setBusy(false);
+          return;
+        }
+        setBusy(false);
         currentRequestController = null;
         var d = res.d;
-        if (!res.ok || d.error) {
-          showError(d.error || ("Ошибка сервера: " + (res.statusText || res.status)));
+        if (!res.ok || !d || d.error) {
+          var errMsg = (d && (d.error || d.detail))
+            || ("Ошибка сервера" + (res.status ? " (" + res.status + ")" : "") + (res.statusText ? ": " + res.statusText : ""));
+          thinking.replaceWith(createErrorBubble(errMsg));
           setStatus("Готов. Зажмите кнопку и говорите");
           return;
         }
-        render(d);
+        if (userBubble && d.transcript) {
+          userBubble.body.textContent = d.transcript;
+        }
+        var collapsed = thinking.finishAndCollapse();
+        render(d, thinking, collapsed);
         if (d.audio_b64) playAudio(d);
-        else if (d.answer) setStatus("Готов. Зажмите кнопку и говорите");
+        else setStatus("Готов. Зажмите кнопку и говорите");
       })
       .catch(function (err) {
-        // AbortError — пользователь прервал запрос, ничего не показываем.
-        if (err.name === "AbortError") {
-          busy = false;
-          currentRequestController = null;
+        thinking.stop();
+        setBusy(false);
+        currentRequestController = null;
+        // AbortError — пользователь прервал запрос, убираем карточку.
+        if (err && err.name === "AbortError") {
+          thinking.remove();
           return;
         }
-        busy = false;
-        currentRequestController = null;
-        showError("Не удалось связаться с сервером.");
+        thinking.replaceWith(createErrorBubble("Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз."));
         setStatus("Готов. Зажмите кнопку и говорите");
       });
   }
@@ -303,17 +675,7 @@
 
   function clearOld() {
     _stopPlayback();
-    userMsg.style.display = "none";
-    answerEl.style.display = "none";
-    answerEl.innerHTML = "";
-    answerEl.classList.remove("text-mode");
-    errorEl.style.display = "none";
-    toolsEl.innerHTML = "";
-    // Середина панели снова пустая (готовимся к новому запросу) — орб должен
-    // вернуться в центр и увеличиться, как в самом начале, а не оставаться
-    // маленьким в углу от предыдущего ответа.
-    setOrbCenter(true);
-    if (jwBody) jwBody.classList.remove("has-content");
+    hideError();
   }
 
 
@@ -324,7 +686,7 @@
 
   function renderMarkdown(src) {
     if (window.marked && typeof window.marked.parse === "function") {
-      return window.marked.parse(src);
+      return window.marked.parse(src, { breaks: true, gfm: true });
     }
     return null;
   }
@@ -348,31 +710,41 @@
 
 
 
-  function render(d) {
-    userText.textContent = d.transcript || "";
-    userMsg.style.display = d.transcript ? "block" : "none";
-
+  function render(d, thinkingHandle, collapsedReasoningNode) {
     if (d.transcript || d.answer) {
       setOrbCenter(false);
       markHasContent();
     }
 
-    if (d.answer) {
-      var md = renderMarkdown(d.answer);
-      if (md !== null) {
-        answerEl.innerHTML = sanitizeHtml(md);
-      } else {
-        // Нет markdown-парсера — показываем как чистый текст, без HTML.
-        answerEl.textContent = d.answer;
-      }
-      answerEl.classList.add("text-mode");
-      answerEl.style.display = "block";
+    var bubble = document.createElement("div");
+    bubble.className = "jw-msg jw-msg-assistant";
+
+    var lbl = document.createElement("div");
+    lbl.className = "jw-msg-label";
+    lbl.textContent = "🤖 JARVIS";
+    bubble.appendChild(lbl);
+
+    if (collapsedReasoningNode) {
+      bubble.appendChild(collapsedReasoningNode);
     }
+
+    var bodyEl = document.createElement("div");
+    bodyEl.className = "jw-msg-body";
+    var answerText = d.answer || "Пустой ответ от модели.";
+    var md = renderMarkdown(answerText);
+    if (md !== null) {
+      bodyEl.innerHTML = sanitizeHtml(md);
+    } else {
+      bodyEl.textContent = answerText;
+    }
+    bubble.appendChild(bodyEl);
+
     if (d.pending_confirmation) {
-      // JARVIS ждёт подтверждения сделки — даём кнопку для голоса-без-микрофона
+      // JARVIS ждёт подтверждения сделки — даём кнопку для подтверждения без микрофона
       var c = document.createElement("div");
       c.style.cssText = "margin-top:10px;";
       var b = document.createElement("button");
+      b.type = "button";
       b.textContent = "Да, подтверждаю";
       b.style.cssText = "background:var(--green); color:#000; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer;";
       b.addEventListener("click", async function () {
@@ -388,32 +760,67 @@
         } catch (e) { b.textContent = e.message; b.disabled = false; }
       });
       c.appendChild(b);
-      answerEl.appendChild(c);
+      bubble.appendChild(c);
     }
 
-    (d.tool_results || []).forEach(function (tr) {
-      toolsEl.appendChild(renderToolCard(tr.name, tr.data));
-    });
+    var mediaWrap = null;
+    if ((d.similar_situations_images && d.similar_situations_images.length) || d.chart_b64) {
+      mediaWrap = document.createElement("div");
+      mediaWrap.className = "jw-inline-media";
+      if (d.similar_situations_images && d.similar_situations_images.length) {
+        renderSimilarImages(d.similar_situations_images, d.tool_results).forEach(function (card) {
+          mediaWrap.appendChild(card);
+        });
+      }
+      if (d.chart_b64) {
+        mediaWrap.appendChild(renderPriceChart(d.chart_b64));
+      }
+      bubble.appendChild(mediaWrap);
+    }
 
-    if (d.similar_situations_images && d.similar_situations_images.length) {
-      renderSimilarImages(d.similar_situations_images, d.tool_results).forEach(function (card) {
-        toolsEl.appendChild(card);
+    var usedTools = (d.tools_used && d.tools_used.length) ? d.tools_used : (d.tool_calls || []);
+    var toolResults = d.tool_results || [];
+    if (usedTools.length || toolResults.length) {
+      var details = document.createElement("details");
+      details.className = "jw-sources-details";
+      details.open = false;
+      var summary = document.createElement("summary");
+      var uniqueNames = [];
+      (usedTools.length ? usedTools : toolResults.map(function (t) { return t.name; })).forEach(function (n) {
+        if (n && uniqueNames.indexOf(n) === -1) uniqueNames.push(n);
       });
+      var count = toolResults.length || uniqueNames.length;
+      var summaryLabel = document.createElement("span");
+      summaryLabel.textContent = "📋 Подробные данные и источники (" + count + ")";
+      var summaryChev = document.createElement("span");
+      summaryChev.className = "jw-sources-chevron";
+      summaryChev.textContent = "▸";
+      summary.appendChild(summaryLabel);
+      summary.appendChild(summaryChev);
+      details.appendChild(summary);
+
+      var listWrap = document.createElement("div");
+      listWrap.className = "jw-tools-list";
+      if (toolResults.length) {
+        toolResults.forEach(function (tr) {
+          listWrap.appendChild(renderToolCard(tr.name, tr.data));
+        });
+      } else {
+        var meta = document.createElement("div");
+        meta.className = "muted";
+        meta.textContent = uniqueNames.map(getToolLabel).join(", ");
+        listWrap.appendChild(meta);
+      }
+      details.appendChild(listWrap);
+      bubble.appendChild(details);
     }
 
-    if (d.chart_b64) {
-      toolsEl.appendChild(renderPriceChart(d.chart_b64));
-    }
-
-    // Автоскролл к низу нового контента — пользователь видит конец ответа.
-    // Не конфликтует со скроллом к PTT: этот scroll срабатывает один раз
-    // при рендере, а scroll к PTT — только при начале записи (следующий клик).
-    // Скроллим КОНТЕЙНЕР (не последнюю карточку): у #tools/.answer есть
-    // padding-bottom, поэтому последний блок остаётся с «воздухом» снизу,
-    // а не прилипает к нижней кромке экрана.
-    var scrollTarget = toolsEl.lastElementChild ? toolsEl : answerEl;
-    if (scrollTarget && scrollTarget.scrollIntoView) {
-      scrollTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    lastAssistantBubble = bubble;
+    if (thinkingHandle) {
+      thinkingHandle.replaceWith(bubble);
+    } else if (chatFeed) {
+      chatFeed.appendChild(bubble);
+      scrollFeedToBottom();
     }
   }
 
@@ -565,7 +972,7 @@
         b.remove();
         audioEl.play().catch(function () {});
       });
-      answerEl.appendChild(b);
+      (lastAssistantBubble || answerEl).appendChild(b);
     });
   }
 
@@ -579,13 +986,14 @@
     var card = document.createElement("div");
     card.className = "card";
     var h = document.createElement("h3");
-    h.textContent = name;
+    h.textContent = getToolLabel(name);
     card.appendChild(h);
     var body = document.createElement("div");
     body.className = "body";
 
     try {
-      if (name === "get_portfolio") renderPortfolio(body, data);
+      if (name === "get_zone_signal_bot_data") renderZoneSignalBot(body, data);
+      else if (name === "get_portfolio") renderPortfolio(body, data);
       else if (name === "get_trade_stats") renderTradeStats(body, data);
       else if (name === "get_news_analysis") renderNews(body, data);
       else if (name === "get_asset_report") renderAssetReport(body, data);
@@ -598,6 +1006,45 @@
     }
     card.appendChild(body);
     return card;
+  }
+
+  function renderZoneSignalBot(body, data) {
+    var strat = data.active_strategy || {};
+    var sum = data.summary || {};
+    var ng = data.news_guard || {};
+    kv(body, "Стратегия", (strat.version_name || "v1") + (strat.mode ? " (" + strat.mode + ")" : ""));
+    kv(body, "Всего сигналов", sum.total || 0);
+    kv(body, "Открыто / TP / SL", (sum.open || 0) + " / " + (sum.tp || 0) + " / " + (sum.sl || 0));
+    kv(body, "Win Rate (TP/SL)", sum.win_rate_pct === null || sum.win_rate_pct === undefined ? "—" : (sum.win_rate_pct + "%"));
+    var totalR = typeof sum.total_r === "number" ? ((sum.total_r >= 0 ? "+" : "") + sum.total_r.toFixed(2) + "R") : "0.00R";
+    kv(body, "Суммарный R", totalR, typeof sum.total_r === "number" ? cls(sum.total_r) : "");
+    kv(body, "Post-Mortem (Market / Error)", (sum.market_stop || 0) + " / " + (sum.analysis_error || 0));
+    kv(body, "News Guard", ng.in_blackout ? ("⏸ Пауза: " + (ng.blackout_reason || "USD High-Impact")) : "✅ Паузы нет");
+
+    var sigs = data.recent_signals || [];
+    if (sigs.length) {
+      var listTitle = document.createElement("div");
+      listTitle.className = "muted";
+      listTitle.style.cssText = "margin-top:8px; font-weight:700; font-size:11px; text-transform:uppercase;";
+      listTitle.textContent = "Последние сигналы";
+      body.appendChild(listTitle);
+      sigs.slice(0, 5).forEach(function (s) {
+        var row = document.createElement("div");
+        row.style.cssText = "padding:4px 0; border-bottom:1px solid var(--border); font-size:12px;";
+        var rText = (s.r_multiple !== null && s.r_multiple !== undefined)
+          ? (" (" + (s.r_multiple >= 0 ? "+" : "") + Number(s.r_multiple).toFixed(2) + "R)")
+          : "";
+        row.textContent = "#" + s.id + " " + s.direction + " @ " + Number(s.entry_price || 0).toFixed(2)
+          + " · SL " + Number(s.stop_loss || 0).toFixed(2)
+          + " · TP " + Number(s.take_profit || 0).toFixed(2)
+          + " · " + (s.status || "OPEN") + rText;
+        body.appendChild(row);
+      });
+    }
+    var lessons = data.lessons || [];
+    if (lessons.length) {
+      kv(body, "Уроков в памяти", lessons.length);
+    }
   }
 
 
@@ -954,12 +1401,19 @@
   }
 
   function showError(msg) {
+    if (chatFeed) {
+      setOrbCenter(false);
+      markHasContent();
+      chatFeed.appendChild(createErrorBubble(msg));
+      scrollFeedToBottom();
+      return;
+    }
     errorEl.textContent = msg;
     errorEl.style.display = "block";
   }
 
   function hideError() {
-    errorEl.style.display = "none";
+    if (errorEl) errorEl.style.display = "none";
   }
 
 
@@ -970,15 +1424,22 @@
       submitPendingScreenshot();
       return;
     }
-    var t = textInput.value.trim();
+    var t = textInput ? textInput.value.trim() : "";
     if (!t) return;
     textInput.value = "";
     sendVoice(null, t);
   }
 
-  textSend.addEventListener("click", sendText);
+  if (textSend) textSend.addEventListener("click", sendText);
 
-  textInput.addEventListener("keydown", function (e) { if (e.key === "Enter") sendText(); });
+  if (textInput) {
+    textInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendText();
+      }
+    });
+  }
 
   // Чипы с готовыми вопросами — клик сразу отправляет вопрос тем же путём, что и ручной ввод.
   document.querySelectorAll(".jw-chip").forEach(function (chip) {
@@ -1027,37 +1488,46 @@
     if (!file || busy) return;
     clearPendingScreenshot();
 
-    busy = true;
+    setBusy(true);
     clearOld();
-    userText.textContent = "📷 Скриншот графика";
-    userMsg.style.display = "block";
+    appendUserBubble("📷 Скриншот графика: " + file.name);
+    var thinking = createThinkingStreamBlock("Анализирую скриншот графика…");
     setStatus("Анализирую скриншот…");
 
     var fd = new FormData();
     fd.append("image", file);
 
     J.authFetch("/api/screenshots/analyze", { method: "POST", body: fd })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (r) {
+        return r.text().then(function (raw) {
+          var d = null;
+          try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+          return { ok: r.ok, status: r.status, d: d };
+        });
+      })
       .then(function (res) {
-        busy = false;
+        setBusy(false);
         var d = res.d;
-        if (!res.ok || d.status === "ai_error") {
-          showError((d && d.message) || "Не удалось распознать скриншот.");
+        if (!res.ok || !d || d.status === "ai_error") {
+          var errMsg = (d && (d.message || d.detail)) || "Не удалось распознать скриншот.";
+          thinking.replaceWith(createErrorBubble(errMsg));
           setStatus("Готов. Зажмите кнопку и говорите");
           return;
         }
-        setOrbCenter(false);
-        markHasContent();
-        toolsEl.appendChild(renderToolCard("Анализ скриншота", d.analysis || {}));
+        var bubble = document.createElement("div");
+        bubble.className = "jw-msg jw-msg-assistant";
+        var lbl = document.createElement("div");
+        lbl.className = "jw-msg-label";
+        lbl.textContent = "🤖 JARVIS · Анализ скриншота";
+        bubble.appendChild(lbl);
+        bubble.appendChild(renderToolCard("Анализ скриншота", d.analysis || {}));
+        lastAssistantBubble = bubble;
+        thinking.replaceWith(bubble);
         setStatus("Готов. Зажмите кнопку и говорите");
-        var scrollTarget = toolsEl.lastElementChild || answerEl;
-        if (scrollTarget && scrollTarget.scrollIntoView) {
-          scrollTarget.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
       })
       .catch(function () {
-        busy = false;
-        showError("Не удалось связаться с сервером.");
+        setBusy(false);
+        thinking.replaceWith(createErrorBubble("Не удалось связаться с сервером при анализе скриншота."));
         setStatus("Готов. Зажмите кнопку и говорите");
       });
   }

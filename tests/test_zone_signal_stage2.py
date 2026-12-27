@@ -269,7 +269,7 @@ def test_scanner_emits_signal_once_and_deduplicates_repeat_bar(temp_db, monkeypa
 
     monkeypatch.setattr(zse, "send_telegram_photo", _fake_send_photo)
 
-    # First scan -> sends chart + caption + inline button and stores ZoneSignal
+    # First scan -> sends chart + clean caption (no lot/balance/risk, no inline button) and stores ZoneSignal
     out1 = zse.scan_and_dispatch_zone_signal(
         temp_db,
         frames=frames,
@@ -280,12 +280,23 @@ def test_scanner_emits_signal_once_and_deduplicates_repeat_bar(temp_db, monkeypa
     assert out1.signal_id is not None
     assert len(sent_photos) == 1
     assert sent_photos[0]["bytes"][:8] == b"\x89PNG\r\n\x1a\n"
-    assert "BUY" in sent_photos[0]["caption"]
-    assert "2609.00" in sent_photos[0]["caption"]
-    assert "Лот:" in sent_photos[0]["caption"]
-    btn = sent_photos[0]["markup"]["inline_keyboard"][0][0]
-    assert "Вошёл в сделку" in btn["text"]
-    assert btn["callback_data"] == f"zone_enter:{out1.signal_id}"
+    caption = sent_photos[0]["caption"]
+    assert "XAUUSD" in caption
+    assert "BUY" in caption
+    assert "2609.00" in caption
+    assert "2598.50" in caption
+    assert "2639.40" in caption
+    assert "RR:" in caption
+    assert "Зона входа:" in caption
+    assert "Целевая зона:" in caption
+    assert "Причина:" in caption
+    # Lot sizing, balance, and risk % must NOT appear in the Telegram signal
+    assert "Лот" not in caption
+    assert "риск" not in caption.lower()
+    assert "10,000" not in caption
+    assert "% от" not in caption
+    # No «Вошёл в сделку» (zone_enter:) inline button on the dispatched signal
+    assert sent_photos[0]["markup"] is None
 
     # Second scan on the exact same closed bar -> deduplicated, no second push
     out2 = zse.scan_and_dispatch_zone_signal(

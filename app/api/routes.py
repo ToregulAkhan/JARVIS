@@ -9,12 +9,14 @@ REST-роутер локального сайта JARVIS.
 """
 from __future__ import annotations
 
+import json
 import logging
+import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Request, APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -43,7 +45,7 @@ from app.api.schemas import (
 from app.models import get_db
 from app import cot_service
 from app.api.schemas import COTHistoryResponse, COTLatestResponse, COTReportResponse
-from app.voice_assistant import handle_voice_audio
+from app.voice_assistant import handle_voice_audio, stream_voice_text
 
 logger = logging.getLogger(__name__)
 
@@ -527,19 +529,22 @@ async def voice(
     request: Request,
     audio: Annotated[UploadFile | None, File(description="Запись с микрофона")] = None,
     text: Annotated[str | None, Form(description="Готовая текстовая реплика (без STT)", max_length=10000)] = None,
+    transcript: Annotated[str | None, Form(description="Алиас для text", max_length=10000)] = None,
+    tts: Annotated[bool | None, Form(description="Нужна ли голосовая озвучка (по умолчанию true)")] = None,
     session_id: Annotated[str | None, Form(max_length=128)] = None,
     db: Db = None,
 ):
-    """Голосовая реплика: STT → LLM function-calling → ответ на русском → TTS.
+    """Голосовая или текстовая реплика: STT (при наличии audio) → LLM function-calling → ответ на русском → опционально TTS.
 
-    Либо audio, либо text (для тестов и кнопки подтверждения без микрофона).
+    Либо audio, либо text/transcript (для веб-чата, тестов и подтверждения без микрофона).
     """
-    if text and text.strip():
-        transcript = text.strip()
+    raw_text = (text or transcript or "").strip()
+    if raw_text:
+        user_transcript = raw_text
         audio_bytes = None
     elif audio is not None and audio.filename:
         audio_bytes = await _read_bounded_upload(audio, 16 * 1024 * 1024)
-        transcript = None
+        user_transcript = None
     else:
         raise HTTPException(status_code=422, detail=_VOICE_HELP)
 
@@ -548,9 +553,79 @@ async def voice(
     owned_id = request.state.principal + ":" + (session_id or __import__("uuid").uuid4().hex)
     _, session = _get_session(owned_id)
     session["principal"] = request.state.principal
-    result = await handle_voice_audio(db, audio_bytes, transcript, owned_id)
-    result["session_id"] = session_id or owned_id.split(":", 1)[1]
+    include_tts = True if tts is None else bool(tts)
+    result = await handle_voice_audio(
+        db,
+        audio_bytes,
+        user_transcript,
+        owned_id,
+        include_tts=include_tts,
+    )
+    resolved_session_id = session_id or owned_id.split(":", 1)[1]
+    result.setdefault("transcript", user_transcript or "")
+    result.setdefault("answer", result.get("error") or "")
+    result.setdefault("tool_calls", [])
+    result.setdefault("tools_used", list(result.get("tool_calls") or []))
+    result["session_id"] = resolved_session_id
     return result
+
+
+@router.post("/voice/stream")
+async def voice_stream(
+    request: Request,
+    db: Db = None,
+):
+    """SSE-стриминг шагов инструментов, рассуждений и финального ответа для веб-чата."""
+    content_type = (request.headers.get("content-type") or "").lower()
+    raw_text = ""
+    session_id: str | None = None
+
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Некорректный JSON: {exc}")
+        if isinstance(body, dict):
+            raw_text = str(body.get("text") or body.get("transcript") or "").strip()
+            sid_val = body.get("session_id")
+            session_id = str(sid_val).strip() if sid_val else None
+    else:
+        form = await request.form()
+        raw_text = str(form.get("text") or form.get("transcript") or "").strip()
+        sid_val = form.get("session_id")
+        session_id = str(sid_val).strip() if sid_val else None
+
+    if not raw_text:
+        raise HTTPException(status_code=422, detail=_VOICE_HELP)
+    if len(raw_text) > 10000:
+        raise HTTPException(status_code=422, detail="Реплика слишком длинная (максимум 10000 символов).")
+    if session_id and len(session_id) > 128:
+        raise HTTPException(status_code=422, detail="Слишком длинный session_id.")
+
+    from app.voice_assistant import _get_session
+
+    public_sid = session_id or uuid.uuid4().hex
+    owned_id = request.state.principal + ":" + public_sid
+    _, session = _get_session(owned_id)
+    session["principal"] = request.state.principal
+
+    async def _sse_events():
+        async for event in stream_voice_text(
+            db,
+            raw_text,
+            owned_id,
+            public_session_id=public_sid,
+        ):
+            yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+
+    return StreamingResponse(
+        _sse_events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 class ProposalConsent(BaseModel):

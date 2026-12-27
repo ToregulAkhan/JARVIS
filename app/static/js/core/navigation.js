@@ -66,6 +66,7 @@ JARVIS (открыть/свернуть), делегирование клико�
   var SCREENS = {
     "main":          document.getElementById("screen-dashboard"),
     "dashboard":     document.getElementById("screen-dashboard"),
+    "bot-v2":        document.getElementById("screen-bot-v2"),
     "news":          document.getElementById("screen-news"),
     "news-result":   document.getElementById("screen-news-result"),
     "analysis":      document.getElementById("screen-analysis"),
@@ -86,9 +87,25 @@ JARVIS (открыть/свернуть), делегирование клико�
 
 
 
+  function isNewsResultEmpty() {
+    var box = document.getElementById("news-result-content");
+    if (!box) return true;
+    return !box.querySelector(".news-grid, .empty-card");
+  }
+
+  function resolveInitialScreen() {
+    var rawHash = (window.location.hash || "").replace(/^#/, "").trim();
+    if (!rawHash) return "main";
+    if (rawHash === "news-result" && isNewsResultEmpty()) return "news";
+    return SCREENS[rawHash] ? rawHash : "main";
+  }
+
+  var initialScreen = resolveInitialScreen();
+  NAV_STACK = [initialScreen];
+
   // Начальное состояние истории: у самой первой записи должен быть state,
   // иначе popstate на неё вернёт null и будет нечего восстанавливать.
-  history.replaceState({ navStack: NAV_STACK.slice() }, "", "#main");
+  history.replaceState({ navStack: NAV_STACK.slice() }, "", "#" + initialScreen);
 
   function showScreen(id) {
     // Сравниваем ЭЛЕМЕНТЫ, а не ключи: "main" и "dashboard" — алиасы одного и
@@ -171,10 +188,34 @@ JARVIS (открыть/свернуть), делегирование клико�
   // загрузчиком, что и при обычном переходе.
   window.addEventListener("popstate", function (e) {
     var st = e.state;
-    if (!st || !Array.isArray(st.navStack) || !st.navStack.length) return;
-    var id = st.navStack[st.navStack.length - 1];
-    if (!SCREENS[id]) return;
-    NAV_STACK = st.navStack.slice();
+    var id = (st && Array.isArray(st.navStack) && st.navStack.length)
+      ? st.navStack[st.navStack.length - 1]
+      : (window.location.hash || "").replace(/^#/, "").trim();
+    if (!id || !SCREENS[id]) return;
+    if (id === "news-result" && isNewsResultEmpty()) {
+      NAV_STACK = ["news"];
+      showScreen("news");
+      loadScreenData("news");
+      history.replaceState({ navStack: NAV_STACK.slice() }, "", "#news");
+      return;
+    }
+    NAV_STACK = (st && Array.isArray(st.navStack) && st.navStack.length) ? st.navStack.slice() : [id];
+    showScreen(id);
+    loadScreenData(id);
+  });
+
+  window.addEventListener("hashchange", function () {
+    var id = (window.location.hash || "").replace(/^#/, "").trim();
+    if (!id || !SCREENS[id]) return;
+    if (id === "news-result" && isNewsResultEmpty()) {
+      NAV_STACK = ["news"];
+      showScreen("news");
+      loadScreenData("news");
+      history.replaceState({ navStack: NAV_STACK.slice() }, "", "#news");
+      return;
+    }
+    if (NAV_STACK.length && NAV_STACK[NAV_STACK.length - 1] === id) return;
+    NAV_STACK = [id];
     showScreen(id);
     loadScreenData(id);
   });
@@ -184,6 +225,7 @@ JARVIS (открыть/свернуть), делегирование клико�
   // Подсветка активного пункта sidebar: какой экран открыт → тот и active.
 
   var _NAV_TO_SIDEBAR = {
+    "bot-v2": "main",
     "news": "news", "news-result": "news",
     "analysis": "analysis",
     "calendar": "calendar",
@@ -196,12 +238,73 @@ JARVIS (открыть/свернуть), делегирование клико�
     "screenshots": "screenshots"
   };
 
+  var _SCREEN_TO_DOCK_GROUP = {
+    "main": "overview", "dashboard": "overview",
+    "bot-v2": "bot",
+    "trades": "trading", "trades-new": "trading", "trades-history": "trading",
+    "trades-stats": "trading", "portfolio": "trading", "portfolio-deposit": "trading",
+    "portfolio-withdraw": "trading", "calendar-pnl": "trading",
+    "news": "market", "news-result": "market", "analysis": "market",
+    "cot": "market", "calendar": "market",
+    "screenshots": "media", "similar": "media", "trades-screenshot": "media"
+  };
+
+  var _SCREEN_TO_SUBTAB = {
+    "news-result": "news",
+    "portfolio-deposit": "portfolio",
+    "portfolio-withdraw": "portfolio"
+  };
+
+  function syncTopDock(id) {
+    var group = _SCREEN_TO_DOCK_GROUP[id] || "overview";
+    var dockTabs = document.querySelectorAll("#top-dock .pill-tab[data-dock-group]");
+    for (var i = 0; i < dockTabs.length; i++) {
+      dockTabs[i].classList.toggle("active", dockTabs[i].getAttribute("data-dock-group") === group);
+    }
+
+    var subBar = document.getElementById("dock-subnav");
+    if (!subBar) return;
+    var activeSubScreen = _SCREEN_TO_SUBTAB[id] || id;
+    var groups = subBar.querySelectorAll("[data-subnav-group]");
+    var anyVisible = false;
+    for (var g = 0; g < groups.length; g++) {
+      var match = groups[g].getAttribute("data-subnav-group") === group;
+      groups[g].hidden = !match;
+      if (match) {
+        anyVisible = true;
+        var subBtns = groups[g].querySelectorAll(".pill-tab[data-dock-nav]");
+        for (var b = 0; b < subBtns.length; b++) {
+          subBtns[b].classList.toggle("active", subBtns[b].getAttribute("data-dock-nav") === activeSubScreen);
+        }
+      }
+    }
+    subBar.classList.toggle("visible", anyVisible);
+  }
+
   function syncSidebar(id) {
     var nav = (id === "main" || id === "dashboard") ? "main" : (_NAV_TO_SIDEBAR[id] || null);
     var items = document.querySelectorAll(".sb-item");
     for (var i = 0; i < items.length; i++) {
       items[i].classList.toggle("active", items[i].getAttribute("data-nav") === nav);
     }
+    syncTopDock(id);
+  }
+
+  var dockJarvisBtn = document.getElementById("dock-jarvis-btn");
+  if (dockJarvisBtn) dockJarvisBtn.addEventListener("click", function () {
+    toggleJarvis(true);
+    var input = document.getElementById("text-input");
+    if (input) { try { input.focus(); } catch (e) {} }
+  });
+
+  var dockNavBtns = document.querySelectorAll("[data-dock-nav]");
+  for (var di = 0; di < dockNavBtns.length; di++) {
+    (function (btn) {
+      btn.addEventListener("click", function () {
+        var target = btn.getAttribute("data-dock-nav");
+        if (target) navigateToRoot(target);
+      });
+    })(dockNavBtns[di]);
   }
 
 
@@ -275,6 +378,18 @@ JARVIS (открыть/свернуть), делегирование клико�
 
 
   contentEl.addEventListener("click", function (e) {
+    var askBtn = e.target.closest("[data-jarvis-ask]");
+    if (askBtn && askBtn.getAttribute("data-jarvis-ask")) {
+      var q = askBtn.getAttribute("data-jarvis-ask");
+      toggleJarvis(true);
+      var input = document.getElementById("text-input");
+      var sendBtn = document.getElementById("text-send");
+      if (input && sendBtn) {
+        input.value = q;
+        sendBtn.click();
+      }
+      return;
+    }
     var card = e.target.closest("[data-screen]");
     if (card && card.getAttribute("data-screen")) {
       navigate(card.getAttribute("data-screen"));
@@ -292,6 +407,13 @@ JARVIS (открыть/свернуть), делегирование клико�
       return;
     }
   });
+
+  if (initialScreen !== "main") {
+    showScreen(initialScreen);
+    loadScreenData(initialScreen);
+  } else {
+    syncSidebar("main");
+  }
 
   /* --- экспорты для других модулей --- */
   Object.assign(J, {
